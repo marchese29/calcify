@@ -229,11 +229,11 @@ each next instance is due.
    in 4 hours and assigned to dan.
 2. Template **Empty dishwasher**: no schedule and no actions. It exists only to
    be created by the first template.
-3. Someone ticks """Start dishwasher""" in Reminders. On the next sync, calcify
-   creates a fresh """Start dishwasher""" and an """Empty dishwasher""" whose `VALARM`
+3. Someone ticks "Start dishwasher" in Reminders. On the next sync, calcify
+   creates a fresh "Start dishwasher" and an "Empty dishwasher" whose `VALARM`
    makes phones notify in 4 hours, without calcify being involved.
 
-If someone starts the dishwasher again before the first """Empty dishwasher""" is
+If someone starts the dishwasher again before the first "Empty dishwasher" is
 done, calcify creates a second one.
 
 ### 6.3 Assignment
@@ -241,7 +241,7 @@ done, calcify creates a second one.
 `X-CALCIFY-ASSIGNEE` names one household member by a stable id that never
 changes, even if the member is renamed. Members are unrelated to CalDAV
 identities: calcify talks to the server with one shared account for the
-household, and """who""" is purely calcify's concept. One account is the decision
+household, and "who" is purely calcify's concept. One account is the decision
 for now. Per-member accounts would mean holding several sets of credentials and
 merging lists, and can be revisited if the project heads that way.
 
@@ -252,7 +252,7 @@ Unassigned tasks, including everything created outside calcify, are shown as
 unassigned. An unassigned task is open to anyone: a member claims it by setting
 themselves as its assignee. For instances, the Create action that makes them
 sets the assignee: a fixed member, the next member in a rotation, or nobody,
-which is how a """whoever wants it""" chore works.
+which is how a "whoever wants it" chore works.
 
 ### 6.4 Overdue Task Management
 
@@ -290,7 +290,7 @@ take effect from then on.
 Two changes made in any client follow fixed rules rather than template
 triggers.
 
-**Un-completing.** Someone ticks """Start dishwasher""" by mistake, calcify creates
+**Un-completing.** Someone ticks "Start dishwasher" by mistake, calcify creates
 the follow-ups, and then they untick it. When a completed instance goes back to
 open, calcify deletes the instances that completion created, found by their
 `X-CALCIFY-PREV`. Each delete carries the ETag calcify wrote, so the server

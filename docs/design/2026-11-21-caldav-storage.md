@@ -78,9 +78,9 @@ Two things. Neither holds tasks; the database holds the definitions that CalDAV
 has no equivalent for.
 
 - **Config file.** The CalDAV URL and credentials, sign-in provider settings,
-  and any task lists to leave alone.
+  the admin member, and any task lists to leave alone.
 - **Calcify database.** A small SQLite database holding templates, household
-  members, password hashes, links to single sign-on identities, and sessions.
+  members, their single sign-on identities, and sessions.
   See 5 and 6.9.
 
 The rule for the database is that it holds definitions and calcify's own
@@ -186,7 +186,7 @@ An action either creates a task or updates one.
 
 | Schedule | Next due date | Example |
 | --- | --- | --- |
-| Calendar | The next point of a repeating calendar pattern | Bins out every Tuesday |
+| Calendar | The next point of a repeating calendar pattern, stored on the template as an RRULE-style rule and never written to CalDAV | Bins out every Tuesday |
 | After completion | Completion time plus a duration | Water plants 4 days after last done |
 | None | No due date | Start dishwasher: always available |
 
@@ -252,7 +252,9 @@ Unassigned tasks, including everything created outside calcify, are shown as
 unassigned. An unassigned task is open to anyone: a member claims it by setting
 themselves as its assignee. For instances, the Create action that makes them
 sets the assignee: a fixed member, the next member in a rotation, or nobody,
-which is how a "whoever wants it" chore works.
+which is how a "whoever wants it" chore works. A rotation picks the member
+after the previous instance's assignee, so it keeps no state of its own;
+reassigning an instance by hand changes who is next.
 
 ### 6.4 Overdue Task Management
 
@@ -314,21 +316,22 @@ template, and importing repeating tasks from other clients, are later features.
 
 ### 6.9 Sign-in
 
-Members sign in to calcify in one of two ways.
+Members sign in to calcify only through single sign-on with OpenID Connect
+(OIDC), against an identity provider the household already runs. Passwords are
+left out for now, and can be added if calcify is ever used by more than one
+household.
 
-- **Username and password.** The simple default, with accounts created inside
-  calcify.
-- **Single sign-on through OpenID Connect (OIDC).** For households that already
-  run an identity provider, so existing accounts can be used. An OIDC identity
-  is linked to a calcify member.
+A member is created the first time someone signs in, and is identified by the
+provider's `sub` claim, so renaming an account keeps the same member. Deciding
+who may sign in is the provider's job. The config file names the admin member,
+who can list, rename, deactivate and remove members.
 
-Both lead to the same member record, which is what tasks are assigned to.
-Signing in to calcify is unrelated to the CalDAV account: members never see or
-need the CalDAV credentials.
+The member record is what tasks are assigned to. Signing in to calcify is
+unrelated to the CalDAV account: members never see or need the CalDAV
+credentials.
 
-The planned choices: passwords hashed with argon2, OIDC through the Authlib
-library, sessions stored as rows in calcify's database, and the first account
-created with a command-line setup command.
+The planned choices: OIDC through the Authlib library, and sessions stored as
+rows in calcify's database.
 
 ## 7. API surface
 
@@ -392,7 +395,7 @@ soon as the server accepts them, with no wait for a sync.
 | Call | Returns |
 | --- | --- |
 | `GET /lists/{list}/tasks/{uid}/history` | Earlier instances in the task's chain, newest first |
-| `POST /auth/login`, `POST /auth/logout`, OIDC callback | Sign-in. Sets a session cookie |
+| `POST /auth/logout`, OIDC callback | Sign-in. Sets a session cookie |
 | `GET /me` | The signed-in member |
 
 ### 7.4 Auth and the client

@@ -9,6 +9,9 @@ wheels/
 # Virtual environments
 .venv
 
+# Story worktrees made by the phase workflow
+.worktrees/
+
 # Editor-local settings (machine-specific paths)
 .vim/
 

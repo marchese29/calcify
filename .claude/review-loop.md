@@ -37,12 +37,20 @@ If a dependency changed, `uv lock` must have run and `uv.lock` must be in the sa
 
 ## Decisions file
 
-- Default: `docs/decisions/phase-<N>.md`, where `<N>` comes from a `phase:<N>` label on the bead or its parent epic. For a bead without one, `docs/decisions/<task id>.md`.
+- Default: `docs/decisions/phase-<N>/<epic id>.md`, where `<N>` comes from a `phase:<N>` label on the bead or its parent epic, and `<epic id>` is the story's parent epic. One file per epic keeps lanes that run in parallel from editing the same file. Every agent also reads the other files in `docs/decisions/phase-<N>/` as binding. For a bead without a phase, `docs/decisions/<task id>.md`.
+
+## Settled records
+
+Binding, highest precedence first, all above the decisions file:
+
+- `docs/design/2026-11-21-caldav-storage.md`: the design. A change that contradicts it is escalated, never fixed by bending the design.
+- `docs/plans/phase-<N>/README.md`: the phase plan (contract and phase test), when the bead has a phase.
+- `docs/plans/phase-<N>/<epic id>.md`: the epic plan, when the bead has a phase.
 
 ## Never commit
 
 - `.env` and anything with credentials, including CalDAV server passwords used in local testing.
-- `.venv/`, `.vim/`, `.ruff_cache/`.
+- `.venv/`, `.vim/`, `.ruff_cache/`, `.worktrees/`.
 
 ## Rubric notes
 

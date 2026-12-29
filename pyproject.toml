@@ -22,13 +22,15 @@ build-backend = "uv_build"
 [dependency-groups]
 dev = [
     "basedpyright>=1.40.2",
+    "httpx2>=2.18.4",
+    "pytest>=9.2.0",
     "ruff>=0.17.6",
 ]
 
 [tool.basedpyright]
 typeCheckingMode = "strict"
 pythonVersion = "3.15"
-include = ["src"]
+include = ["src", "tests"]
 venvPath = "."
 venv = ".venv"
 reportUnusedImport = false  # ruff F401 covers this
@@ -56,3 +58,6 @@ inline-quotes = "single"  # double quotes still allowed when they avoid escaping
 
 [tool.ruff.format]
 quote-style = "single"  # formatter falls back to double quotes when that avoids escapes
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]

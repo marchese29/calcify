@@ -1,0 +1,35 @@
+"""The settings in the config file. Secrets are kept out of every ``repr``."""
+
+from dataclasses import dataclass, field
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+from calcify.model.tasks import ListId
+
+
+@dataclass(frozen=True, slots=True)
+class CalDavConfig:
+    url: str
+    username: str
+    password: str = field(repr=False)
+    exclude_lists: tuple[ListId, ...] = ()
+    poll_interval_seconds: int = 45
+    """At least 1, so tests can poll quickly. 30 to 60 is the normal range."""
+
+
+@dataclass(frozen=True, slots=True)
+class OidcConfig:
+    issuer: str
+    client_id: str
+    client_secret: str = field(repr=False)
+
+
+@dataclass(frozen=True, slots=True)
+class Config:
+    database: Path
+    public_url: str
+    """The address calcify is reached on. The redirect URI is this plus ``/auth/oidc/callback``."""
+    timezone: ZoneInfo
+    """For times other clients write without a zone."""
+    caldav: CalDavConfig
+    oidc: OidcConfig

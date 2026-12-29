@@ -1,0 +1,7 @@
+{
+  "database": "dolt",
+  "backend": "dolt",
+  "dolt_mode": "embedded",
+  "dolt_database": "calcify",
+  "project_id": "9a5d4701-b078-4a58-b4b4-ce22c6279844"
+}

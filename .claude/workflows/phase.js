@@ -9,7 +9,7 @@ export const meta = {
     { title: "Phase plan", detail: "contract, phase test, epic order; refuted", model: "opus" },
     { title: "Epics", detail: "epic plan, refute, load stories", model: "opus" },
     { title: "Stories", detail: "full or light track per story" },
-    { title: "Ship", detail: "stacked PR, CI to green, merge in order", model: "sonnet" },
+    { title: "Ship", detail: "stacked PR, CI to green, merge in order; CI fixes on opus", model: "sonnet" },
     { title: "Gate", detail: "phase test on main, report, stop for Dan" },
   ],
 };
@@ -38,6 +38,8 @@ const MAX_REFUTE_ROUNDS = 2;
 const PLAN_MODEL = "opus";
 // The third red CI result on one story escalates it (breakdown 6.1, stage 5).
 const MAX_RED_CI_ROUNDS = 3;
+// CI fixes run as the loop's implementer, on this model instead of the implementer's own.
+const CI_FIX_MODEL = "opus";
 
 const rel = {
   config: ".claude/review-loop.md",
@@ -524,7 +526,7 @@ const greenStory = async (s, built, pr) => {
       `Repo: ${started.worktree} (branch ${started.branch}). Task id: ${s.id}. Repo config: ${at(started.worktree, rel.config)}.
 CI failed on PR ${ci.pr}. Fix only what failed, as new commits (never amend or rebase: the branch is pushed), and re-run only the failing checks locally:
 ${ci.failures}`,
-      { label: `CI fix ${s.id} ${round}`, phase: "Ship", agentType: "dans-loop-implementer" },
+      { label: `CI fix ${s.id} ${round}`, phase: "Ship", model: CI_FIX_MODEL, agentType: "dans-loop-implementer" },
     );
     if (!fixed) {
       await escalate(s, `the CI fix agent died on PR ${ci.pr}`, ci.failures || "");
@@ -560,7 +562,7 @@ const mergeStory = async (s, built, shipped) => {
       `Repo: ${started.worktree} (branch ${started.branch}). Task id: ${s.id}. Repo config: ${at(started.worktree, rel.config)}.
 After merging ${defaultBranch} in, CI failed on PR ${shipped.pr}. Fix only what failed, as new commits, never rewriting history:
 ${m.failures}`,
-      { label: `CI fix ${s.id} m${round}`, phase: "Ship", agentType: "dans-loop-implementer" },
+      { label: `CI fix ${s.id} m${round}`, phase: "Ship", model: CI_FIX_MODEL, agentType: "dans-loop-implementer" },
     );
     if (!fixed) break;
     m = await ops(

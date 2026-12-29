@@ -11,3 +11,10 @@ wheels/
 
 # Editor-local settings (machine-specific paths)
 .vim/
+
+# Beads / Dolt files (added by bd init)
+.dolt/
+*.db
+.beads-credential-key
+.beads/proxieddb/
+*.gate.lock*

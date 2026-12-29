@@ -3,7 +3,7 @@ export const meta = {
   description:
     "Run one calcify phase: plan and refute, then plan each epic and take every story through its review track, stacked PR, green CI and merge; stop at the phase gate",
   whenToUse:
-    "Dan says to start or resume a calcify phase. args: { phase, phaseEpic, repo, loopDir }",
+    "Dan says to start or resume a calcify phase. args: { phase, phaseEpic, repo, loopDir }. Before each run, copy loopDir/light.js and loopDir/workflow.js into repo/.worktrees/.loop/: workflow() only loads scripts inside the working directory.",
   phases: [
     { title: "Preflight" },
     { title: "Phase plan", detail: "contract, phase test, epic order; refuted" },
@@ -16,8 +16,12 @@ export const meta = {
 
 // args: { phase: 1, phaseEpic: "calcify-num", repo: "/home/dan/workspace/calcify",
 //         loopDir: "/home/dan/.claude/skills/dans-implement-review-loop", defaultBranch?: "main" }
+//         loopScripts?: where the caller staged copies of loopDir's light.js and workflow.js
 // Nothing here touches the filesystem: every git, gh and bd step is an agent's.
+// workflow() only loads a scriptPath inside the working directory, so the loop's
+// scripts run from copies in the ignored .worktrees/.loop, refreshed before each run.
 const { phase: N, phaseEpic, repo, loopDir, defaultBranch = "main" } = args;
+const loopScripts = args.loopScripts || `${repo.replace(/\/$/, "")}/.worktrees/.loop`;
 const MAX_REFUTE_ROUNDS = 2;
 const MAX_RED_CI_ROUNDS = 3;
 
@@ -337,14 +341,20 @@ const buildStory = async (s, unit, parentBranch) => {
   if (!started || !started.ok) return { ok: false, reason: started ? started.error : "start failed" };
   const a = loopArgs(s, started, unit);
   let result;
-  if (s.track === "light") {
-    result = await workflow({ scriptPath: `${loopDir}/light.js` }, a);
-    if (result && result.outcome === "promote") {
-      log(`${s.id}: light review promoted it to the full loop (${result.reason})`);
-      result = await workflow({ scriptPath: `${loopDir}/workflow.js` }, { ...a, startAt: "review" });
+  // A throw here is the workflow's own fault (unreadable script, syntax error), not the
+  // story's: report it as fatal so the run stops with the error instead of escalating.
+  try {
+    if (s.track === "light") {
+      result = await workflow({ scriptPath: `${loopScripts}/light.js` }, a);
+      if (result && result.outcome === "promote") {
+        log(`${s.id}: light review promoted it to the full loop (${result.reason})`);
+        result = await workflow({ scriptPath: `${loopScripts}/workflow.js` }, { ...a, startAt: "review" });
+      }
+    } else {
+      result = await workflow({ scriptPath: `${loopScripts}/workflow.js` }, a);
     }
-  } else {
-    result = await workflow({ scriptPath: `${loopDir}/workflow.js` }, a);
+  } catch (e) {
+    return { ok: false, fatal: `${s.id}: review loop did not run: ${e && e.message ? e.message : e}` };
   }
   if (!settled(result)) {
     const headline = result
@@ -478,6 +488,10 @@ const runUnit = async (unit, stories) => {
       continue;
     }
     const built = await buildStory(s, unit, parentBranch);
+    if (built.fatal) {
+      await parentMerged;
+      return { ok: false, fatal: built.fatal, stories: out };
+    }
     if (!built.ok) {
       stopped = s.id;
       out.push({ id: s.id, outcome: "escalated", reason: built.reason });
@@ -525,6 +539,16 @@ const done = {};
 const runWhenReady = (unit) => {
   if (done[unit.id]) return done[unit.id];
   done[unit.id] = (async () => {
+    try {
+      return await runUnitWhenReady(unit);
+    } catch (e) {
+      return (unitResults[unit.id] = { ok: false, fatal: `${unit.id}: ${e && e.message ? e.message : e}` });
+    }
+  })();
+  return done[unit.id];
+};
+const runUnitWhenReady = async (unit) => {
+  {
     const deps = await Promise.all(
       unit.after.map((id) => {
         const u = units.find((x) => x.id === id);
@@ -564,12 +588,18 @@ const runWhenReady = (unit) => {
     }
     log(`${unit.id}: ${stories.length} stories (${stories.filter((s) => s.track === "light").length} light)`);
     return (unitResults[unit.id] = await runUnit(unit, stories));
-  })();
-  return done[unit.id];
+  }
 };
 
 phase("Stories");
 await parallel(units.map((u) => () => runWhenReady(u)));
+
+// A unit with no result or a fatal error means the workflow broke, not the work:
+// stop here with the errors, and skip the gate so no report lands on main.
+const fatal = units
+  .filter((u) => !unitResults[u.id] || unitResults[u.id].fatal)
+  .map((u) => (unitResults[u.id] ? unitResults[u.id].fatal : `${u.id}: no result`));
+if (fatal.length) return { outcome: "failed", stage: "stories", errors: fatal, units: unitResults };
 
 // ---------- gate ----------
 phase("Gate");

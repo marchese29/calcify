@@ -3,7 +3,7 @@ export const meta = {
   description:
     "Run one calcify phase: plan and refute, then plan each epic and take every story through its review track, stacked PR, green CI and merge; stop at the phase gate",
   whenToUse:
-    "Dan says to start or resume a calcify phase. args: { phase, phaseEpic, repo, loopDir }. Before each run, copy loopDir/light.js and loopDir/workflow.js into repo/.worktrees/.loop/: workflow() only loads scripts inside the working directory.",
+    "Dan says to start or resume a calcify phase. args: { phase, phaseEpic, repo, loopDir }. Run it with the main checkout on the default branch. A re-run picks up committed plans, existing beads, worktrees and PRs.",
   phases: [
     { title: "Preflight" },
     { title: "Phase plan", detail: "contract, phase test, epic order; refuted" },
@@ -15,14 +15,26 @@ export const meta = {
 };
 
 // args: { phase: 1, phaseEpic: "calcify-num", repo: "/home/dan/workspace/calcify",
-//         loopDir: "/home/dan/.claude/skills/dans-implement-review-loop", defaultBranch?: "main" }
-//         loopScripts?: where the caller staged copies of loopDir's light.js and workflow.js
+//         loopDir: "/home/dan/.claude/skills/dans-implement-review-loop", defaultBranch?: "main",
+//         loopScripts?: where preflight stages copies of loopDir's light.js and workflow.js }
 // Nothing here touches the filesystem: every git, gh and bd step is an agent's.
 // workflow() only loads a scriptPath inside the working directory, so the loop's
-// scripts run from copies in the ignored .worktrees/.loop, refreshed before each run.
+// scripts run from copies in the ignored .worktrees/.loop, which preflight refreshes.
+// Every step is written to be re-run: a later run reads the committed plans and reuses
+// the beads, worktrees, branches and PRs an earlier run left behind.
+const missingArgs = ["phase", "phaseEpic", "repo", "loopDir"].filter(
+  (k) => !args || args[k] === undefined || args[k] === "",
+);
+if (missingArgs.length)
+  return {
+    outcome: "failed",
+    stage: "args",
+    errors: [`missing args: ${missingArgs.join(", ")}; expected { phase, phaseEpic, repo, loopDir }`],
+  };
 const { phase: N, phaseEpic, repo, loopDir, defaultBranch = "main" } = args;
 const loopScripts = args.loopScripts || `${repo.replace(/\/$/, "")}/.worktrees/.loop`;
 const MAX_REFUTE_ROUNDS = 2;
+// The third red CI result on one story escalates it (breakdown 6.1, stage 5).
 const MAX_RED_CI_ROUNDS = 3;
 
 const rel = {
@@ -84,8 +96,18 @@ const PREFLIGHT = {
         required: ["id", "title", "lane"],
       },
     },
+    existingPlans: {
+      type: "array",
+      items: { type: "string" },
+      description: "file names already committed under the phase's plans folder on the default branch; empty on a first run",
+    },
   },
-  required: ["ok", "problems", "epics"],
+  required: ["ok", "problems", "epics", "existingPlans"],
+};
+const DONE = {
+  type: "object",
+  properties: { ok: { type: "boolean" }, sha: { type: "string" }, error: { type: "string" } },
+  required: ["ok"],
 };
 const PHASE_PLAN = {
   type: "object",
@@ -152,8 +174,12 @@ const LOADED = {
       type: "array",
       items: {
         type: "object",
-        properties: { key: { type: "string" }, id: { type: "string" } },
-        required: ["key", "id"],
+        properties: {
+          key: { type: "string" },
+          id: { type: "string" },
+          closed: { type: "boolean", description: "true when the bead already existed and is closed" },
+        },
+        required: ["key", "id", "closed"],
       },
     },
   },
@@ -201,7 +227,16 @@ const GATE = {
 };
 
 // ---------- plan + refute, shared by the phase and each epic ----------
-const planAndRefute = async ({ what, planPath, planPrompt, schema, ph }) => {
+const planAndRefute = async ({ what, planPath, planPrompt, schema, ph, exists }) => {
+  if (exists) {
+    // Committed by an earlier run: it is settled, so read it back instead of planning again.
+    const read = await agent(
+      `${house}
+The plan for ${what} is already committed at ${at(repo, planPath)} and is settled. Read it and return it as structured data, exactly as written: add, drop and reword nothing, and change no file.`,
+      { label: `read ${what} plan`, phase: ph, schema },
+    );
+    return read ? { ok: true, plan: read, existing: true } : { ok: false, reason: `reading the ${what} plan failed` };
+  }
   let plan = await agent(planPrompt(null), { label: `plan ${what}`, phase: ph, schema });
   if (!plan) return { ok: false, reason: `planning ${what} failed` };
   for (let round = 1; round <= MAX_REFUTE_ROUNDS; round++) {
@@ -233,13 +268,16 @@ Verdict "sound" if nothing is worth another round.`,
 // ---------- preflight ----------
 phase("Preflight");
 const pre = await ops(
-  `Preflight, read-only except bd dolt pull and git fetch:
+  `Preflight. Change nothing except what these steps name:
 - bd dolt pull; git fetch origin.
 - The main checkout is on ${defaultBranch}, clean, and equal to origin/${defaultBranch}.
 - CI on origin/${defaultBranch} head is green (gh run list --branch ${defaultBranch} --limit 5).
-- If phase ${N - 1} exists, its report ${`docs/reports/phase-${N - 1}.md`} exists on ${defaultBranch}; phase 0 runs alongside phase 1, so skip this check for phase 1.
+- ${N > 1 ? `The report of phase ${N - 1}, docs/reports/phase-${N - 1}.md, exists on ${defaultBranch}.` : "No earlier phase report is needed for this phase."}
 - gh auth status works and can push to origin.
-List the child epics of ${phaseEpic} (bd show ${phaseEpic} --json, then each child) with their lane label. ok is true only when every check passes.`,
+- Stage the review loop's scripts: mkdir -p ${loopScripts}; cp ${loopDir}/light.js ${loopDir}/workflow.js ${loopScripts}/ (overwrite older copies). Both copies must exist afterwards, and ${loopDir}/rubric.md must exist.
+List the child epics of ${phaseEpic} (bd show ${phaseEpic} --json, then each child) with their lane label.
+existingPlans: the file names under docs/plans/phase-${N}/ on origin/${defaultBranch} (git ls-tree --name-only origin/${defaultBranch} docs/plans/phase-${N}/, base names only), or an empty list.
+ok is true only when every check passes.`,
   "preflight",
   PREFLIGHT,
   "Preflight",
@@ -258,36 +296,89 @@ Write ${at(repo, rel.phasePlan)} (create the folder; do not commit) with:
 - each epic's lane and what it waits on, with a line on why.
 Do not break epics into stories, except two units you plan in full: the contract (its epic if one exists, light track) and a "phase-test" unit in the Ops lane (parent ${phaseEpic}, one full-track story that writes the failing phase test). Every other epic waits on the contract unit.
 ${findings ? `Revise your plan file and output for these refute findings, and say in the file how each was handled:\n${JSON.stringify(findings, null, 2)}` : ""}`;
+const existingPlans = pre.existingPlans || [];
+const planExists = (path) => existingPlans.includes(path.split("/").pop());
 const phasePlanned = await planAndRefute({
   what: `phase ${N}`,
   planPath: rel.phasePlan,
   planPrompt: phasePlanPrompt,
   schema: PHASE_PLAN,
   ph: "Phase plan",
+  exists: planExists(rel.phasePlan),
 });
 if (!phasePlanned.ok)
   return { outcome: phasePlanned.reason === "design change" ? "stopped: design change" : "failed", ...phasePlanned };
+
+// The run order comes from each unit's "after": an unknown id would be skipped silently
+// and a cycle would never start, so both are caught before anything is committed.
+const unitProblems = (us) => {
+  const problems = [];
+  const byId = new Map();
+  for (const u of us) {
+    if (byId.has(u.id)) problems.push(`unit ${u.id} is listed twice`);
+    byId.set(u.id, u);
+  }
+  for (const u of us)
+    for (const a of u.after)
+      if (!byId.has(a)) problems.push(`unit ${u.id} waits on ${a}, which is not a unit id`);
+  const state = {};
+  const visit = (id, path) => {
+    if (state[id] === "done" || !byId.has(id)) return;
+    if (state[id] === "open") {
+      problems.push(`units wait on each other in a cycle: ${[...path.slice(path.indexOf(id)), id].join(" -> ")}`);
+      return;
+    }
+    state[id] = "open";
+    for (const a of byId.get(id).after) visit(a, [...path, id]);
+    state[id] = "done";
+  };
+  for (const u of us) visit(u.id, []);
+  return problems;
+};
+let problems = unitProblems(phasePlanned.plan.units);
+if (problems.length && !phasePlanned.existing) {
+  const fixed = await agent(
+    phasePlanPrompt(problems.map((p) => ({ title: "The units cannot be put in a run order", detail: p, designChange: false }))),
+    { label: `revise phase ${N} order`, phase: "Phase plan", schema: PHASE_PLAN },
+  );
+  if (fixed) {
+    phasePlanned.plan = fixed;
+    problems = unitProblems(fixed.units);
+  }
+}
+if (problems.length) return { outcome: "failed", stage: "phase plan", errors: problems };
 const { units, phaseTestCommand } = phasePlanned.plan;
 
-await inMain(() =>
-  ops(
-    `Commit ${rel.phasePlan} alone to ${defaultBranch} (git pull --rebase first) and push. Plain text answer: the commit sha.`,
-    "commit phase plan",
-    undefined,
-    "Phase plan",
-  ),
-);
-log(`phase plan committed: ${units.length} units`);
+if (phasePlanned.existing) {
+  log(`phase plan already committed: ${units.length} units`);
+} else {
+  const committed = await inMain(() =>
+    ops(
+      `Commit ${rel.phasePlan} alone to ${defaultBranch} (git pull --rebase first) and push. ok is true only when the commit is on origin/${defaultBranch}; return its sha.`,
+      "commit phase plan",
+      DONE,
+      "Phase plan",
+    ),
+  );
+  if (!committed || !committed.ok)
+    return {
+      outcome: "failed",
+      stage: "commit phase plan",
+      errors: [(committed && committed.error) || "the commit agent died"],
+    };
+  log(`phase plan committed: ${units.length} units`);
+}
 
 // ---------- loading stories ----------
 const loadStories = (unit, stories) =>
   inMain(() =>
     ops(
-      `Create these stories as beads under ${unit.parent}, in this order:
+      `Load these stories as beads under ${unit.parent}, in this order:
 ${JSON.stringify(stories, null, 2)}
-For each: bd create --type=task --parent=${unit.parent} --title=<title> --description=<description> --acceptance=<acceptance> --labels=phase:${N},lane:${unit.lane.toLowerCase()},review:<track>.
-Then make each story block the next one (bd dep add <next> <previous>), so bd ready gives the stack order. Then bd dolt push.
-Return each story key with its new bead id.`,
+An earlier run may have created some or all of them: list the children of ${unit.parent} first (bd list --parent ${unit.parent} --all --json). A child with the same title, or plainly the same story, is that story's bead: reuse it and create nothing for it.
+For each story without a bead: bd create --type=task --parent=${unit.parent} --title=<title> --description=<description> --acceptance=<acceptance> --labels=phase:${N},lane:${unit.lane.toLowerCase()},review:<track>.
+Then make each story block the next one (bd dep add <next> <previous>) where that link is missing, so bd ready gives the stack order. Then bd dolt push.
+Return every story key with its bead id, and closed true for a bead that is already closed.`,
       `load ${unit.id} stories`,
       LOADED,
       "Epics",
@@ -303,10 +394,17 @@ const loopArgs = (s, started, unit) => {
     defaultBranch,
     taskId: s.id,
     task: started.task,
-    decisionsPath: at(wt, rel.decisions(unit.id)),
+    // One decisions file per parent epic, as the repo config says; the phase-test
+    // unit's stories sit under the phase epic.
+    decisionsPath: at(wt, rel.decisions(unit.parent)),
     rubricPath: `${loopDir}/rubric.md`,
     configPath: at(wt, rel.config),
-    settledPaths: [at(wt, rel.design), at(wt, rel.phasePlan), at(wt, rel.epicPlan(unit.id))],
+    // Units the phase plan broke into stories itself have no epic plan file.
+    settledPaths: [
+      at(wt, rel.design),
+      at(wt, rel.phasePlan),
+      ...(unit.hasEpicPlan ? [at(wt, rel.epicPlan(unit.id))] : []),
+    ],
   };
 };
 
@@ -328,17 +426,18 @@ const buildStory = async (s, unit, parentBranch) => {
   const started = await inMain(() =>
     ops(
       `Start story ${s.id}.
-- bd show ${s.id} --json; stop with ok false if it is closed or blocked by anything other than ${parentBranch ? "the story it stacks on" : "nothing"}.
-- bd update ${s.id} --claim.
-- git fetch origin; git worktree add ${worktreeOf(s.id)} -b claude/${s.id}-<short slug of the title> ${parentBranch ? `origin/${parentBranch}` : `origin/${defaultBranch}`}.
-- baseRef is ${parentBranch ? `the sha of origin/${parentBranch}` : `git merge-base HEAD origin/${defaultBranch}`}, as a full sha.
+- bd show ${s.id} --json; stop with ok false and the reason in error if it is closed or blocked by anything other than ${parentBranch ? "the story it stacks on" : "nothing"}.
+- bd update ${s.id} --claim (a claim an earlier run of this workflow left is yours; carry on).
+- git fetch origin. If an earlier run left the worktree ${worktreeOf(s.id)}, reuse it with its branch and whatever is committed there. If only a branch claude/${s.id}-* exists, locally or on origin, add the worktree for that branch. Otherwise git worktree add ${worktreeOf(s.id)} -b claude/${s.id}-<short slug of the title> ${parentBranch ? `origin/${parentBranch}` : `origin/${defaultBranch}`}.
+- baseRef is git merge-base HEAD ${parentBranch ? `origin/${parentBranch}` : `origin/${defaultBranch}`}, run in the worktree, as a full sha.
 - task: the bead's title, description, acceptance criteria, design and notes, then the parent epic's title and description, as plain text.`,
       `start ${s.id}`,
       STARTED,
       "Stories",
     ),
   );
-  if (!started || !started.ok) return { ok: false, reason: started ? started.error : "start failed" };
+  if (!started || !started.ok)
+    return { ok: false, notStarted: true, reason: (started && started.error) || "the start agent died" };
   const a = loopArgs(s, started, unit);
   let result;
   // A throw here is the workflow's own fault (unreadable script, syntax error), not the
@@ -398,7 +497,7 @@ const pushStory = (s, built, parentBranch) => {
 - bd update ${s.id} --append-notes "Review: ${result.outcome}, ${(result.cycles || []).length} cycles."
 ${deferred.length ? `- File each deferred finding as a bead: bd create --type=task --priority=3 --deps discovered-from:${s.id} --title=<title> --description=<observation, risk, reasoning, refs>:\n${JSON.stringify(deferred, null, 2)}` : ""}
 - git push -u origin ${started.branch}.
-- gh pr create --base ${parentBranch || defaultBranch} --head ${started.branch}, titled with the story's title. Body: the bead id, the acceptance criteria, the review outcome, and "Stacked on ${parentBranch || defaultBranch}". Then add marchese29 as assignee (gh pr edit --add-assignee).
+- If the branch already has an open PR (gh pr list --head ${started.branch}), use it. Otherwise gh pr create --base ${parentBranch || defaultBranch} --head ${started.branch}, titled with the story's title. Body: the bead id, the acceptance criteria, the review outcome, and "Stacked on ${parentBranch || defaultBranch}". Then add marchese29 as assignee (gh pr edit --add-assignee).
 Do not wait for checks. Return the PR number.`,
     `PR ${s.id}`,
     PUSHED,
@@ -414,7 +513,7 @@ const greenStory = async (s, built, pr) => {
     CI,
   );
   for (let round = 1; ci && ci.state === "red"; round++) {
-    if (round > MAX_RED_CI_ROUNDS) {
+    if (round >= MAX_RED_CI_ROUNDS) {
       await escalate(s, `CI red after ${MAX_RED_CI_ROUNDS} rounds`, ci.failures || "");
       return { ok: false, reason: "CI red", pr: ci.pr };
     }
@@ -424,7 +523,10 @@ CI failed on PR ${ci.pr}. Fix only what failed, as new commits (never amend or r
 ${ci.failures}`,
       { label: `CI fix ${s.id} ${round}`, phase: "Ship", agentType: "dans-loop-implementer" },
     );
-    if (!fixed) return { ok: false, reason: "CI fix died", pr: ci.pr };
+    if (!fixed) {
+      await escalate(s, `the CI fix agent died on PR ${ci.pr}`, ci.failures || "");
+      return { ok: false, reason: "CI fix died", pr: ci.pr };
+    }
     ci = await ops(
       `In ${started.worktree}: git push origin ${started.branch}, then gh pr checks ${ci.pr} --watch. Report green, or red with failing checks and key log lines.`,
       `CI ${s.id} ${round + 1}`,
@@ -481,8 +583,16 @@ const runUnit = async (unit, stories) => {
   let parentBranch = null;
   let parentMerged = Promise.resolve({ ok: true });
   let stopped = null;
+  const unloaded = stories.filter((st) => !ids[st.key]).map((st) => st.key);
+  if (unloaded.length) return { ok: false, reason: `no bead came back for stories ${unloaded.join(", ")}` };
+  const closedKeys = new Set(loaded.ids.filter((x) => x.closed).map((x) => x.key));
   for (const st of stories) {
     const s = { ...st, id: ids[st.key] };
+    if (closedKeys.has(st.key) && !parentBranch && !stopped) {
+      // Merged and closed by an earlier run: the next story starts from the default branch.
+      out.push({ id: s.id, outcome: "merged in an earlier run" });
+      continue;
+    }
     if (stopped) {
       out.push({ id: s.id, outcome: `not started: stacks on ${stopped}` });
       continue;
@@ -494,7 +604,7 @@ const runUnit = async (unit, stories) => {
     }
     if (!built.ok) {
       stopped = s.id;
-      out.push({ id: s.id, outcome: "escalated", reason: built.reason });
+      out.push({ id: s.id, outcome: built.notStarted ? "not started" : "escalated", reason: built.reason });
       continue;
     }
     const pushed = await pushStory(s, built, parentBranch);
@@ -508,29 +618,40 @@ const runUnit = async (unit, stories) => {
     const below = parentMerged;
     const record = { id: s.id, pr: pushed.pr, review: built.result.outcome, designGaps: designGapsOf(built.result) };
     out.push(record);
-    parentMerged = greenStory(s, built, pushed.pr).then((g) => {
-      if (!g.ok) {
+    parentMerged = greenStory(s, built, pushed.pr)
+      .then((g) => {
+        if (!g.ok) {
+          stopped = stopped || s.id;
+          record.outcome = `escalated: ${g.reason}`;
+          return { ok: false };
+        }
+        return below.then((b) => {
+          if (!b.ok) {
+            record.outcome = "not merged: the story below it stopped";
+            return { ok: false, fatal: b.fatal };
+          }
+          return mergeStory(s, built, g).then((m) => {
+            record.outcome = m.ok ? "merged" : "escalated at merge";
+            return m;
+          });
+        });
+      })
+      // This chain runs unawaited while the next story builds, so a throw must end
+      // up in its result: a rejection nobody is listening for yet can kill the run.
+      .catch((e) => {
         stopped = stopped || s.id;
-        record.outcome = `escalated: ${g.reason}`;
-        return { ok: false };
-      }
-      return below.then((b) =>
-        b.ok
-          ? mergeStory(s, built, g).then((m) => {
-              record.outcome = m.ok ? "merged" : "escalated at merge";
-              return m;
-            })
-          : ((record.outcome = "not merged: the story below it stopped"), { ok: false }),
-      );
-    });
+        record.outcome = "workflow error";
+        return { ok: false, fatal: `${s.id}: ${e && e.message ? e.message : e}` };
+      });
     parentBranch = built.started.branch;
   }
   const last = await parentMerged;
+  if (last.fatal) return { ok: false, fatal: last.fatal, stories: out };
   return { ok: !stopped && last.ok, stories: out };
 };
 
 const epicPlanPrompt = (unit) => (findings) => `${house}
-Plan epic ${unit.id} (lane ${unit.lane}) of phase ${N}. Everything it waits on has merged, so plan against the code on origin/${defaultBranch} as it is.
+Plan epic ${unit.id} (lane ${unit.lane}) of phase ${N}. Everything it waits on has merged and the main checkout was just pulled, so plan against the code there as it is.
 Read bd show ${unit.id}, the phase plan ${at(repo, rel.phasePlan)}, the design ${at(repo, rel.design)}, the breakdown's entry for this epic in ${at(repo, rel.breakdown)}, and docs/decisions/phase-${N}/.
 Write ${at(repo, rel.epicPlan(unit.id))} (do not commit): the stories in stack order, each one reviewable PR in this lane's files only, with acceptance criteria a test can check and a review track. Light is for scaffolding, types, config and other changes with nothing worth a fight; anything with logic a reviewer should argue about is full.
 ${findings ? `Revise for these refute findings, and say in the file how each was handled:\n${JSON.stringify(findings, null, 2)}` : ""}`;
@@ -559,12 +680,29 @@ const runUnitWhenReady = async (unit) => {
     if (blockedBy.length) return (unitResults[unit.id] = { ok: false, reason: `waits on stopped ${blockedBy.join(", ")}` });
     let stories = unit.stories;
     if (!stories.length) {
+      unit.hasEpicPlan = true;
+      const exists = planExists(rel.epicPlan(unit.id));
+      // The planner reads the main checkout, which merges on origin leave behind.
+      const synced = await inMain(() =>
+        ops(
+          `In ${repo}: git pull --ff-only origin ${defaultBranch}. Change nothing else. ok is true when the checkout is at origin/${defaultBranch}.`,
+          `sync main for ${unit.id}`,
+          DONE,
+          "Epics",
+        ),
+      );
+      if (!synced || !synced.ok)
+        return (unitResults[unit.id] = {
+          ok: false,
+          reason: `could not bring the main checkout up to date: ${(synced && synced.error) || "the agent died"}`,
+        });
       const planned = await planAndRefute({
         what: `epic ${unit.id}`,
         planPath: rel.epicPlan(unit.id),
         planPrompt: epicPlanPrompt(unit),
         schema: EPIC_PLAN,
         ph: "Epics",
+        exists,
       });
       if (!planned.ok) {
         if (planned.reason === "design change")
@@ -577,14 +715,23 @@ const runUnitWhenReady = async (unit) => {
         return (unitResults[unit.id] = { ok: false, ...planned });
       }
       stories = planned.plan.stories;
-      await inMain(() =>
-        ops(
-          `Commit ${rel.epicPlan(unit.id)} alone to ${defaultBranch} (git pull --rebase first) and push.`,
-          `commit ${unit.id} plan`,
-          undefined,
-          "Epics",
-        ),
-      );
+      if (!stories.length) return (unitResults[unit.id] = { ok: false, reason: "the epic plan has no stories" });
+      if (!planned.existing) {
+        const committed = await inMain(() =>
+          ops(
+            `Commit ${rel.epicPlan(unit.id)} alone to ${defaultBranch} (git pull --rebase first) and push. ok is true only when the commit is on origin/${defaultBranch}; return its sha.`,
+            `commit ${unit.id} plan`,
+            DONE,
+            "Epics",
+          ),
+        );
+        // Story worktrees start from origin, so a plan that is not there binds nobody.
+        if (!committed || !committed.ok)
+          return (unitResults[unit.id] = {
+            ok: false,
+            reason: `committing the epic plan failed: ${(committed && committed.error) || "the agent died"}`,
+          });
+      }
     }
     log(`${unit.id}: ${stories.length} stories (${stories.filter((s) => s.track === "light").length} light)`);
     return (unitResults[unit.id] = await runUnit(unit, stories));
@@ -608,8 +755,9 @@ const gate = await inMain(() =>
   agent(
     `${house}
 Phase gate for phase ${N}. ${allOk ? "Every unit merged." : "Some units stopped; this is a partial report, and the gate does not pass."}
-1. git pull on ${defaultBranch} in ${repo}; uv sync --locked; run the phase test: ${phaseTestCommand}.${allOk ? "\n2. Run the Stalwart check the breakdown asks for at each phase gate (section 7, item 4), with whatever the repo provides for it; if nothing exists yet, say so in the report instead of improvising one." : ""}
-3. Write ${rel.report}: what was built; how the modules are laid out now (a short tree with one line each); the decisions triage recorded (docs/decisions/phase-${N}/), each marked "decided by triage"; every escalation with its reason and bead; the design gaps reviewers noted; deferred-finding beads filed (bd list --label phase:${N} plus discovered-from); and the phase test and Stalwart results.
+1. git pull on ${defaultBranch} in ${repo}; uv sync --locked; run the phase test: ${phaseTestCommand}.
+2. ${allOk ? "Run the Stalwart check the breakdown asks for at each phase gate (section 7, item 4), with whatever the repo provides for it; if nothing exists yet, say so in the report instead of improvising one." : "Skip the Stalwart check: the gate does not pass."}
+3. Write ${rel.report} (replace a report an earlier run left): what was built; how the modules are laid out now (a short tree with one line each); the decisions triage recorded (docs/decisions/phase-${N}/), each marked "decided by triage"; every escalation with its reason and bead; the design gaps reviewers noted; deferred-finding beads filed (bd list --label phase:${N} plus discovered-from); and the phase test and Stalwart results.
 4. Commit the report alone to ${defaultBranch} and push.
 5. For each child epic of ${phaseEpic} whose stories are all closed, bd close it. Leave ${phaseEpic} itself open: Dan closes it when he says go. Then bd dolt push.
 Unit results:

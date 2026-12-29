@@ -3,14 +3,14 @@
 from fastapi import APIRouter, Response, status
 from fastapi.responses import RedirectResponse
 
-from calcify.api.schemas import LoginRequest, Member
+from calcify.api.schemas import Member
 
 router = APIRouter(tags=['auth'])
 
 
-@router.post('/auth/login')
-async def login(body: LoginRequest, response: Response) -> Member:
-    """Sign in with a username and password. Sets the session cookie."""
+@router.get('/auth/login', response_class=RedirectResponse, status_code=status.HTTP_302_FOUND)
+async def login() -> RedirectResponse:
+    """Start an OpenID Connect sign-in: redirect to the identity provider."""
     raise NotImplementedError
 
 

@@ -1,29 +1,15 @@
 """Request and response bodies for the HTTP API (design doc section 7).
 
 These are wire shapes only. They mirror the design doc's data model (sections 4 and 5) closely, but the server's
-own domain objects will live elsewhere and be converted at the API boundary.
+own domain objects live in ``calcify.model`` and are converted at the API boundary.
 """
 
 from datetime import date, timedelta
-from enum import StrEnum
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
 
-type MemberId = str
-"""Stable id of a household member, e.g. ``dan``. Never changes, even on rename."""
-
-type ListId = str
-"""Id of a CalDAV task list on the account."""
-
-type TaskUid = str
-"""The task's iCalendar UID. A task is identified by its list and its UID."""
-
-type TemplateId = str
-"""Id of a template in calcify's database."""
-
-type ETag = str
-"""The CalDAV ETag of a task, sent back as ``If-Match`` on writes."""
+from calcify.model.tasks import ETag, ListId, MemberId, TaskRemovedReason, TaskStatus, TaskUid, TemplateId
 
 type DueDate = AwareDatetime | date
 """A day by default. A time is optional and always carries a timezone."""
@@ -38,7 +24,7 @@ class Schema(BaseModel):
     model_config = ConfigDict(extra='forbid')
 
 
-# --- Members, lists and sign-in ---------------------------------------------------------------------------------
+# --- Members and lists -------------------------------------------------------------------------------------------
 
 
 class Member(Schema):
@@ -51,20 +37,7 @@ class TaskList(Schema):
     name: str
 
 
-class LoginRequest(Schema):
-    username: str
-    password: str
-
-
 # --- Tasks -------------------------------------------------------------------------------------------------------
-
-
-class TaskStatus(StrEnum):
-    """iCalendar ``STATUS``. ``CANCELLED`` is how calcify records a skipped instance."""
-
-    NEEDS_ACTION = 'NEEDS-ACTION'
-    COMPLETED = 'COMPLETED'
-    CANCELLED = 'CANCELLED'
 
 
 class Alarm(Schema):
@@ -282,12 +255,6 @@ class Snapshot(Schema):
     templates: list[Template]
     tasks: list[Task]
     """Every open task."""
-
-
-class TaskRemovedReason(StrEnum):
-    COMPLETED = 'completed'
-    SKIPPED = 'skipped'
-    DELETED = 'deleted'
 
 
 class TaskRemoved(Schema):

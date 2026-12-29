@@ -1,0 +1,103 @@
+"""Tasks, task lists and members."""
+
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from enum import StrEnum
+
+type MemberId = str
+"""Stable id of a household member, e.g. ``dan``. Minted once, at first sign-in, and never changed.
+
+It matches ``[a-z0-9-]+``, which keeps it safe as a property value.
+"""
+
+type ListId = str
+"""Id of a CalDAV task list: the last path segment of its collection URL, URL-decoded.
+
+It is stable when the list is renamed, and it is what ``exclude_lists`` names.
+"""
+
+type TaskUid = str
+"""The task's iCalendar UID. A task is identified by its list and its UID."""
+
+type TemplateId = str
+"""Id of a template in calcify's database."""
+
+type ETag = str
+"""The CalDAV ETag of a task, exactly what the server sent, quotes included. Sent back as ``If-Match`` on writes."""
+
+type DueDate = date | datetime
+"""A day, or a time that always carries a timezone: no model object ever holds a naive datetime.
+
+A time another client wrote with no usable timezone is read in the configured ``timezone``.
+Never use this in a wire shape, where it would let the API accept times without a timezone.
+"""
+
+
+class TaskStatus(StrEnum):
+    """iCalendar ``STATUS``. ``CANCELLED`` is how calcify records a skipped instance."""
+
+    NEEDS_ACTION = 'NEEDS-ACTION'
+    COMPLETED = 'COMPLETED'
+    CANCELLED = 'CANCELLED'
+
+
+class TaskRemovedReason(StrEnum):
+    COMPLETED = 'completed'
+    SKIPPED = 'skipped'
+    DELETED = 'deleted'
+
+
+@dataclass(frozen=True, slots=True)
+class Alarm:
+    """A ``VALARM``: when phones notify, relative to the task's due date.
+
+    An alarm that can't be expressed as an offset before the due date reads as no alarm, and stays untouched in the
+    VTODO.
+    """
+
+    before_due: timedelta
+
+
+@dataclass(frozen=True, slots=True)
+class Task:
+    """An open or finished task: native fields plus calcify's ``X-CALCIFY-*`` properties.
+
+    A missing ``STATUS`` reads as open, unless the VTODO has ``COMPLETED``, which makes it completed.
+    ``IN-PROCESS`` reads as open.
+    """
+
+    list_id: ListId
+    uid: TaskUid
+    etag: ETag
+    summary: str
+    description: str | None = None
+    due: DueDate | None = None
+    start: DueDate | None = None
+    status: TaskStatus = TaskStatus.NEEDS_ACTION
+    completed: datetime | None = None
+    priority: int = 0
+    """iCalendar ``PRIORITY``: 0 is undefined, 1 is highest, 9 is lowest."""
+    categories: tuple[str, ...] = ()
+    alarm: Alarm | None = None
+    template_id: TemplateId | None = None
+    """``X-CALCIFY-TEMPLATE``. ``None`` means a one-off task."""
+    prev_uid: TaskUid | None = None
+    """``X-CALCIFY-PREV``: the instance whose action created this one."""
+    assignee: MemberId | None = None
+    """``X-CALCIFY-ASSIGNEE``. ``None`` means unassigned, open to anyone to claim."""
+
+    @property
+    def is_open(self) -> bool:
+        return self.status == TaskStatus.NEEDS_ACTION
+
+
+@dataclass(frozen=True, slots=True)
+class TaskList:
+    id: ListId
+    name: str
+
+
+@dataclass(frozen=True, slots=True)
+class Member:
+    id: MemberId
+    name: str

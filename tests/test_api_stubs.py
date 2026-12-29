@@ -99,7 +99,7 @@ CASES = [
     Case('DELETE', TEMPLATE, '/templates/water-plants'),
     Case('POST', f'{TEMPLATE}/instances', '/templates/water-plants/instances', json={'assignee': 'dan'}),
     # Auth
-    Case('POST', '/auth/login', '/auth/login', json={'username': 'dan', 'password': 'hunter2'}),
+    Case('GET', '/auth/login', '/auth/login'),
     Case('POST', '/auth/logout', '/auth/logout'),
     Case('GET', '/auth/oidc/callback', '/auth/oidc/callback', params={'code': 'c0de', 'state': 'st4te'}),
     Case('GET', '/me', '/me'),

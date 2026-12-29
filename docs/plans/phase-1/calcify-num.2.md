@@ -36,7 +36,10 @@ def decode(ics: str, *, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Task
 def update(ics: str, task: Task, *, now: datetime, timezone: ZoneInfo) -> str: ...
 def create(task: Task, *, now: datetime, timezone: ZoneInfo) -> str: ...
 
+
 class UnreadableTask(ValueError): ...  # from decode, and from update when ics can't be read
+
+
 class UnwritableTask(ValueError): ...  # from update and create
 ```
 

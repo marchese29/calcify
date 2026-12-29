@@ -6,7 +6,7 @@ export const meta = {
     "Dan says to start or resume a calcify phase. args: { phase, phaseEpic, repo, loopDir }. Run it with the main checkout on the default branch. A re-run picks up committed plans, existing beads, worktrees and PRs.",
   phases: [
     { title: "Preflight" },
-    { title: "Phase plan", detail: "contract, phase test, epic order; refuted" },
+    { title: "Phase plan", detail: "contract, phase test, epic order; refuted", model: "opus" },
     { title: "Epics", detail: "epic plan, refute, load stories", model: "opus" },
     { title: "Stories", detail: "full or light track per story" },
     { title: "Ship", detail: "stacked PR, CI to green, merge in order", model: "sonnet" },
@@ -34,6 +34,8 @@ if (missingArgs.length)
 const { phase: N, phaseEpic, repo, loopDir, defaultBranch = "main" } = args;
 const loopScripts = args.loopScripts || `${repo.replace(/\/$/, "")}/.worktrees/.loop`;
 const MAX_REFUTE_ROUNDS = 2;
+// Planners, refuters and plan readers run on this model, for the phase and for each epic.
+const PLAN_MODEL = "opus";
 // The third red CI result on one story escalates it (breakdown 6.1, stage 5).
 const MAX_RED_CI_ROUNDS = 3;
 
@@ -233,11 +235,11 @@ const planAndRefute = async ({ what, planPath, planPrompt, schema, ph, exists })
     const read = await agent(
       `${house}
 The plan for ${what} is already committed at ${at(repo, planPath)} and is settled. Read it and return it as structured data, exactly as written: add, drop and reword nothing, and change no file.`,
-      { label: `read ${what} plan`, phase: ph, schema },
+      { label: `read ${what} plan`, phase: ph, model: PLAN_MODEL, schema },
     );
     return read ? { ok: true, plan: read, existing: true } : { ok: false, reason: `reading the ${what} plan failed` };
   }
-  let plan = await agent(planPrompt(null), { label: `plan ${what}`, phase: ph, schema });
+  let plan = await agent(planPrompt(null), { label: `plan ${what}`, phase: ph, model: PLAN_MODEL, schema });
   if (!plan) return { ok: false, reason: `planning ${what} failed` };
   for (let round = 1; round <= MAX_REFUTE_ROUNDS; round++) {
     const refute = await agent(
@@ -247,7 +249,7 @@ Plan for ${what}, as structured data:
 ${JSON.stringify(plan, null, 2)}
 Look for: anything that contradicts the design; a design section the plan should cover and doesn't; work that crosses lane boundaries (section 3); acceptance criteria no test can check; more than this step needs; stories that are not one reviewable PR each; a light track on a story that deserves full scrutiny. Read-only: change nothing.
 Verdict "sound" if nothing is worth another round.`,
-      { label: `refute ${what} ${round}`, phase: ph, schema: REFUTE },
+      { label: `refute ${what} ${round}`, phase: ph, model: PLAN_MODEL, schema: REFUTE },
     );
     if (!refute) return { ok: false, reason: `refuting ${what} failed` };
     const designChanges = refute.findings.filter((f) => f.designChange);
@@ -257,6 +259,7 @@ Verdict "sound" if nothing is worth another round.`,
     const revised = await agent(planPrompt(refute.findings), {
       label: `revise ${what} ${round}`,
       phase: ph,
+      model: PLAN_MODEL,
       schema,
     });
     if (!revised) return { ok: false, reason: `revising ${what} failed` };
@@ -339,7 +342,7 @@ let problems = unitProblems(phasePlanned.plan.units);
 if (problems.length && !phasePlanned.existing) {
   const fixed = await agent(
     phasePlanPrompt(problems.map((p) => ({ title: "The units cannot be put in a run order", detail: p, designChange: false }))),
-    { label: `revise phase ${N} order`, phase: "Phase plan", schema: PHASE_PLAN },
+    { label: `revise phase ${N} order`, phase: "Phase plan", model: PLAN_MODEL, schema: PHASE_PLAN },
   );
   if (fixed) {
     phasePlanned.plan = fixed;

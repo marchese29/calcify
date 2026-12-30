@@ -11,13 +11,21 @@ import pytest
 from fastapi.testclient import TestClient
 
 from calcify.api import Context, attach
+from calcify.api.schemas import TemplatePatch
 from calcify.api.wire import wire_template
 from calcify.app import app
 from calcify.db import Identity
-from calcify.model.templates import CalendarSchedule, InvalidSchedule
+from calcify.model.templates import (
+    CalendarSchedule,
+    CreateAction,
+    FixedAssignee,
+    InvalidSchedule,
+    ScheduleDue,
+    Template,
+)
 from calcify.state import load_state
 from tests.state.helpers import CHORES, ERRANDS
-from tests.support.api import a_template, session_cookie, sign_in
+from tests.support.api import a_template, every_field_task, session_cookie, sign_in
 from tests.support.event_stream import Event, EventStream, serving
 from tests.support.task_store import InMemoryTaskStore
 
@@ -106,9 +114,18 @@ class Calcify:
         assert await self.stream.event() == Event('template.upserted', created)
         return created
 
-    async def assert_nothing_happened(self):
-        """Nothing was stored beside ``EMPTY``, and the next event is that of a change made now."""
-        assert self.context.database.templates() == (EMPTY,)
+    async def change(self, template_id: str, body: dict[str, Any]) -> Any:
+        """Patches a template, and checks that the database and the stream have what was answered."""
+        response = await self.client.patch(f'/templates/{template_id}', json=body)
+        assert response.status_code == 200
+        changed = response.json()
+        assert self.stored(template_id) == changed
+        assert await self.stream.event() == Event('template.upserted', changed)
+        return changed
+
+    async def assert_nothing_happened(self, stored: tuple[Template, ...] = (EMPTY,)):
+        """The database holds just ``stored``, and the next event is that of a change made now."""
+        assert self.context.database.templates() == stored
         marker = a_template('marker')
         await self.context.templates.add(marker)
         assert (await self.stream.event()).data['id'] == marker.id
@@ -211,32 +228,32 @@ def test_an_update_keeps_only_what_it_names(run: Callable[[Test], None], changes
     run(test)
 
 
-@pytest.mark.parametrize(
-    ('body', 'unknown'),
-    [
-        pytest.param({'list_id': 'nowhere'}, 'nowhere', id='list'),
-        pytest.param({'on_completed': [{'kind': 'create', 'list_id': 'nowhere'}]}, 'nowhere', id='action list'),
-        pytest.param({'on_completed': [{'kind': 'create', 'template_id': 'nothing'}]}, 'nothing', id='template'),
-        pytest.param(
-            {'on_completed': [{'kind': 'create', 'assignee': {'kind': 'fixed', 'member': 'nobody'}}]},
-            'nobody',
-            id='fixed member',
-        ),
-        pytest.param(
-            {'on_completed': [{'kind': 'create', 'assignee': {'kind': 'rotation', 'members': ['dan', 'nobody']}}]},
-            'nobody',
-            id='rotation member',
-        ),
-        pytest.param(
-            {'on_completed': [{'kind': 'update', 'changes': {'assignee': 'nobody'}}]}, 'nobody', id='update assignee'
-        ),
-        pytest.param(
-            {'on_completed': [{'kind': 'create', 'assignee': {'kind': 'fixed', 'member': 'gone'}}]},
-            'gone',
-            id='removed member',
-        ),
-    ],
-)
+UNKNOWN_IDS = [
+    pytest.param({'list_id': 'nowhere'}, 'nowhere', id='list'),
+    pytest.param({'on_completed': [{'kind': 'create', 'list_id': 'nowhere'}]}, 'nowhere', id='action list'),
+    pytest.param({'on_completed': [{'kind': 'create', 'template_id': 'nothing'}]}, 'nothing', id='template'),
+    pytest.param(
+        {'on_completed': [{'kind': 'create', 'assignee': {'kind': 'fixed', 'member': 'nobody'}}]},
+        'nobody',
+        id='fixed member',
+    ),
+    pytest.param(
+        {'on_completed': [{'kind': 'create', 'assignee': {'kind': 'rotation', 'members': ['dan', 'nobody']}}]},
+        'nobody',
+        id='rotation member',
+    ),
+    pytest.param(
+        {'on_completed': [{'kind': 'update', 'changes': {'assignee': 'nobody'}}]}, 'nobody', id='update assignee'
+    ),
+    pytest.param(
+        {'on_completed': [{'kind': 'create', 'assignee': {'kind': 'fixed', 'member': 'gone'}}]},
+        'gone',
+        id='removed member',
+    ),
+]
+
+
+@pytest.mark.parametrize(('body', 'unknown'), UNKNOWN_IDS)
 def test_an_unknown_id_is_refused(run: Callable[[Test], None], body: dict[str, Any], unknown: str):
     async def test(calcify: Calcify):
         response = await calcify.client.post('/templates', json=MINIMAL | body)
@@ -248,12 +265,18 @@ def test_an_unknown_id_is_refused(run: Callable[[Test], None], body: dict[str, A
     run(test)
 
 
-def test_a_schedule_that_gives_no_due_dates_is_refused(run: Callable[[Test], None], monkeypatch: pytest.MonkeyPatch):
+@pytest.fixture
+def refused_schedules(monkeypatch: pytest.MonkeyPatch):
+    """Every calendar schedule is refused as it is built."""
+
     def refuse(_schedule: CalendarSchedule, *_fields: object):
         raise InvalidSchedule('never due')
 
     monkeypatch.setattr(CalendarSchedule, '__init__', refuse)
 
+
+@pytest.mark.usefixtures('refused_schedules')
+def test_a_schedule_that_gives_no_due_dates_is_refused(run: Callable[[Test], None]):
     async def test(calcify: Calcify):
         response = await calcify.client.post('/templates', json=EVERY_FIELD)
 
@@ -273,9 +296,215 @@ def test_a_blank_title_is_refused(run: Callable[[Test], None]):
     run(test)
 
 
-@pytest.mark.parametrize('body', [MINIMAL, {'summary': 1, 'colour': 'red'}], ids=['well formed', 'wrong shape'])
-def test_creating_a_template_needs_a_session(attached: Context, body: dict[str, Any]):
-    response = TestClient(app).post('/templates', json=body)
+CHANGES: dict[str, Any] = {
+    'summary': 'Run the dishwasher',
+    'description': 'Eco cycle',
+    'priority': 5,
+    'categories': ['chores'],
+    'alarm': {'before_due': 'PT30M'},
+    'list_id': ERRANDS.id,
+    'schedule': {'kind': 'after_completion', 'interval': 'P4D', 'time': '08:00:00'},
+    'on_completed': [
+        {
+            'kind': 'create',
+            'template_id': EMPTY.id,
+            'due': {'kind': 'schedule'},
+            'list_id': None,
+            'assignee': {'kind': 'nobody'},
+        }
+    ],
+    'settings': {'apply_edits_to_open_instances': True},
+}
+"""A value for each field of ``TemplatePatch`` that differs from the one in ``EVERY_FIELD``."""
+
+
+def test_there_is_a_change_for_every_field_of_a_patch():
+    assert CHANGES.keys() == TemplatePatch.model_fields.keys()
+
+
+@pytest.mark.parametrize('field', CHANGES)
+def test_a_patch_changes_only_the_field_it_names(run: Callable[[Test], None], field: str):
+    async def test(calcify: Calcify):
+        created = await calcify.create(EVERY_FIELD)
+
+        changed = await calcify.change(created['id'], {field: CHANGES[field]})
+
+        assert changed == created | {field: CHANGES[field]}
+
+    run(test)
+
+
+def test_null_clears_a_field(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        created = await calcify.create(EVERY_FIELD)
+        cleared: dict[str, Any] = dict.fromkeys(('description', 'alarm', 'priority', 'categories'))
+
+        changed = await calcify.change(created['id'], cleared)
+
+        assert changed == created | {'description': None, 'alarm': None, 'priority': 0, 'categories': []}
+
+    run(test)
+
+
+@pytest.mark.parametrize('body', [{}, {'settings': {}}], ids=['nothing named', 'empty settings'])
+def test_a_patch_that_names_no_value_changes_nothing(run: Callable[[Test], None], body: dict[str, Any]):
+    async def test(calcify: Calcify):
+        created = await calcify.create(EVERY_FIELD)
+
+        assert await calcify.change(created['id'], body) == created
+
+    run(test)
+
+
+@pytest.mark.parametrize('sent', ['left out', 'null', 'its own id'])
+def test_a_patched_action_that_names_no_other_template_means_this_one(run: Callable[[Test], None], sent: str):
+    async def test(calcify: Calcify):
+        template_id = (await calcify.create(MINIMAL))['id']
+        ways: dict[str, dict[str, Any]] = {
+            'left out': {},
+            'null': {'template_id': None},
+            'its own id': {'template_id': template_id},
+        }
+        actions: list[dict[str, Any]] = [
+            {'kind': 'create'} | ways[sent],
+            {'kind': 'update', 'changes': {}} | ways[sent],
+        ]
+
+        changed = await calcify.change(template_id, {'on_completed': actions})
+
+        assert [action['template_id'] for action in changed['on_completed']] == [template_id] * 2
+
+    run(test)
+
+
+STALE = replace(
+    a_template('stale'),
+    list_id='nowhere',
+    on_completed=(CreateAction('deleted', ScheduleDue(), None, FixedAssignee('gone')),),
+)
+"""Names a list and a template that are gone, and a removed member."""
+
+
+def test_ids_in_fields_a_patch_leaves_out_are_not_checked(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        calcify.context.database.add_template(STALE)
+        before = calcify.stored(STALE.id)
+
+        changed = await calcify.change(STALE.id, {'summary': 'Renamed'})
+
+        assert changed == before | {'summary': 'Renamed'}
+
+    run(test)
+
+
+def test_every_action_of_a_patched_on_completed_is_checked(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        calcify.context.database.add_template(STALE)
+        stored = calcify.context.database.templates()
+        actions = [{'kind': 'create'}, {'kind': 'create', 'template_id': 'deleted'}]
+
+        response = await calcify.client.patch(f'/templates/{STALE.id}', json={'on_completed': actions})
+
+        assert response.status_code == 422
+        assert repr('deleted') in response.json()['detail']
+        await calcify.assert_nothing_happened(stored)
+
+    run(test)
+
+
+@pytest.mark.parametrize(('body', 'unknown'), UNKNOWN_IDS)
+def test_a_patch_with_an_unknown_id_is_refused(run: Callable[[Test], None], body: dict[str, Any], unknown: str):
+    async def test(calcify: Calcify):
+        response = await calcify.client.patch(f'/templates/{EMPTY.id}', json=body)
+
+        assert response.status_code == 422
+        assert repr(unknown) in response.json()['detail']
+        await calcify.assert_nothing_happened()
+
+    run(test)
+
+
+@pytest.mark.usefixtures('refused_schedules')
+def test_a_patch_with_a_schedule_that_gives_no_due_dates_is_refused(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        response = await calcify.client.patch(f'/templates/{EMPTY.id}', json={'schedule': EVERY_FIELD['schedule']})
+
+        assert (response.status_code, response.json()) == (422, {'detail': 'never due'})
+        await calcify.assert_nothing_happened()
+
+    run(test)
+
+
+@pytest.mark.usefixtures('refused_schedules')
+@pytest.mark.parametrize(
+    ('template_id', 'body', 'status'),
+    [
+        pytest.param('nothing', {'colour': 'red'}, 422, id='unknown template, wrong shape'),
+        pytest.param('nothing', {'list_id': 'nowhere'}, 404, id='unknown template and list'),
+        pytest.param('nothing', {'schedule': EVERY_FIELD['schedule']}, 404, id='unknown template, refused schedule'),
+        pytest.param(EMPTY.id, {'summary': '  '}, 422, id='blank title'),
+    ],
+)
+def test_the_order_of_refusals(run: Callable[[Test], None], template_id: str, body: dict[str, Any], status: int):
+    async def test(calcify: Calcify):
+        response = await calcify.client.patch(f'/templates/{template_id}', json=body)
+
+        assert response.status_code == status
+        await calcify.assert_nothing_happened()
+
+    run(test)
+
+
+def test_a_deleted_template_is_gone(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        created = await calcify.create(EVERY_FIELD)
+
+        response = await calcify.client.delete(f'/templates/{created["id"]}')
+
+        assert response.status_code == 204
+        assert await calcify.stream.event() == Event('template.removed', created)
+        async with calcify.client.stream('GET', '/events') as later:
+            snapshot = await EventStream(later).event()
+            assert [template['id'] for template in snapshot.data['templates']] == [EMPTY.id]
+        assert (await calcify.client.delete(f'/templates/{created["id"]}')).status_code == 404
+        await calcify.assert_nothing_happened()
+
+    run(test)
+
+
+def test_deleting_a_template_leaves_what_names_it(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        other = await calcify.create(MINIMAL | {'on_completed': [{'kind': 'create', 'template_id': EMPTY.id}]})
+        task = replace(every_field_task(CHORES.id, 'held', ''), template_id=EMPTY.id)
+        _ = await calcify.context.writer.create(task)
+        held = await calcify.stream.event()
+        assert (held.name, held.data['template_id']) == ('task.upserted', EMPTY.id)
+
+        response = await calcify.client.delete(f'/templates/{EMPTY.id}')
+
+        assert response.status_code == 204
+        assert (await calcify.stream.event()).name == 'template.removed'
+        assert calcify.stored(other['id']) == other
+        async with calcify.client.stream('GET', '/events') as later:
+            snapshot = await EventStream(later).event()
+            assert snapshot.data['tasks'] == [held.data]
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('method', 'path', 'body'),
+    [
+        pytest.param('POST', '/templates', MINIMAL, id='create'),
+        pytest.param('POST', '/templates', {'summary': 1, 'colour': 'red'}, id='create, wrong shape'),
+        pytest.param('PATCH', f'/templates/{EMPTY.id}', {'summary': 'Renamed'}, id='change'),
+        pytest.param('DELETE', f'/templates/{EMPTY.id}', None, id='delete'),
+    ],
+)
+def test_a_template_route_needs_a_session(attached: Context, method: str, path: str, body: dict[str, Any] | None):
+    attached.database.add_template(EMPTY)
+
+    response = TestClient(app).request(method, path, json=body)
 
     assert response.status_code == 401
-    assert attached.database.templates() == ()
+    assert attached.database.templates() == (EMPTY,)

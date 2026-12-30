@@ -43,24 +43,6 @@ CASES = [
     Case('POST', f'{TASK}/skip', '/lists/home/tasks/abc-123/skip'),
     Case('GET', f'{TASK}/history', '/lists/home/tasks/abc-123/history'),
     # Templates
-    Case(
-        'PATCH',
-        TEMPLATE,
-        '/templates/water-plants',
-        json={
-            'description': None,
-            'schedule': {'kind': 'after_completion', 'interval': 'P4D', 'time': '08:00:00'},
-            'on_completed': [
-                {
-                    'kind': 'create',
-                    'template_id': 'water-plants',
-                    'assignee': {'kind': 'rotation', 'members': ['dan', 'sam']},
-                },
-                {'kind': 'update', 'template_id': 'feed-plants', 'changes': {'assignee': 'sam'}},
-            ],
-        },
-    ),
-    Case('DELETE', TEMPLATE, '/templates/water-plants'),
     Case('POST', f'{TEMPLATE}/instances', '/templates/water-plants/instances', json={'assignee': 'dan'}),
 ]
 
@@ -81,6 +63,8 @@ IMPLEMENTED = {
     ('POST', f'{TASK}/complete'),
     ('POST', f'{TASK}/reopen'),
     ('POST', '/templates'),
+    ('PATCH', TEMPLATE),
+    ('DELETE', TEMPLATE),
 }
 
 

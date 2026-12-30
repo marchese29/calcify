@@ -150,6 +150,8 @@ class CalDavStore:
     now: Callable[[], datetime]
     _urls: dict[ListId, str] = field(default_factory=dict[ListId, str], init=False)
     """The URL of each task list the last discovery found."""
+    _unknown_excluded: set[str] = field(default_factory=set[str], init=False)
+    """The excluded names the last discovery found to be no calendar, so that each is warned about once."""
     _records: dict[ListId, _Record] = field(default_factory=dict[ListId, _Record], init=False)
     _hrefs: dict[ListId, dict[TaskUid, str]] = field(default_factory=dict[ListId, dict[TaskUid, str]], init=False)
     """The href of every task returned and not deleted since, for writes."""
@@ -165,8 +167,11 @@ class CalDavStore:
         calendars = [entry for entry in found.entries if _is_calendar(entry)]
 
         excluded = set(self.config.exclude_lists)
-        for unknown in sorted(excluded - {_list_id(entry.href) for entry in calendars}):
-            _log.warning('exclude_lists names %r, which is no list on the account', unknown)
+        unknown = excluded - {_list_id(entry.href) for entry in calendars}
+        for name in sorted(unknown - self._unknown_excluded):
+            _log.warning('exclude_lists names %r, which is no list on the account', name)
+        self._unknown_excluded.clear()
+        self._unknown_excluded.update(unknown)
         managed = [entry for entry in calendars if _holds_tasks(entry) and _list_id(entry.href) not in excluded]
         urls = {_list_id(entry.href): urljoin(found.url, entry.href) for entry in managed}
         self._urls.clear()

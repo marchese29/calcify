@@ -10,12 +10,12 @@ import pytest
 
 import calcify.store.client
 from calcify.model.config import CalDavConfig
-from calcify.model.ports import StoreError
-from calcify.model.tasks import TaskList
+from calcify.model.ports import NotFound, StoreError
+from calcify.model.tasks import Task, TaskList
 from calcify.store import open_store
-from tests.support.account import TIMEZONE, account_config, make_mixed_calendar
+from tests.support.account import TIMEZONE, account_config, make_mixed_calendar, warnings
 from tests.support.caldav import CalDavAccount
-from tests.support.caldav_client import make_calendar
+from tests.support.caldav_client import delete_calendar, make_calendar
 from tests.support.process import free_port
 from tests.support.stand_in import CALENDAR, Reply, discovery, multistatus, response, stand_in
 
@@ -82,6 +82,75 @@ def test_excluded_list_is_left_out_and_an_unknown_entry_is_warned_about(
     [warning] = [record for record in caplog.records if record.name.startswith('calcify.')]
     assert warning.levelname == 'WARNING'
     assert "'erands'" in warning.getMessage()
+
+
+def test_unknown_excluded_name_is_warned_about_once(
+    caldav_server: CalDavAccount, client: httpx2.Client, caplog: pytest.LogCaptureFixture
+):
+    _ = make_calendar(client, 'chores')
+
+    async def run():
+        async with open_store(account_config(caldav_server, exclude=('erands',)), TIMEZONE) as store:
+            for _ in range(3):
+                _ = await store.lists()
+            [warning] = warnings(caplog)
+            assert "'erands'" in warning
+
+            with pytest.raises(NotFound):
+                _ = await store.create(Task('unmanaged', 'water', '', 'Water plants'))
+            assert warnings(caplog) == [warning]
+
+    asyncio.run(run())
+
+
+def test_unknown_excluded_name_is_warned_about_again_after_it_was_a_calendar(
+    caldav_server: CalDavAccount, client: httpx2.Client, caplog: pytest.LogCaptureFixture
+):
+    _ = make_calendar(client, 'chores')
+
+    async def run():
+        async with open_store(account_config(caldav_server, exclude=('erands',)), TIMEZONE) as store:
+
+            async def list_ids() -> list[str]:
+                caplog.clear()
+                return [task_list.id for task_list in await store.lists()]
+
+            _ = await list_ids()
+            erands = make_calendar(client, 'erands')
+
+            assert await list_ids() == ['chores']
+            assert warnings(caplog) == []
+
+            delete_calendar(client, erands)
+
+            assert await list_ids() == ['chores']
+            [warning] = warnings(caplog)
+            assert "'erands'" in warning
+
+            _ = await list_ids()
+            assert warnings(caplog) == []
+
+    asyncio.run(run())
+
+
+def test_failed_lookup_does_not_make_an_unknown_excluded_name_warn_again(caplog: pytest.LogCaptureFixture):
+    with stand_in(discovery()) as server:
+
+        async def run():
+            async with open_store(_config(server.url, exclude=('erands',)), TIMEZONE) as store:
+                _ = await store.lists()
+                assert len(warnings(caplog)) == 1
+                caplog.clear()
+
+                working, server.replies['/'] = server.replies['/'], BROKEN['status 500']
+                with pytest.raises(StoreError):
+                    _ = await store.lists()
+                server.replies['/'] = working
+                _ = await store.lists()
+
+                assert warnings(caplog) == []
+
+        asyncio.run(run())
 
 
 def test_list_without_a_component_set_or_a_name_is_a_task_list_named_by_its_id():

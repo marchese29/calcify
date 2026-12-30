@@ -53,6 +53,10 @@ Stories S1 to S6 of the [epic plan](../../plans/phase-2/calcify-84c.1.md)
   list the store does not manage is stated by two helpers, one for reads and
   one for writes, over one lookup. No helper takes the exception class as an
   argument. (decided by triage, 2026-12-30)
+- The docstring of `CalDavStore.update` names the one exception to "only the
+  fields calcify models change": a new status removes `PERCENT-COMPLETE`
+  (phase plan 1.2). It agrees with the docstring of `codec.update`, which owns
+  the rule. (decided by triage, 2026-12-30)
 
 ## Review-pass rules
 

@@ -1,25 +1,54 @@
-"""The store: finds the account's task lists."""
+"""The store: finds the account's task lists and loads their tasks."""
 
 import logging
-from collections.abc import AsyncGenerator
+import secrets
+from collections.abc import AsyncGenerator, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
+from itertools import batched
 from urllib.parse import unquote, urljoin, urlsplit
+from xml.etree import ElementTree
 from zoneinfo import ZoneInfo
 
 from caldav.aio import AsyncDAVClient
 
+from calcify.codec import NoTask, UnreadableTask, decode
 from calcify.model.config import CalDavConfig
-from calcify.model.ports import StoreError
-from calcify.model.tasks import ListId, TaskList
-from calcify.store.client import CALDAV, DAV, Entry, connect, request
+from calcify.model.ports import FullSync, StoreError, SyncToken
+from calcify.model.tasks import ETag, ListId, Task, TaskList, TaskUid
+from calcify.store.client import (
+    CALDAV,
+    DAV,
+    Entry,
+    GarbledAnswer,
+    connect,
+    href_key,
+    propfind,
+    report,
+    sync_collection,
+)
 
 _log = logging.getLogger(__name__)
+
+_MULTIGET_SIZE = 100
+
+_ETAG = f'{DAV}getetag'
+_TEXT = f'{CALDAV}calendar-data'
 
 
 def _propfind_body(*props: str) -> str:
     namespaces = 'xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav"'
     return f'<d:propfind {namespaces}><d:prop>{"".join(props)}</d:prop></d:propfind>'
+
+
+def _multiget_body(hrefs: Sequence[str], tags: Sequence[str]) -> str:
+    multiget = ElementTree.Element(f'{CALDAV}calendar-multiget')
+    prop = ElementTree.SubElement(multiget, f'{DAV}prop')
+    for tag in tags:
+        _ = ElementTree.SubElement(prop, tag)
+    for href in hrefs:
+        ElementTree.SubElement(multiget, f'{DAV}href').text = href
+    return ElementTree.tostring(multiget, encoding='unicode')
 
 
 def _list_id(href: str) -> ListId:
@@ -44,10 +73,39 @@ def _task_list(entry: Entry) -> TaskList:
     return TaskList(list_id, list_id if name is None or not name.text else name.text)
 
 
+def _prop_text(href: str, entry: Entry, tag: str) -> str:
+    """The text of a property that the answer for the object at `href` must hold."""
+    prop = entry.props.get(tag)
+    if prop is None or not prop.text:
+        raise StoreError(f'the server gave an unusable answer for {href}')
+    return prop.text
+
+
+@dataclass(frozen=True, slots=True)
+class _Object:
+    etag: ETag
+    ics: str
+
+
+@dataclass(frozen=True, slots=True)
+class _Record:
+    """What the store holds about a list it has returned."""
+
+    token: SyncToken
+    """The store's own, as the caller got it."""
+    server_token: str
+    uids: Mapping[str, TaskUid]
+    """The UID of every task returned, by its href's key."""
+
+
 @dataclass(frozen=True, slots=True)
 class CalDavStore:
     client: AsyncDAVClient
     config: CalDavConfig
+    timezone: ZoneInfo
+    _urls: dict[ListId, str] = field(default_factory=dict[ListId, str], init=False)
+    """The URL of each task list the last discovery found."""
+    _records: dict[ListId, _Record] = field(default_factory=dict[ListId, _Record], init=False)
 
     async def lists(self) -> tuple[TaskList, ...]:
         """Every task list, without excluded lists and collections that can't hold tasks."""
@@ -56,18 +114,31 @@ class CalDavStore:
         )
         home = await self._linked_url(principal, f'{CALDAV}calendar-home-set', '<c:calendar-home-set/>')
         body = _propfind_body('<d:resourcetype/>', '<d:displayname/>', '<c:supported-calendar-component-set/>')
-        found = await request(self.client, home, body, depth=1)
+        found = await propfind(self.client, home, body, depth=1)
         calendars = [entry for entry in found.entries if _is_calendar(entry)]
 
         excluded = set(self.config.exclude_lists)
         for unknown in sorted(excluded - {_list_id(entry.href) for entry in calendars}):
             _log.warning('exclude_lists names %r, which is no list on the account', unknown)
-        task_lists = (_task_list(entry) for entry in calendars if _holds_tasks(entry))
-        return tuple(task_list for task_list in task_lists if task_list.id not in excluded)
+        managed = [entry for entry in calendars if _holds_tasks(entry) and _list_id(entry.href) not in excluded]
+        urls = {_list_id(entry.href): urljoin(found.url, entry.href) for entry in managed}
+        self._urls.clear()
+        self._urls.update(urls)
+        return tuple(_task_list(entry) for entry in managed)
+
+    async def load(self, list_id: ListId) -> FullSync:
+        """Every task in the list."""
+        url = await self._list_url(list_id)
+        hrefs, server_token = await self._all_hrefs(url)
+        tasks = await self._tasks(list_id, url, hrefs)
+        token = secrets.token_hex()
+        uids = {key: task.uid for key, task in tasks.items()}
+        self._records[list_id] = _Record(token, server_token, uids)
+        return FullSync(tuple(tasks.values()), token)
 
     async def _linked_url(self, url: str, tag: str, prop: str) -> str:
         """The URL that the property `tag` of `url` points to."""
-        answer = await request(self.client, url, _propfind_body(prop), depth=0)
+        answer = await propfind(self.client, url, _propfind_body(prop), depth=0)
         name = tag.rpartition('}')[2]
         for entry in answer.entries:
             if (found := entry.props.get(tag)) is not None and (href := found.findtext(f'{DAV}href')):
@@ -77,9 +148,99 @@ class CalDavStore:
                     raise StoreError(f'the server gave an unusable {name}') from error
         raise StoreError(f'the server gave no {name}')
 
+    async def _list_url(self, list_id: ListId) -> str:
+        if list_id not in self._urls:
+            _ = await self.lists()
+        if list_id not in self._urls:
+            raise StoreError(f'there is no task list {list_id!r}')
+        return self._urls[list_id]
+
+    async def _all_hrefs(self, url: str) -> tuple[Mapping[str, str], str]:
+        """The href of every object in the list at `url`, by key, and the server's token for that state."""
+        list_key = href_key(url).rstrip('/')
+        hrefs: dict[str, str] = {}
+        token = ''
+        while True:
+            page = await sync_collection(self.client, url, token)
+            truncated = any(entry.status == 507 for entry in page.entries)
+            if not page.sync_token or (truncated and page.sync_token == token):
+                raise StoreError(f'the sync report on {urlsplit(url).path} gave no new token')
+            token = page.sync_token
+            for entry in page.entries:
+                if entry.status == 507:  # the truncation marker, whatever its href
+                    continue
+                if entry.key.rstrip('/') == list_key:  # Stalwart names the list itself
+                    continue
+                if entry.status == 404:
+                    _ = hrefs.pop(entry.key, None)
+                else:
+                    hrefs[entry.key] = entry.href
+            if not truncated:
+                return hrefs, token
+
+    async def _tasks(self, list_id: ListId, url: str, hrefs: Mapping[str, str]) -> dict[str, Task]:
+        """The tasks at `hrefs`, by key. What is gone, unreadable or not a task is left out."""
+        objects: dict[str, _Object] = {}
+        for batch in batched(hrefs.values(), _MULTIGET_SIZE):
+            objects |= await self._objects(list_id, url, batch)
+
+        tasks: dict[str, Task] = {}
+        for key, href in hrefs.items():
+            if href not in objects:
+                continue
+            obj = objects[href]
+            try:
+                tasks[key] = decode(obj.ics, list_id=list_id, etag=obj.etag, timezone=self.timezone)
+            except NoTask:
+                pass  # an event, in a list that takes both
+            except UnreadableTask as error:
+                _log.warning('list %r: left out %s: %s', list_id, href, error)
+        return tasks
+
+    async def _objects(self, list_id: ListId, url: str, hrefs: Sequence[str]) -> dict[str, _Object]:
+        """Each object that still exists, by href.
+
+        A character XML doesn't allow garbles the whole answer, so a garbled batch is halved until the object with it
+        is alone, and that one is left out.
+        """
+        try:
+            entries = await self._multiget(url, hrefs, (_ETAG, _TEXT))
+            return {
+                href: _Object(_prop_text(href, entry, _ETAG), _prop_text(href, entry, _TEXT))
+                for href, entry in entries.items()
+            }
+        except GarbledAnswer:
+            if len(hrefs) > 1:
+                middle = len(hrefs) // 2
+                first = await self._objects(list_id, url, hrefs[:middle])
+                return first | await self._objects(list_id, url, hrefs[middle:])
+        # Only if the answer without the text is good is the text the problem, and not the server.
+        checked = await self._multiget(url, hrefs, (_ETAG,))
+        for href, entry in checked.items():
+            _ = _prop_text(href, entry, _ETAG)
+        if checked:
+            _log.warning('list %r: left out %s: its text makes the answer malformed XML', list_id, hrefs[0])
+        return {}
+
+    async def _multiget(self, url: str, hrefs: Sequence[str], tags: Sequence[str]) -> dict[str, Entry]:
+        """The answer to asking for `tags`, for each object that still exists, by the href asked for."""
+        answer = await report(self.client, url, _multiget_body(hrefs, tags))
+        entries = {entry.key: entry for entry in answer.entries}
+        found: dict[str, Entry] = {}
+        for href in hrefs:
+            entry = entries.get(href_key(href))
+            if entry is None:
+                raise StoreError(f'the server gave no answer for {href}')
+            if entry.status == 404:
+                continue
+            if entry.status not in (None, 200):
+                raise StoreError(f'the server gave an unusable answer for {href}')
+            found[href] = entry
+        return found
+
 
 @asynccontextmanager
 async def open_store(config: CalDavConfig, timezone: ZoneInfo) -> AsyncGenerator[CalDavStore]:
     """A store for the account. Entering sends no request, so an unreachable server shows up in the first call."""
     async with connect(config) as client:
-        yield CalDavStore(client, config)
+        yield CalDavStore(client, config, timezone)

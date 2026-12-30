@@ -9,9 +9,33 @@ Status: scaffold. Every API route from the design doc exists with typed request
 and response bodies. All but `GET /auth/login` and the OIDC callback need a
 session. Sign-in through OpenID Connect, `GET /me`, `POST /auth/logout` and the
 `GET /events` stream are implemented; the other handlers raise
-`NotImplementedError`. `calcify.app` attaches neither sign-in nor the local copy
-until E1.8, so the dev server can't sign anyone in yet and the stream gets no
-data from it. It shows the schema at `/docs`.
+`NotImplementedError`. At startup calcify loads every task list before it listens,
+then polls the CalDAV server for changes. The server shows the schema at `/docs`.
+
+## Configure
+
+Calcify reads the TOML file named by the `CALCIFY_CONFIG` environment variable.
+Every key without a default is required, and an unknown key is an error.
+
+```toml
+database = "/var/lib/calcify/calcify.db"  # its directory must exist
+public_url = "http://localhost:8000"      # the redirect URI is this + /auth/oidc/callback
+timezone = "America/Los_Angeles"          # for times other clients write without a zone
+
+[caldav]
+url = "https://dav.example/"
+username = "household"
+password = "..."
+exclude_lists = []                        # list ids; default none
+poll_interval_seconds = 45                # default 45
+
+[oidc]
+issuer = "https://id.example"
+client_id = "calcify"
+client_secret = "..."
+```
+
+`public_url` must match the address you use to reach calcify.
 
 ## Develop
 
@@ -19,11 +43,12 @@ Requires [uv](https://docs.astral.sh/uv/).
 
 ```bash
 uv sync                                                # install deps into .venv
+export CALCIFY_CONFIG=/path/to/calcify.toml            # needed by both servers below
 uv run uvicorn calcify.app:app --reload                # dev server with reload, :8000
 uv run calcify                                         # plain server, :8000
 curl localhost:8000/                                   # {"message":"Hello, world"}
 uv run pytest                                          # tests
-uv run pytest phase_tests                              # phase tests, expected to fail until their phase is done
+uv run pytest phase_tests                              # phase tests
 uv run ruff check && uv run ruff format --check        # lint
 uv run basedpyright                                    # type check
 ```
@@ -35,7 +60,5 @@ against Stalwart. Both commands need Docker:
 
 ```bash
 uv run pytest --caldav-server=stalwart
-uv run pytest phase_tests --caldav-server=stalwart --runxfail
+uv run pytest phase_tests --caldav-server=stalwart
 ```
-
-The second fails until phase 1 is done.

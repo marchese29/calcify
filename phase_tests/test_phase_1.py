@@ -8,7 +8,6 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 import httpx2
-import pytest
 from pydantic import TypeAdapter, ValidationError
 
 from phase_tests.calcify_client import (
@@ -255,7 +254,6 @@ async def _phase_1(dav: httpx2.Client, public_url: str, identity_provider: Ident
         assert (await request(client, 'GET', '/me', headers={'Cookie': session})).status_code == 401
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='phase 1 is not finished')
 def test_phase_1(caldav_server: CalDavAccount, identity_provider: IdentityProvider, tmp_path: Path):
     port = free_port()
     public_url = f'http://127.0.0.1:{port}'

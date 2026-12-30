@@ -28,9 +28,11 @@ from calcify.model.ports import (
     WrongStatus,
 )
 from calcify.model.tasks import ETag, ListId, Task, TaskList, TaskUid
-from calcify.state.subscriber import Changes
+from calcify.subscriber import Changes
 
 _log = logging.getLogger(__name__)
+
+MAX_PENDING_CHANGES = 1000
 
 _ATTEMPTS = 3
 """How often a change without ``if_match`` is sent before its refusal is passed on."""
@@ -104,7 +106,7 @@ class State:
             task_list.id: _ListRecord(task_list, held_list) for task_list, held_list in held.items()
         }
         """The held lists, in the order subscribers are given them."""
-        self._subscribers: set[Changes] = set()
+        self._subscribers: set[Changes[Change]] = set()
         # Held for a whole pass of `sync`, so that only one at a time adds, removes or walks the lists.
         self._pass_lock = asyncio.Lock()
 
@@ -164,7 +166,7 @@ class State:
     @asynccontextmanager
     async def subscribe(self) -> AsyncGenerator[Subscription]:
         # No `await` up to the `yield`, so the three parts are of one moment.
-        changes = Changes()
+        changes = Changes[Change](MAX_PENDING_CHANGES)
         lists = tuple(record.task_list for record in self._records.values())
         open_tasks = tuple(
             task for record in self._records.values() for task in record.held.tasks.values() if task.is_open

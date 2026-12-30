@@ -11,7 +11,7 @@ from calcify.model.changes import Change, ListAdded, ListRemoved, ListUpdated, T
 from calcify.model.ports import NotFound, StoreError, TaskFeed, TaskWriter
 from calcify.model.tasks import Task, TaskList, TaskStatus
 from calcify.state import State, load_state
-from calcify.state.subscriber import Changes
+from calcify.subscriber import Changes
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending, task
 
 GARDEN = TaskList('garden', 'Garden')
@@ -692,7 +692,7 @@ def test_a_pass_that_removes_a_list_waits_for_the_pass_syncing_tasks(
 
 def test_the_changes_and_the_state_have_the_contracts_types(store: WatchedStore):
     """Checked by basedpyright, through the typed assignments."""
-    changes: AsyncIterator[Change] = Changes()
+    changes: AsyncIterator[Change] = Changes[Change](1)
 
     async def run():
         state = await load_state(store)

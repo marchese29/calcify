@@ -4,48 +4,17 @@ import asyncio
 from collections.abc import AsyncGenerator, AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from typing import Self
 
 from fastapi.concurrency import run_in_threadpool
 
 from calcify.api.wire import MemberRemovedEvent, MemberUpsertedEvent, wire_member
 from calcify.db import Database, Identity, SignIn
 from calcify.model.tasks import Member, MemberId
+from calcify.subscriber import Changes
 
 MAX_PENDING_MEMBER_CHANGES = 100
 
 type MemberChange = MemberUpsertedEvent | MemberRemovedEvent
-
-
-class _Pending:
-    """The member changes one subscriber has yet to read, ended if it falls too far behind."""
-
-    def __init__(self, limit: int):
-        # The limit is checked in `put`: to a `Queue`, a size of zero means no limit.
-        self._limit = limit
-        self._queue: asyncio.Queue[MemberChange] = asyncio.Queue()
-
-    def __aiter__(self) -> Self:
-        return self
-
-    async def __anext__(self) -> MemberChange:
-        try:
-            return await self._queue.get()
-        except asyncio.QueueShutDown:
-            raise StopAsyncIteration from None
-
-    def put(self, change: MemberChange):
-        """Queue a change, unless the subscriber has been ended."""
-        if self._queue.qsize() >= self._limit:
-            self.end()
-        try:
-            self._queue.put_nowait(change)
-        except asyncio.QueueShutDown:
-            pass
-
-    def end(self):
-        """Drop what is queued, and stop the iteration."""
-        self._queue.shutdown(immediate=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -67,7 +36,7 @@ class Membership:
         self._max_pending = max_pending
         # Held over a change and its telling, and over a read and its subscribing, so that neither splits the other.
         self._lock = asyncio.Lock()
-        self._subscribers: dict[_Pending, MemberId] = {}
+        self._subscribers: dict[Changes[MemberChange], MemberId] = {}
 
     @property
     def subscriber_count(self) -> int:
@@ -76,7 +45,7 @@ class Membership:
     @asynccontextmanager
     async def subscribe(self, member_id: MemberId) -> AsyncGenerator[MemberSubscription]:
         """The current members and the changes after them, for a stream of the member ``member_id``."""
-        pending = _Pending(self._max_pending)
+        pending = Changes[MemberChange](self._max_pending)
         async with self._lock:
             members = await run_in_threadpool(self._database.members)
             self._subscribers[pending] = member_id

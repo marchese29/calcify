@@ -1,0 +1,259 @@
+from datetime import UTC, date, datetime
+from itertools import permutations
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from calcify.codec import UnreadableTask, decode
+from calcify.model.tasks import Task, TaskStatus
+
+HOUSEHOLD = ZoneInfo('America/Chicago')
+SAMPLES = Path(__file__).parent / 'samples'
+
+
+def read(ics: str) -> Task:
+    return decode(ics, list_id='home', etag='"etag-1"', timezone=HOUSEHOLD)
+
+
+def sample(name: str) -> str:
+    return (SAMPLES / f'{name}.ics').read_text()
+
+
+def calendar(*lines: str) -> str:
+    return '\r\n'.join(['BEGIN:VCALENDAR', 'VERSION:2.0', *lines, 'END:VCALENDAR', ''])
+
+
+def vtodo(*lines: str) -> str:
+    return calendar('BEGIN:VTODO', 'UID:abc', *lines, 'END:VTODO')
+
+
+def custom_zone_vtodo(offset: str | None, tzid: str = 'Office') -> str:
+    vtimezone = [
+        'BEGIN:VTIMEZONE',
+        f'TZID:{tzid}',
+        'BEGIN:STANDARD',
+        'DTSTART:19700101T000000',
+        f'TZOFFSETFROM:{offset}',
+        f'TZOFFSETTO:{offset}',
+        'END:STANDARD',
+        'END:VTIMEZONE',
+    ]
+    due = f'DUE;TZID={tzid}:20261205T120000'
+    return calendar(*(vtimezone if offset else []), 'BEGIN:VTODO', 'UID:abc', due, 'END:VTODO')
+
+
+def test_every_native_field_and_calcify_property_is_read():
+    assert read(sample('every-field')) == Task(
+        list_id='home',
+        uid='6f9c2a1e-3b7d-4c58-9e02-1a5f8d4b7c31',
+        etag='"etag-1"',
+        summary='Water the plants, all of them',
+        description='Front room first; then the porch.\nUse the green can.',
+        start=date(2026, 12, 4),
+        due=datetime(2026, 12, 5, 18, tzinfo=ZoneInfo('America/New_York')),
+        status=TaskStatus.COMPLETED,
+        completed=datetime(2026, 12, 5, 22, 15, tzinfo=UTC),
+        priority=5,
+        categories=('home', 'garden'),
+        template_id='water-plants',
+        prev_uid='0b1d7e44-aaaa-4c11-8f6a-2d9b5e0c7a90',
+        assignee='dan',
+    )
+
+
+def test_absent_properties_read_as_defaults():
+    assert read(sample('title-only')) == Task(list_id='home', uid='title-only', etag='"etag-1"', summary='Buy milk')
+
+
+def test_a_timed_reminder_is_read_without_its_alarm():
+    due = datetime(2026, 12, 3, 9, tzinfo=ZoneInfo('America/Los_Angeles'))
+
+    assert read(sample('reminders-timed')) == Task(
+        list_id='home',
+        uid='3E1F0C7A-91B4-4D2E-A5C3-7F0B9E6D2A18',
+        etag='"etag-1"',
+        summary='Call the dentist',
+        start=due,
+        due=due,
+    )
+
+
+def test_the_vtodo_without_a_recurrence_id_is_read_and_its_rrule_ignored():
+    task = read(sample('reminders-repeating'))
+
+    assert (task.summary, task.due, task.status) == ('Bins out', date(2026, 12, 1), TaskStatus.NEEDS_ACTION)
+
+
+def test_the_first_vtodo_is_read_when_all_have_a_recurrence_id():
+    ics = calendar(
+        *('BEGIN:VTODO', 'UID:abc', 'RECURRENCE-ID:20261201T000000Z', 'SUMMARY:first', 'END:VTODO'),
+        *('BEGIN:VTODO', 'UID:abc', 'RECURRENCE-ID:20261208T000000Z', 'SUMMARY:second', 'END:VTODO'),
+    )
+
+    assert read(ics).summary == 'first'
+
+
+@pytest.mark.parametrize(
+    'params_and_value',
+    [';VALUE=DATE:20261205', ':20261205', ';TZID=Europe/Berlin:20261205'],
+)
+def test_all_day_due_and_start_are_days(params_and_value: str):
+    task = read(vtodo(f'DTSTART{params_and_value}', f'DUE{params_and_value}'))
+
+    for value in (task.start, task.due):
+        assert type(value) is date
+        assert value == date(2026, 12, 5)
+
+
+@pytest.mark.filterwarnings('ignore::icalendar.error.GloballyUniqueTZIDGuessed')
+@pytest.mark.parametrize(
+    ('params_and_value', 'zone', 'instant'),
+    [
+        (':20261205T120000Z', 'UTC', datetime(2026, 12, 5, 12, tzinfo=UTC)),
+        (';TZID=Europe/Berlin:20261205T120000', 'Europe/Berlin', datetime(2026, 12, 5, 11, tzinfo=UTC)),
+        (
+            ';TZID=/freeassociation.sourceforge.net/Europe/Berlin:20261205T120000',
+            'Europe/Berlin',
+            datetime(2026, 12, 5, 11, tzinfo=UTC),
+        ),
+        (';TZID=W. Europe Standard Time:20261205T120000', 'Europe/Berlin', datetime(2026, 12, 5, 11, tzinfo=UTC)),
+        (':20261205T120000', 'America/Chicago', datetime(2026, 12, 5, 18, tzinfo=UTC)),
+        (';TZID=Nowhere/Special:20261205T120000', 'America/Chicago', datetime(2026, 12, 5, 18, tzinfo=UTC)),
+    ],
+)
+def test_timed_values_are_aware_in_a_zoneinfo(params_and_value: str, zone: str, instant: datetime):
+    task = read(vtodo(f'DTSTART{params_and_value}', f'DUE{params_and_value}', f'COMPLETED{params_and_value}'))
+
+    for value in (task.start, task.due, task.completed):
+        assert isinstance(value, datetime)
+        assert value.tzinfo == ZoneInfo(zone)
+        assert value == instant
+
+
+def test_a_custom_vtimezone_gives_the_same_instant_in_the_household_timezone():
+    due = read(custom_zone_vtodo('+0300')).due
+
+    assert isinstance(due, datetime)
+    assert due.tzinfo == HOUSEHOLD
+    assert due == datetime(2026, 12, 5, 9, tzinfo=UTC)
+
+
+def test_custom_timezones_do_not_leak_between_objects():
+    objects = {
+        custom_zone_vtodo('+0300'): datetime(2026, 12, 5, 9, tzinfo=UTC),
+        custom_zone_vtodo('+0500'): datetime(2026, 12, 5, 7, tzinfo=UTC),
+        custom_zone_vtodo(None): datetime(2026, 12, 5, 18, tzinfo=UTC),
+    }
+
+    for order in permutations(objects):
+        assert [read(ics).due for ics in order] == [objects[ics] for ics in order]
+
+
+@pytest.mark.filterwarnings('ignore::icalendar.error.GloballyUniqueTZIDGuessed')
+def test_named_zone_lookups_do_not_leak_between_objects():
+    objects = {
+        custom_zone_vtodo(None, '/example.org/Europe/Berlin'): datetime(2026, 12, 5, 11, tzinfo=UTC),
+        custom_zone_vtodo('-0900', 'example.org/Europe/Berlin'): datetime(2026, 12, 5, 21, tzinfo=UTC),
+        custom_zone_vtodo(None, 'example.org/Europe/Berlin'): datetime(2026, 12, 5, 18, tzinfo=UTC),
+    }
+
+    for order in permutations(objects):
+        assert [read(ics).due for ics in order] == [objects[ics] for ics in order]
+
+
+@pytest.mark.parametrize(
+    ('lines', 'status'),
+    [
+        ((), TaskStatus.NEEDS_ACTION),
+        (('COMPLETED:20261205T120000Z',), TaskStatus.COMPLETED),
+        (('STATUS:IN-PROCESS',), TaskStatus.NEEDS_ACTION),
+        (('STATUS:PAUSED',), TaskStatus.NEEDS_ACTION),
+        (('STATUS:PAUSED', 'COMPLETED:20261205T120000Z'), TaskStatus.COMPLETED),
+        (('STATUS:COMPLETED',), TaskStatus.COMPLETED),
+        (('STATUS:CANCELLED',), TaskStatus.CANCELLED),
+    ],
+)
+def test_status(lines: tuple[str, ...], status: TaskStatus):
+    assert read(vtodo(*lines)).status == status
+
+
+def test_an_open_status_keeps_the_completed_time():
+    task = read(vtodo('STATUS:NEEDS-ACTION', 'COMPLETED:20261205T120000Z'))
+
+    assert task.status == TaskStatus.NEEDS_ACTION
+    assert task.completed == datetime(2026, 12, 5, 12, tzinfo=UTC)
+
+
+def test_completed_given_as_a_day_is_midnight_in_the_household_timezone():
+    completed = read(vtodo('COMPLETED;VALUE=DATE:20261205')).completed
+
+    assert completed == datetime(2026, 12, 5, tzinfo=HOUSEHOLD)
+    assert completed is not None and completed.tzinfo == HOUSEHOLD
+
+
+@pytest.mark.parametrize(('written', 'priority'), [('0', 0), ('9', 9), ('10', 0), ('-1', 0)])
+def test_priority_outside_the_range_is_undefined(written: str, priority: int):
+    assert read(vtodo(f'PRIORITY:{written}')).priority == priority
+
+
+@pytest.mark.parametrize('params', ['', ';VALUE=TEXT'])
+def test_category_lines_combine_in_order_without_empty_values(params: str):
+    task = read(vtodo(rf'CATEGORIES{params}:b\,c,,a', f'CATEGORIES{params}:', f'CATEGORIES{params}:d'))
+
+    assert task.categories == ('b,c', 'a', 'd')
+
+
+def test_empty_calcify_properties_are_none():
+    task = read(vtodo('X-CALCIFY-TEMPLATE:', 'X-CALCIFY-PREV:', 'X-CALCIFY-ASSIGNEE:'))
+
+    assert (task.summary, task.template_id, task.prev_uid, task.assignee) == ('', None, None, None)
+
+
+@pytest.mark.parametrize('params', ['', ';VALUE=TEXT'])
+def test_calcify_properties_are_read_without_unescaping(params: str):
+    assert read(vtodo(rf'X-CALCIFY-ASSIGNEE{params}:a\,b')).assignee == r'a\,b'
+
+
+def test_the_first_of_a_repeated_property_wins():
+    task = read(vtodo('SUMMARY:one', 'SUMMARY:two', 'DUE:20261205', 'DUE:20261206', 'PRIORITY:1', 'PRIORITY:2'))
+
+    assert (task.summary, task.due, task.priority) == ('one', date(2026, 12, 5), 1)
+
+
+@pytest.mark.parametrize(
+    ('start', 'duration', 'due'),
+    [
+        ('DTSTART;VALUE=DATE:20261205', 'DURATION:P2D', date(2026, 12, 7)),
+        ('DTSTART;VALUE=DATE:20261205', 'DURATION;VALUE=DURATION:P2D', date(2026, 12, 7)),
+        ('DTSTART:20261205T120000Z', 'DURATION:P1DT2H30M', datetime(2026, 12, 6, 14, 30, tzinfo=UTC)),
+        # Across the spring change: a day keeps the time of day, hours under a day are elapsed time.
+        ('DTSTART:20270313T120000', 'DURATION:P1D', datetime(2027, 3, 14, 17, tzinfo=UTC)),
+        ('DTSTART:20270314T013000', 'DURATION:PT1H', datetime(2027, 3, 14, 8, 30, tzinfo=UTC)),
+    ],
+)
+def test_start_plus_duration_gives_the_due(start: str, duration: str, due: date):
+    assert read(vtodo(start, duration)).due == due
+
+
+@pytest.mark.parametrize(
+    'ics',
+    [
+        pytest.param('', id='empty'),
+        pytest.param('Dear diary', id='not iCalendar'),
+        pytest.param('BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:abc\r\n', id='cut off'),
+        pytest.param(calendar(), id='no VTODO'),
+        pytest.param(calendar('BEGIN:VTODO', 'SUMMARY:x', 'END:VTODO'), id='no UID'),
+        pytest.param(calendar('BEGIN:VTODO', 'UID:', 'END:VTODO'), id='empty UID'),
+        pytest.param(vtodo('DUE:tomorrow'), id='unparseable DUE'),
+        pytest.param(vtodo('DUE:P1D'), id='DUE is a duration'),
+        pytest.param(vtodo('DUE:20261305'), id='DUE is no day'),
+        pytest.param(vtodo('DUE:2026-12-05'), id='DUE is an ISO 8601 day'),
+        pytest.param(vtodo('DUE:2026-W50'), id='DUE is an ISO 8601 week'),
+        pytest.param(vtodo('DUE:20261205T12000'), id='DUE is a digit short'),
+        pytest.param(vtodo('DTSTART:99991231T000000Z', 'DURATION:P2D'), id='due out of range'),
+    ],
+)
+def test_an_unreadable_object_raises_unreadable_task(ics: str):
+    with pytest.raises(UnreadableTask):
+        read(ics)

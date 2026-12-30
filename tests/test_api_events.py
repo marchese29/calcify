@@ -1,25 +1,31 @@
 """``GET /events``, served by uvicorn with a local copy of an in-memory store behind it."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Awaitable, Callable
+import threading
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
+from urllib.parse import urlsplit
 
 import httpx2
 import pytest
 
-from calcify.api import Context, attach
+from calcify.api import Context, Membership, attach
+from calcify.api.session import SESSION_COOKIE
+from calcify.api.sign_in_cookie import SIGN_IN_COOKIE
 from calcify.app import app
-from calcify.db import Identity
+from calcify.db import Database, Identity, NoSuchMember
 from calcify.model.changes import Change, ListAdded, ListRemoved, ListUpdated
+from calcify.model.config import OidcConfig
 from calcify.model.ports import Subscription, TaskFeed
 from calcify.model.tasks import Task, TaskList, TaskStatus
 from calcify.state import MAX_PENDING_CHANGES, State, load_state
 from tests.support.api import session_cookie, sign_in
 from tests.support.clock import Clock
 from tests.support.event_stream import LIMIT_SECONDS, EventStream, is_comment, parse_event, serving, until
+from tests.support.identity_provider import DANA, SAM, IdentityProvider, Person
 from tests.support.task_store import InMemoryTaskStore
 
 CHORES = TaskList('chores', 'Chores')
@@ -439,6 +445,285 @@ def test_a_stream_opened_while_stopping_ends_by_itself(run: Callable[..., None])
 
         assert snapshot.name == 'snapshot'
         await until(lambda: calcify.feed.left == 1)
+
+    run(test, keep_alive_seconds=LIMIT_SECONDS * 6)
+
+
+SETTLE_SECONDS = 0.5
+"""How long the other side of a held database call is given to finish. Under a lock it can't, and the test goes on."""
+
+JOINED_SAM = {'id': SAM.preferred_username, 'name': SAM.name}
+MARKER = {'id': 'dan', 'name': 'Marker'}
+
+
+def use_provider(calcify: Calcify, provider: IdentityProvider):
+    """Attach again, signing in through ``provider``."""
+    oidc = OidcConfig(provider.issuer, provider.client_id, provider.client_secret)
+    attach(app, replace(calcify.context, oidc=oidc))
+
+
+type Finish = Callable[[], Coroutine[Any, Any, httpx2.Response]]
+
+
+async def start_sign_in(calcify: Calcify, provider: IdentityProvider, person: Person) -> Finish:
+    """Signs in at the provider. The call returned asks the served app's callback, and gives its response.
+
+    Cookies are passed by hand, as the client sends no ``Secure`` cookie over http.
+    """
+    login = await calcify.client.get('/auth/login')
+    callback = urlsplit(provider.authorize(login.headers['location'], person).headers['location'])
+    cookie = f'{SIGN_IN_COOKIE}={login.cookies[SIGN_IN_COOKIE]}'
+
+    async def finish() -> httpx2.Response:
+        return await calcify.client.get(f'{callback.path}?{callback.query}', headers={'Cookie': cookie})
+
+    return finish
+
+
+async def provider_sign_in(calcify: Calcify, provider: IdentityProvider, person: Person) -> str:
+    response = await (await start_sign_in(calcify, provider, person))()
+    assert response.status_code == 302, response.text
+    return response.cookies[SESSION_COOKIE]
+
+
+async def told_before_the_marker(calcify: Calcify, stream: EventStream) -> list[tuple[str, Any]]:
+    """Renames ``dan``, and gives the events that arrive before that one."""
+    _ = await calcify.context.membership.rename('dan', MARKER['name'])
+    told: list[tuple[str, Any]] = []
+    while (event := await stream.event()).data != MARKER:
+        told.append((event.name, event.data))
+    return told
+
+
+async def assert_told_once(calcify: Calcify, response: httpx2.Response):
+    """The joined member is in the snapshot or in exactly one ``member.upserted`` before the marker."""
+    try:
+        stream = EventStream(response)
+        snapshot = await stream.event()
+        told = await told_before_the_marker(calcify, stream)
+    finally:
+        await response.aclose()
+
+    in_snapshot = JOINED_SAM in snapshot.data['members']
+    assert (in_snapshot, told) in [(True, []), (False, [('member.upserted', JOINED_SAM)])]
+
+
+def hold(monkeypatch: pytest.MonkeyPatch, database: Database, method: str) -> tuple[threading.Event, threading.Event]:
+    """Holds the database method once it has done its work, before it returns. Gives ``reached`` and ``release``."""
+    real = getattr(database, method)
+    reached, release = threading.Event(), threading.Event()
+
+    def held(*args: object) -> object:
+        result = real(*args)
+        reached.set()
+        _ = release.wait(LIMIT_SECONDS)
+        return result
+
+    monkeypatch.setattr(database, method, held)
+    return reached, release
+
+
+def test_a_first_sign_in_reaches_the_open_streams(run: Callable[..., None], identity_provider: IdentityProvider):
+    async def test(calcify: Calcify):
+        use_provider(calcify, identity_provider)
+        dana = await provider_sign_in(calcify, identity_provider, DANA)
+
+        async with calcify.events(dana) as stream:
+            _ = await stream.event()
+            _ = await provider_sign_in(calcify, identity_provider, SAM)
+            joined = await stream.event()
+
+        assert (joined.name, joined.data) == ('member.upserted', JOINED_SAM)
+
+    run(test)
+
+
+def test_a_sign_in_by_a_current_member_sends_nothing(run: Callable[..., None], identity_provider: IdentityProvider):
+    async def test(calcify: Calcify):
+        use_provider(calcify, identity_provider)
+        _ = await provider_sign_in(calcify, identity_provider, SAM)
+
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            _ = await provider_sign_in(calcify, identity_provider, SAM)
+
+            assert await told_before_the_marker(calcify, stream) == []
+
+    run(test)
+
+
+def test_a_rename_reaches_every_stream(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        async with calcify.events() as one, calcify.events() as other:
+            for stream in (one, other):
+                _ = await stream.event()
+            _ = await calcify.context.membership.rename('dan', 'Daniel')
+
+            for stream in (one, other):
+                renamed = await stream.event()
+                assert (renamed.name, renamed.data) == ('member.upserted', {'id': 'dan', 'name': 'Daniel'})
+
+    run(test)
+
+
+def test_a_removal_is_told_to_the_others_and_ends_the_members_own_streams(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        sam = calcify.context.database.sign_in(Identity('sub-2', 'Sam')).token
+
+        async with calcify.events() as staying, calcify.events(sam) as ending:
+            for stream in (staying, ending):
+                _ = await stream.event()
+            _ = await calcify.context.membership.remove('sam')
+            removed = await staying.event()
+
+            assert (removed.name, removed.data) == ('member.removed', {'id': 'sam', 'name': 'Sam'})
+            assert await ending.rest() == []
+
+    run(test, keep_alive_seconds=LIMIT_SECONDS * 6)
+
+
+def test_a_removed_member_who_signs_in_again_is_upserted(run: Callable[..., None], identity_provider: IdentityProvider):
+    async def test(calcify: Calcify):
+        use_provider(calcify, identity_provider)
+        _ = await provider_sign_in(calcify, identity_provider, SAM)
+        _ = await calcify.context.membership.rename('sam', 'Sammy')
+        _ = await calcify.context.membership.remove('sam')
+
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            _ = await provider_sign_in(calcify, identity_provider, SAM)
+            back = await stream.event()
+
+        assert (back.name, back.data) == ('member.upserted', {'id': 'sam', 'name': 'Sammy'})
+
+    run(test)
+
+
+def test_a_snapshot_has_the_members_as_changed_before_it(run: Callable[..., None], attached: Context):
+    _ = attached.database.sign_in(Identity('sub-2', 'Sam'))
+    _ = attached.database.sign_in(Identity('sub-3', 'Ana'))
+
+    async def test(calcify: Calcify):
+        _ = await calcify.context.membership.rename('ana', 'Anna')
+        _ = await calcify.context.membership.remove('sam')
+
+        async with calcify.events() as stream:
+            snapshot = await stream.event()
+            told = await told_before_the_marker(calcify, stream)
+
+        assert snapshot.data['members'] == [{'id': 'ana', 'name': 'Anna'}, {'id': 'dan', 'name': 'Dan'}]
+        assert told == []
+
+    run(test)
+
+
+def test_a_join_while_the_snapshot_is_read_is_not_missed(
+    run: Callable[..., None], identity_provider: IdentityProvider, monkeypatch: pytest.MonkeyPatch
+):
+    async def test(calcify: Calcify):
+        use_provider(calcify, identity_provider)
+        finish = await start_sign_in(calcify, identity_provider, SAM)
+        reached, release = hold(monkeypatch, calcify.context.database, 'members')
+        request = calcify.client.build_request('GET', '/events', headers=session_cookie(calcify.token))
+
+        opening = asyncio.create_task(calcify.client.send(request, stream=True))
+        await until(reached.is_set)
+        joining = asyncio.create_task(finish())
+        _ = await asyncio.wait((joining,), timeout=SETTLE_SECONDS)
+        release.set()
+        assert (await joining).status_code == 302
+        await assert_told_once(calcify, await opening)
+
+    run(test)
+
+
+def test_a_join_in_flight_when_a_stream_opens_is_not_repeated(
+    run: Callable[..., None], identity_provider: IdentityProvider, monkeypatch: pytest.MonkeyPatch
+):
+    async def test(calcify: Calcify):
+        use_provider(calcify, identity_provider)
+        finish = await start_sign_in(calcify, identity_provider, SAM)
+        reached, release = hold(monkeypatch, calcify.context.database, 'sign_in')
+        request = calcify.client.build_request('GET', '/events', headers=session_cookie(calcify.token))
+
+        joining = asyncio.create_task(finish())
+        await until(reached.is_set)
+        opening = asyncio.create_task(calcify.client.send(request, stream=True))
+        _ = await asyncio.wait((opening,), timeout=SETTLE_SECONDS)
+        release.set()
+        assert (await joining).status_code == 302
+        await assert_told_once(calcify, await opening)
+
+    run(test)
+
+
+def test_a_failed_sign_in_sends_nothing(
+    run: Callable[..., None], identity_provider: IdentityProvider, monkeypatch: pytest.MonkeyPatch
+):
+    async def test(calcify: Calcify):
+        def fail(_identity: Identity) -> None:
+            raise OSError('the disk is gone')
+
+        use_provider(calcify, identity_provider)
+        finish = await start_sign_in(calcify, identity_provider, SAM)
+        monkeypatch.setattr(calcify.context.database, 'sign_in', fail)
+
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            response = await finish()
+
+            assert response.status_code == 500
+            assert await told_before_the_marker(calcify, stream) == []
+
+    run(test)
+
+
+@pytest.mark.parametrize('member_id', ['nobody', 'sam'])
+def test_a_change_to_no_current_member_sends_nothing(run: Callable[..., None], attached: Context, member_id: str):
+    _ = attached.database.sign_in(Identity('sub-2', 'Sam'))
+    _ = attached.database.remove_member('sam')
+
+    async def test(calcify: Calcify):
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            with pytest.raises(NoSuchMember):
+                _ = await calcify.context.membership.rename(member_id, 'Sammy')
+            with pytest.raises(NoSuchMember):
+                _ = await calcify.context.membership.remove(member_id)
+
+            assert await told_before_the_marker(calcify, stream) == []
+
+    run(test)
+
+
+def test_leaving_a_stream_releases_its_member_subscription(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            assert calcify.context.membership.subscriber_count == 1
+
+        await until(lambda: calcify.context.membership.subscriber_count == 0)
+
+    run(test, keep_alive_seconds=LIMIT_SECONDS * 6)
+
+
+def test_the_response_ends_when_the_member_changes_do(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        # The first change is already too many.
+        membership = Membership(calcify.context.database, max_pending=0)
+        attach(app, replace(calcify.context, membership=membership))
+
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            _ = await membership.rename('dan', 'Daniel')
+
+            assert await stream.rest() == []
+        await until(lambda: calcify.feed.left == 1)
+
+        async with calcify.events() as stream:
+            snapshot = await stream.event()
+
+        assert snapshot.data['members'] == [{'id': 'dan', 'name': 'Daniel'}]
 
     run(test, keep_alive_seconds=LIMIT_SECONDS * 6)
 

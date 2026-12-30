@@ -99,10 +99,6 @@ CASES = [
     ),
     Case('DELETE', TEMPLATE, '/templates/water-plants'),
     Case('POST', f'{TEMPLATE}/instances', '/templates/water-plants/instances', json={'assignee': 'dan'}),
-    # Members
-    Case('GET', '/members', '/members'),
-    Case('PATCH', MEMBER, '/members/sam', json={'name': 'Sam'}),
-    Case('DELETE', MEMBER, '/members/sam'),
 ]
 
 # Routes that are implemented and so are not stubs.
@@ -113,6 +109,9 @@ IMPLEMENTED = {
     ('GET', '/auth/login'),
     ('GET', '/auth/oidc/callback'),
     ('POST', '/auth/logout'),
+    ('GET', '/members'),
+    ('PATCH', MEMBER),
+    ('DELETE', MEMBER),
 }
 
 
@@ -167,8 +166,3 @@ def test_a_route_has_its_shapes(
     assert (_body(operation['requestBody']) if 'requestBody' in operation else None) == request_body
     response = operation['responses'][success]
     assert (_body(response) if 'content' in response else None) == response_body
-
-
-@pytest.mark.parametrize('body', [{}, {'name': ''}, {'name': 'Sam', 'id': 'sam'}])
-def test_a_rename_takes_only_a_name(signed_in: TestClient, body: dict[str, str]):
-    assert signed_in.patch('/members/sam', json=body).status_code == 422

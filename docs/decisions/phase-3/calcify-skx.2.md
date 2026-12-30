@@ -14,6 +14,11 @@ Epic `calcify-skx.2`. This file ranks below the
   change always maps to an event, and a list or task change may map to none.
   A helper would hide the order and need a parameter for each difference.
   (decided by triage, 2026-12-30)
+- `_alarm` in `api/template_bodies.py` repeats the one-line wire-to-model
+  alarm conversion of `_alarm` in `api/tasks.py`. Sharing it means editing
+  `api/tasks.py`, which is not among the files the epic plan lets this epic
+  touch, and a one-line conversion of a one-field type does not justify
+  widening that list. (decided by triage, 2026-12-30)
 
 ## Deferred
 
@@ -37,6 +42,10 @@ Epic `calcify-skx.2`. This file ranks below the
   others. The snapshot stays a separate `bytes` argument because it is encoded
   before the response starts, so that a failure is still a 500.
   (decided by triage, 2026-12-30)
+- The `run` fixture in `tests/test_api_templates.py` creates its client with
+  `trust_env=False`, as every other test client that talks to a served app
+  does, so proxy settings in the environment cannot reroute requests to
+  127.0.0.1. (decided by triage, 2026-12-30)
 
 ## Review-pass rules
 

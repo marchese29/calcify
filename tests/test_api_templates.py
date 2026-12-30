@@ -15,14 +15,7 @@ from calcify.api.schemas import TemplatePatch
 from calcify.api.wire import wire_template
 from calcify.app import app
 from calcify.db import Identity
-from calcify.model.templates import (
-    CalendarSchedule,
-    CreateAction,
-    FixedAssignee,
-    InvalidSchedule,
-    ScheduleDue,
-    Template,
-)
+from calcify.model.templates import CreateAction, FixedAssignee, ScheduleDue, Template
 from calcify.state import load_state
 from tests.state.helpers import CHORES, ERRANDS
 from tests.support.api import a_template, every_field_task, session_cookie, sign_in
@@ -265,22 +258,48 @@ def test_an_unknown_id_is_refused(run: Callable[[Test], None], body: dict[str, A
     run(test)
 
 
-@pytest.fixture
-def refused_schedules(monkeypatch: pytest.MonkeyPatch):
-    """Every calendar schedule is refused as it is built."""
-
-    def refuse(_schedule: CalendarSchedule, *_fields: object):
-        raise InvalidSchedule('never due')
-
-    monkeypatch.setattr(CalendarSchedule, '__init__', refuse)
+def calendar(pattern: str, starts: str = '2027-01-05') -> dict[str, Any]:
+    return {'kind': 'calendar', 'pattern': pattern, 'starts': starts}
 
 
-@pytest.mark.usefixtures('refused_schedules')
-def test_a_schedule_that_gives_no_due_dates_is_refused(run: Callable[[Test], None]):
+def after_completion(interval: str, time: str | None = None) -> dict[str, Any]:
+    return {'kind': 'after_completion', 'interval': interval, 'time': time}
+
+
+NO_REPEAT = 'the pattern does not repeat: '
+BAD_START = 'the start is not in the years 1900 to 2199: '
+BAD_INTERVAL = 'the interval must be more than zero and at most 36525 days'
+
+REFUSED_SCHEDULES = [
+    pytest.param(calendar('FREQ=WEEKLY;BYDAY=TU;COUNT=3'), 'an unknown or repeated part: COUNT', id='count'),
+    pytest.param(calendar('FREQ=HOURLY'), 'FREQ must be DAILY, WEEKLY, MONTHLY or YEARLY', id='hourly'),
+    pytest.param(calendar('FREQ=DAILY;INTERVAL=0'), 'INTERVAL must be at least 1', id='zero step'),
+    pytest.param(calendar('FREQ=MONTHLY;BYDAY=1MO,8MO'), 'a number out of range in BYDAY: 8MO', id='eighth Monday'),
+    pytest.param(
+        calendar('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30'),
+        NO_REPEAT + "'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30'",
+        id='no points',
+    ),
+    pytest.param(calendar('FREQ=YEARLY;INTERVAL=500'), NO_REPEAT + "'FREQ=YEARLY;INTERVAL=500'", id='one point'),
+    pytest.param(calendar('FREQ=DAILY', '1899-12-31'), BAD_START + '1899-12-31', id='start too early'),
+    pytest.param(calendar('FREQ=DAILY', '2200-01-01'), BAD_START + '2200-01-01', id='start too late'),
+    pytest.param(after_completion('PT0S'), BAD_INTERVAL, id='zero interval'),
+    pytest.param(after_completion('-P1D'), BAD_INTERVAL, id='negative interval'),
+    pytest.param(after_completion('P36526D'), BAD_INTERVAL, id='interval too long'),
+    pytest.param(
+        after_completion('PT4H', '08:00:00'),
+        'an interval that is not whole days takes no time of day',
+        id='hours with a time',
+    ),
+]
+
+
+@pytest.mark.parametrize(('schedule', 'detail'), REFUSED_SCHEDULES)
+def test_a_refused_schedule_stores_no_template(run: Callable[[Test], None], schedule: dict[str, Any], detail: str):
     async def test(calcify: Calcify):
-        response = await calcify.client.post('/templates', json=EVERY_FIELD)
+        response = await calcify.client.post('/templates', json=MINIMAL | {'schedule': schedule})
 
-        assert (response.status_code, response.json()) == (422, {'detail': 'never due'})
+        assert (response.status_code, response.json()) == (422, {'detail': detail})
         await calcify.assert_nothing_happened()
 
     run(test)
@@ -424,24 +443,27 @@ def test_a_patch_with_an_unknown_id_is_refused(run: Callable[[Test], None], body
     run(test)
 
 
-@pytest.mark.usefixtures('refused_schedules')
-def test_a_patch_with_a_schedule_that_gives_no_due_dates_is_refused(run: Callable[[Test], None]):
+@pytest.mark.parametrize(('schedule', 'detail'), REFUSED_SCHEDULES)
+def test_a_patch_with_a_refused_schedule_changes_nothing(
+    run: Callable[[Test], None], schedule: dict[str, Any], detail: str
+):
     async def test(calcify: Calcify):
-        response = await calcify.client.patch(f'/templates/{EMPTY.id}', json={'schedule': EVERY_FIELD['schedule']})
+        body = {'summary': 'Renamed', 'schedule': schedule}
 
-        assert (response.status_code, response.json()) == (422, {'detail': 'never due'})
+        response = await calcify.client.patch(f'/templates/{EMPTY.id}', json=body)
+
+        assert (response.status_code, response.json()) == (422, {'detail': detail})
         await calcify.assert_nothing_happened()
 
     run(test)
 
 
-@pytest.mark.usefixtures('refused_schedules')
 @pytest.mark.parametrize(
     ('template_id', 'body', 'status'),
     [
         pytest.param('nothing', {'colour': 'red'}, 422, id='unknown template, wrong shape'),
         pytest.param('nothing', {'list_id': 'nowhere'}, 404, id='unknown template and list'),
-        pytest.param('nothing', {'schedule': EVERY_FIELD['schedule']}, 404, id='unknown template, refused schedule'),
+        pytest.param('nothing', {'schedule': calendar('FREQ=HOURLY')}, 404, id='unknown template, refused schedule'),
         pytest.param(EMPTY.id, {'summary': '  '}, 422, id='blank title'),
     ],
 )

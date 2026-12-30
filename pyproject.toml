@@ -13,6 +13,7 @@ dependencies = [
     "fastapi>=0.165.0",
     "httpx2>=2.18.4",
     "icalendar>=7.3.3,<8",
+    "python-dateutil>=4.0.0,<5",
     "uvicorn[standard]>=0.54.0",
 ]
 

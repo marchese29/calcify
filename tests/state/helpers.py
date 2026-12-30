@@ -28,7 +28,7 @@ async def pending(subscription: Subscription) -> list[Change]:
 
 
 class WatchedStore(InMemoryTaskStore):
-    """Records what ``sync`` is asked, can hold its answers back, and can fail one list."""
+    """Records what ``sync`` and the writes are asked, can hold their answers back, and can make them fail."""
 
     def __init__(self, lists: Sequence[TaskList] = (CHORES, ERRANDS)):
         super().__init__(lists)
@@ -42,6 +42,48 @@ class WatchedStore(InMemoryTaskStore):
         """Set when a ``sync`` call has read the server."""
         self._answering = asyncio.Event()
         self._answering.set()
+        self.writes: list[str] = []
+        """The name of every write method called."""
+        self.write_failure: Exception | None = None
+        """What every write raises."""
+        self.writing = asyncio.Event()
+        """Set when a write has been applied."""
+        self._accepting = asyncio.Event()
+        self._accepting.set()
+
+    def hold_writes(self):
+        """Keep the answers of writes back until ``release_writes``."""
+        self._accepting.clear()
+        self.writing.clear()
+
+    def release_writes(self):
+        self._accepting.set()
+
+    async def create(self, task: Task) -> Task:
+        self._record_write('create')
+        stored = await super().create(task)
+        await self._answer_write()
+        return stored
+
+    async def update(self, task: Task) -> Task:
+        self._record_write('update')
+        stored = await super().update(task)
+        await self._answer_write()
+        return stored
+
+    async def delete(self, task: Task):
+        self._record_write('delete')
+        await super().delete(task)
+        await self._answer_write()
+
+    def _record_write(self, name: str):
+        self.writes.append(name)
+        if self.write_failure is not None:
+            raise self.write_failure
+
+    async def _answer_write(self):
+        self.writing.set()
+        _ = await self._accepting.wait()
 
     def hold(self):
         """Keep the answers of ``sync`` calls back until ``release``."""

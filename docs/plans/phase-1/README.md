@@ -220,13 +220,14 @@ timezone, and the OpenAPI schema would not show the difference. A test pins
 this: a `PATCH` with `"due": "2026-12-31T09:00:00"` returns 422. The time must
 not be midnight, which Pydantic reads as a plain date.
 
-One wire rule applies to these shapes:
+Two wire rules apply to these shapes:
 
 - A length of time that describes calendar behavior (`Alarm.before_due`,
   `AfterCompletionSchedule.interval`, `OffsetDue.offset`) is a
   `CalendarDuration`, sent as an ISO 8601 duration string such as `P1DT2H`.
   Days (and weeks) are calendar days and the time part is exact. Years, months
   and fractions are rejected.
+- Times hold whole seconds: the schemas truncate a fraction, and don't round.
 
 ## 2. Phase test
 

@@ -51,16 +51,6 @@ Epic: `calcify-num.2`. This file ranks below the design, the phase plan and the
   caller is refused, so it needs a rule in epic plan section 5 first. Nothing
   calls `update` or `create` before E2.1 in phase 2, which is where the rule
   is needed by. (decided by triage, 2026-12-29)
-- A time with a fraction of a second has no rule. Epic plan section 5 covers
-  whole seconds only. `write_time` drops the fraction, then finds that the
-  local time doesn't read back as the same instant and writes UTC: a due of
-  12:00:00.000005 in Europe/Berlin becomes `DUE:20260701T100000Z`, with no
-  TZID. The decoded task never equals the given one, so saving it again
-  rewrites `DTSTAMP` and `LAST-MODIFIED`. The choice between truncating in the
-  codec, refusing with `UnwritableTask`, and truncating in the caller changes
-  what an API caller sees, so it needs a rule in the epic plan. Nothing calls
-  `update` or `create` before E2.1 in phase 2, which is where the rule is
-  needed by. (decided by triage, 2026-12-29)
 
 ## Rework agreed
 

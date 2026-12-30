@@ -1,3 +1,5 @@
+from datetime import UTC, datetime
+
 import pytest
 from fastapi import status
 from fastapi.testclient import TestClient
@@ -6,6 +8,14 @@ from pydantic.json_schema import JsonSchemaMode
 
 from calcify.api import schemas
 from calcify.model.duration import CalendarDuration
+
+FRACTIONAL = '2026-12-31T09:00:00.999999Z'
+
+
+def test_a_fraction_of_a_second_is_truncated_from_a_time():
+    patch = schemas.TaskPatch.model_validate({'due': FRACTIONAL, 'start': FRACTIONAL})
+
+    assert patch.due == patch.start == datetime(2026, 12, 31, 9, tzinfo=UTC)
 
 
 @pytest.mark.parametrize(

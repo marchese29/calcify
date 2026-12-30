@@ -123,10 +123,13 @@ not depend on what was decoded before; S1 has a criterion for this.
 ## 5. Rules for writing
 
 - **Law.** `decode(update(ics, task))` equals `task`, for any task the codec
-  accepts whose times are whole seconds and whose text uses `\n` line breaks.
-  Two times are equal when they are the same instant. The exceptions are about
-  alarms (section 6): one that could not be read before, and one on a due date
-  written outside the household timezone.
+  accepts whose text uses `\n` line breaks. Two times are equal when they are
+  the same instant. The exceptions are about alarms (section 6): one that could
+  not be read before, and one on a due date written outside the household
+  timezone.
+- **Whole seconds.** A time with a fraction of a second is refused. Fractions
+  are dropped where a time enters calcify (the API request schemas truncate),
+  so the codec never sees one from a correct caller.
 - **Fields that are read together.** Some fields are decoded from more than one
   property, so replacing only the differing field's lines can change another
   field. Two rules cover this, and section 6 has the ones for alarms:
@@ -185,6 +188,7 @@ not depend on what was decoded before; S1 has a criterion for this.
     has a control character
   - when `due` or `start` changes: one a day and the other a time, or a due
     before the start
+  - a `due`, `start` or `completed` with a fraction of a second
 - **`create`** writes a `VCALENDAR` with `VERSION`, `PRODID` and one VTODO,
   following the same rules. It always writes `STATUS`.
 

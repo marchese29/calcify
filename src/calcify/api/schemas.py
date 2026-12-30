@@ -4,14 +4,18 @@ These are wire shapes only. They mirror the design doc's data model (sections 4 
 own domain objects live in ``calcify.model`` and are converted at the API boundary.
 """
 
-from datetime import date
+from datetime import date, datetime
 from typing import Annotated, Literal
 
-from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
 from pydantic import PlainSerializer, PlainValidator, WithJsonSchema
 
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import ETag, ListId, MemberId, TaskRemovedReason, TaskStatus, TaskUid, TemplateId
+
+
+def _whole_seconds(value: datetime) -> datetime:
+    return value.replace(microsecond=0)
 
 
 def _duration(value: object) -> CalendarDuration:
@@ -24,7 +28,10 @@ def _duration(value: object) -> CalendarDuration:
             raise ValueError('not an ISO 8601 duration string')
 
 
-type DueDate = AwareDatetime | date
+type Time = Annotated[AwareDatetime, AfterValidator(_whole_seconds)]
+"""A time with its timezone. A fraction of a second is dropped."""
+
+type DueDate = Time | date
 """A day by default. A time is optional and always carries a timezone."""
 
 type Duration = Annotated[
@@ -78,7 +85,7 @@ class Task(Schema):
     due: DueDate | None = None
     start: DueDate | None = None
     status: TaskStatus = TaskStatus.NEEDS_ACTION
-    completed: AwareDatetime | None = None
+    completed: Time | None = None
     priority: Priority = 0
     categories: list[str] = []
     alarm: Alarm | None = None

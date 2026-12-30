@@ -224,6 +224,9 @@ def _check(task: Task, fields: Set[str], timezone: ZoneInfo) -> None:
             raise UnwritableTask(f'a control character in {field}')
     if 'categories' in fields and '' in task.categories:
         raise UnwritableTask('an empty category')
+    for field, value in (('start', task.start), ('due', task.due), ('completed', task.completed)):
+        if field in fields and isinstance(value, datetime) and value.microsecond:
+            raise UnwritableTask(f'a fraction of a second in {field}: {value}')
     if fields & {'alarm', 'due'} and task.alarm is not None:
         if task.due is None:
             raise UnwritableTask('an alarm on a task with no due date')

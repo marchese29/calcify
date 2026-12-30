@@ -319,6 +319,9 @@ UNWRITABLE: list[dict[str, Any]] = [
     {'start': SECOND_PASS.astimezone(HOUSEHOLD), 'due': FIRST_PASS.astimezone(HOUSEHOLD)},
     {'alarm': alarm_before('PT1H')},
     {'due': DAY, 'alarm': alarm_before('-PT1S')},
+    {'due': TIME.replace(microsecond=5)},
+    {'due': TIME, 'start': TIME.replace(microsecond=5) - timedelta(days=1)},
+    {'completed': TIME.replace(microsecond=5)},
 ]
 
 

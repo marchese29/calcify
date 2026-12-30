@@ -28,7 +28,7 @@ async def pending(subscription: Subscription) -> list[Change]:
 
 
 class WatchedStore(InMemoryTaskStore):
-    """Records what ``sync`` and the writes are asked, can hold their answers back, and can make them fail."""
+    """Records what the reads and writes are asked, can hold their answers back, and can make them fail."""
 
     def __init__(self, lists: Sequence[TaskList] = (CHORES, ERRANDS)):
         super().__init__(lists)
@@ -52,6 +52,45 @@ class WatchedStore(InMemoryTaskStore):
         """Set when a write has been applied."""
         self._accepting = asyncio.Event()
         self._accepting.set()
+        self.lookups = 0
+        """How often ``lists`` was called."""
+        self.lookup_failure: Exception | None = None
+        """What ``lists`` raises."""
+        self.looking = asyncio.Event()
+        """Set when a ``lists`` call has read the server."""
+        self._listing = asyncio.Event()
+        self._listing.set()
+        self.loads: list[ListId] = []
+        """The list of every ``load`` call."""
+        self.loading = asyncio.Event()
+        """Set when a ``load`` call has read the server."""
+        self._loaded = asyncio.Event()
+        self._loaded.set()
+
+    def hold_lookup(self):
+        """Keep the answers of ``lists`` calls back until ``release_lookup``."""
+        self._listing.clear()
+        self.looking.clear()
+
+    def release_lookup(self):
+        self._listing.set()
+
+    def hold_loads(self):
+        """Keep the answers of ``load`` calls back until ``release_loads``."""
+        self._loaded.clear()
+        self.loading.clear()
+
+    def release_loads(self):
+        self._loaded.set()
+
+    async def lists(self) -> Sequence[TaskList]:
+        self.lookups += 1
+        if self.lookup_failure is not None:
+            raise self.lookup_failure
+        found = await super().lists()
+        self.looking.set()
+        _ = await self._listing.wait()
+        return found
 
     def hold_writes(self):
         """Keep the answers of writes back until ``release_writes``."""
@@ -98,8 +137,11 @@ class WatchedStore(InMemoryTaskStore):
         self._answering.set()
 
     async def load(self, list_id: ListId) -> FullSync:
+        self.loads.append(list_id)
         self._fail(list_id)
         result = await super().load(list_id)
+        self.loading.set()
+        _ = await self._loaded.wait()
         self.latest[list_id] = result.token
         return result
 

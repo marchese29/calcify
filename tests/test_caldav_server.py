@@ -1,6 +1,9 @@
 """The test CalDAV server, driven over plain HTTP as another client would."""
 
+import os
 import socket
+import subprocess
+import sys
 from collections.abc import Callable, Iterator
 from pathlib import Path
 from urllib.parse import urljoin, urlsplit
@@ -11,6 +14,7 @@ import pytest
 
 from tests.support.caldav import CalDavAccount, CalDavServerError, free_port
 from tests.support.radicale import radicale_process, radicale_server
+from tests.support.stalwart import StalwartServer, stalwart_server
 
 DAV = '{DAV:}'
 CALDAV = '{urn:ietf:params:xml:ns:caldav}'
@@ -169,6 +173,72 @@ def test_server_that_exits_on_startup_reports_its_output(tmp_path: Path) -> None
     with pytest.raises(CalDavServerError, match='no-such-type'):
         with radicale_process(config, f'http://127.0.0.1:{free_port()}/'):
             pass
+
+
+def _stand_in_docker(directory: Path, script: str) -> None:
+    """Put `script` in `directory` as a `docker` command."""
+    docker = directory / 'docker'
+    _ = docker.write_text(script)
+    docker.chmod(0o755)
+
+
+@pytest.mark.parametrize('docker', [None, '#!/bin/sh\necho "no daemon" >&2\nexit 1\n'], ids=['missing', 'failing'])
+def test_stalwart_without_a_working_docker_says_so(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, docker: str | None
+) -> None:
+    if docker is not None:
+        _stand_in_docker(tmp_path, docker)
+    monkeypatch.setenv('PATH', str(tmp_path))
+
+    with pytest.raises(CalDavServerError, match='Docker'):
+        with stalwart_server():
+            pass
+
+
+def test_stalwart_that_exits_on_startup_reports_its_log(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _stand_in_docker(
+        tmp_path,
+        """\
+#!/bin/sh
+case "$1" in
+    inspect) echo false ;;
+    logs) echo 'logged-to-stderr' >&2 ;;
+esac
+""",
+    )
+    monkeypatch.setenv('PATH', str(tmp_path))
+
+    with pytest.raises(CalDavServerError, match='logged-to-stderr'):
+        with stalwart_server():
+            pass
+
+
+def test_setting_that_stalwart_refuses_names_the_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    _stand_in_docker(tmp_path, "#!/bin/sh\necho 'domainId: required' >&2\nexit 1\n")
+    monkeypatch.setenv('PATH', str(tmp_path))
+    server = StalwartServer('http://127.0.0.1/dav/cal/', 'container', 'domain', 'password')
+
+    with pytest.raises(CalDavServerError, match='Stalwart refused `create Account/User`:\ndomainId: required'):
+        _ = server.add_account()
+
+
+def test_stalwart_run_without_docker_errors_instead_of_skipping(tmp_path: Path) -> None:
+    test = 'tests/test_caldav_server.py::test_password_is_left_out_of_the_repr'
+
+    run = subprocess.run(
+        [sys.executable, '-m', 'pytest', '-p', 'no:cacheprovider', test, '--caldav-server=stalwart'],
+        cwd=Path(__file__).parents[1],
+        env={**os.environ, 'PATH': str(tmp_path)},
+        capture_output=True,
+        text=True,
+    )
+
+    assert run.returncode != 0, run.stdout
+    assert 'CalDavServerError: Stalwart needs Docker' in run.stdout
+    summary = run.stdout.splitlines()[-1]
+    assert '1 error' in summary
+    assert 'passed' not in summary
+    assert 'skipped' not in summary
 
 
 def test_stopped_server_is_gone(tmp_path: Path) -> None:

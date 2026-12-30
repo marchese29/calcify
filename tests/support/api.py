@@ -12,9 +12,15 @@ def operations() -> set[tuple[str, str]]:
     return {(method.upper(), path) for path, methods in paths.items() for method in methods}
 
 
-def sign_in(context: Context) -> str:
-    """Signs the test member in and returns the session token."""
-    return context.database.sign_in(Identity('sub-1', 'Dan')).token
+_TEST_MEMBER = Identity('sub-1', 'Dan')
+
+
+def sign_in(context: Context, identity: Identity = _TEST_MEMBER) -> str:
+    """Signs a member in, by default the test member, and returns the session token.
+
+    No open stream is told of it, so call it only while none is open.
+    """
+    return context.database.sign_in(identity).token
 
 
 def session_cookie(token: str) -> dict[str, str]:

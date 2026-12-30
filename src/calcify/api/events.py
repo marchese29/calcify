@@ -9,7 +9,7 @@ from fastapi import APIRouter, Depends
 from fastapi.concurrency import run_in_threadpool
 from fastapi.responses import StreamingResponse
 
-from calcify.api.context import Context, attached_context
+from calcify.api.context import AttachedContext, Context
 from calcify.api.membership import MemberChange
 from calcify.api.session import SessionToken, SignedInMember
 from calcify.api.wire import KEEP_ALIVE, SnapshotEvent, change_event, encode, snapshot_event
@@ -32,7 +32,7 @@ class _Subscribed:
 
 async def _subscribed(
     member: SignedInMember,
-    context: Annotated[Context, Depends(attached_context)],
+    context: AttachedContext,
 ) -> AsyncGenerator[_Subscribed]:
     """The subscriptions are held until the response is over.
 
@@ -95,7 +95,7 @@ async def _stream(
 @router.get('/events', response_class=StreamingResponse)
 async def stream_events(
     token: SessionToken,
-    context: Annotated[Context, Depends(attached_context)],
+    context: AttachedContext,
     subscribed: Subscribed,
 ) -> StreamingResponse:
     """Server-sent events: a ``snapshot`` first, then every change while the client stays connected."""

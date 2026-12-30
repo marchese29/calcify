@@ -3,10 +3,10 @@
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, Depends, HTTPException, Response, status
+from fastapi import APIRouter, Cookie, HTTPException, Response, status
 from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
 
-from calcify.api.context import Context, attached_context
+from calcify.api.context import AttachedContext, Context
 from calcify.api.provider import SignInError, authorization_request, fetch_identity
 from calcify.api.schemas import Member
 from calcify.api.session import SessionToken, SignedInMember, clear_session_cookie, set_session_cookie
@@ -50,7 +50,7 @@ async def _start_session(context: Context, identity: Identity) -> Response:
 
 
 @sign_in_router.get('/auth/login', response_class=RedirectResponse, status_code=status.HTTP_302_FOUND)
-async def login(context: Annotated[Context, Depends(attached_context)]) -> RedirectResponse:
+async def login(context: AttachedContext) -> RedirectResponse:
     """Start an OpenID Connect sign-in: redirect to the identity provider."""
     try:
         url, pending = await authorization_request(context.oidc, _redirect_uri(context.public_url))
@@ -63,7 +63,7 @@ async def login(context: Annotated[Context, Depends(attached_context)]) -> Redir
 
 
 @router.post('/auth/logout', status_code=status.HTTP_204_NO_CONTENT)
-def logout(token: SessionToken, context: Annotated[Context, Depends(attached_context)], response: Response) -> None:
+def logout(token: SessionToken, context: AttachedContext, response: Response) -> None:
     """End the session and clear its cookie."""
     context.database.end_session(token)
     clear_session_cookie(response, context.public_url)
@@ -71,7 +71,7 @@ def logout(token: SessionToken, context: Annotated[Context, Depends(attached_con
 
 @sign_in_router.get('/auth/oidc/callback', response_class=RedirectResponse, status_code=status.HTTP_302_FOUND)
 async def oidc_callback(
-    context: Annotated[Context, Depends(attached_context)],
+    context: AttachedContext,
     sign_in_cookie: Annotated[str | None, Cookie(alias=SIGN_IN_COOKIE)] = None,
     state: str | None = None,
     code: str | None = None,

@@ -235,6 +235,18 @@ def test_later_tasks_arrive_also_after_an_outage(
         eventually(lambda: 'second' in snapshot_uids(settings, token))
 
 
+@pytest.mark.parametrize(('extra', 'status'), [('admin = "dan"', 200), ('', 403)], ids=['admin', 'no admin'])
+def test_the_admin_is_the_one_in_the_config(tmp_path: Path, port: int, settings: Settings, extra: str, status: int):
+    config = settings.write(tmp_path / 'calcify.toml', extra=extra)
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        url = f'{settings.public_url}/members'
+        response = httpx2.get(url, headers=session_cookie(sign_in(settings)), trust_env=False, timeout=LIMIT_SECONDS)
+
+    assert response.status_code == status
+
+
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 STOP_LIMIT_SECONDS = 10

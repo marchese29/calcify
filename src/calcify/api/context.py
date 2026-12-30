@@ -2,13 +2,15 @@
 
 import asyncio
 from dataclasses import dataclass, field
+from typing import Annotated
 
-from fastapi import FastAPI, Request
+from fastapi import Depends, FastAPI, Request
 
 from calcify.api.membership import Membership
 from calcify.db import Database
 from calcify.model.config import OidcConfig
 from calcify.model.ports import TaskFeed
+from calcify.model.tasks import MemberId
 
 
 @dataclass(frozen=True, slots=True)
@@ -21,6 +23,8 @@ class Context:
     """The local copy."""
     membership: Membership
     """Changes the members of ``database``."""
+    admin: MemberId | None = None
+    """The member who may manage members. ``None`` means nobody."""
     keep_alive_seconds: float = 20
     """How often an event stream sends a comment and checks its session."""
     stopping: asyncio.Event = field(default_factory=asyncio.Event)
@@ -33,3 +37,6 @@ def attach(app: FastAPI, context: Context):
 
 def attached_context(request: Request) -> Context:
     return request.app.state.context
+
+
+type AttachedContext = Annotated[Context, Depends(attached_context)]

@@ -7,6 +7,14 @@ Epic `calcify-skx.2`. This file ranks below the
 
 ## Accepted as is
 
+- `_stream` in `api/events.py` spells out one read block per source (members,
+  templates, lists and tasks) and does not share a helper between them. The
+  order of the blocks is the members-first rule, and the blocks differ in how
+  a change becomes an event: a member change is sent as it is, a template
+  change always maps to an event, and a list or task change may map to none.
+  A helper would hide the order and need a parameter for each difference.
+  (decided by triage, 2026-12-30)
+
 ## Deferred
 
 ## Rework agreed
@@ -23,6 +31,12 @@ Epic `calcify-skx.2`. This file ranks below the
   database. A failed call changes nothing, as `remove_member` does with its
   check. The epic plan says an unreadable row is an error and is silent on
   removing one. (decided by triage, 2026-12-30)
+- `_stream` in `api/events.py` takes the encoded snapshot and the `_Subscribed`
+  value whole, and reads the three sets of changes from it. A new source is
+  then one field on `_Subscribed`, not one more parameter passed alongside the
+  others. The snapshot stays a separate `bytes` argument because it is encoded
+  before the response starts, so that a failure is still a 500.
+  (decided by triage, 2026-12-30)
 
 ## Review-pass rules
 

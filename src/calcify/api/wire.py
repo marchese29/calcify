@@ -16,6 +16,10 @@ from calcify.model.changes import (
     TaskAdded,
     TaskDeleted,
     TaskUpdated,
+    TemplateAdded,
+    TemplateChange,
+    TemplateDeleted,
+    TemplateUpdated,
 )
 from calcify.model.tasks import Member, Task, TaskList, TaskRemovedReason, TaskStatus
 from calcify.model.templates import (
@@ -188,12 +192,14 @@ type Event = (
 )
 
 
-def snapshot_event(members: Sequence[Member], lists: Sequence[TaskList], open_tasks: Sequence[Task]) -> SnapshotEvent:
+def snapshot_event(
+    members: Sequence[Member], lists: Sequence[TaskList], templates: Sequence[Template], open_tasks: Sequence[Task]
+) -> SnapshotEvent:
     return SnapshotEvent(
         schemas.Snapshot(
             members=[wire_member(member) for member in members],
             lists=[wire_list(task_list) for task_list in lists],
-            templates=[],
+            templates=[wire_template(template) for template in templates],
             tasks=[wire_task(task) for task in open_tasks],
         )
     )
@@ -225,6 +231,16 @@ def change_event(change: Change) -> Event | None:
             return ListRemovedEvent(wire_list(task_list))
         case SyncFinished():
             return None
+        case _:
+            assert_never(change)
+
+
+def template_change_event(change: TemplateChange) -> Event:
+    match change:
+        case TemplateAdded(template) | TemplateUpdated(after=template):
+            return TemplateUpsertedEvent(wire_template(template))
+        case TemplateDeleted(template):
+            return TemplateRemovedEvent(wire_template(template))
         case _:
             assert_never(change)
 

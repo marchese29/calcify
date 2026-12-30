@@ -6,8 +6,9 @@ from calcify.api import auth, events, members, tasks, templates
 from calcify.api.context import Context, attach
 from calcify.api.membership import Membership
 from calcify.api.session import require_member
+from calcify.api.template_catalog import TemplateCatalog
 
-__all__ = ['Context', 'Membership', 'attach', 'router']
+__all__ = ['Context', 'Membership', 'TemplateCatalog', 'attach', 'router']
 
 # Every route on a router included here needs a session.
 _signed_in = APIRouter(dependencies=[Depends(require_member)])

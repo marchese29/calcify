@@ -1,0 +1,74 @@
+"""Every change to the templates, made in the database and then told to the subscribers."""
+
+import asyncio
+from collections.abc import AsyncGenerator, Callable
+from contextlib import asynccontextmanager
+
+from fastapi.concurrency import run_in_threadpool
+
+from calcify.db import Database, NoSuchTemplate
+from calcify.model.changes import TemplateAdded, TemplateChange, TemplateDeleted, TemplateUpdated
+from calcify.model.ports import TemplateSubscription
+from calcify.model.tasks import TemplateId
+from calcify.model.templates import Template
+from calcify.subscriber import Changes
+
+MAX_PENDING_TEMPLATE_CHANGES = 100
+
+
+class TemplateCatalog:
+    """The one way ``calcify.api`` changes the templates, and a ``TemplateFeed``. Use it from one event loop."""
+
+    def __init__(self, database: Database, *, max_pending: int = MAX_PENDING_TEMPLATE_CHANGES):
+        self._database = database
+        self._max_pending = max_pending
+        # Held over a change and its telling, and over a read and its subscribing, so that neither splits the other.
+        self._lock = asyncio.Lock()
+        self._subscribers: set[Changes[TemplateChange]] = set()
+
+    @property
+    def subscriber_count(self) -> int:
+        return len(self._subscribers)
+
+    @asynccontextmanager
+    async def subscribe(self) -> AsyncGenerator[TemplateSubscription]:
+        """The templates and the changes after them. The changes end when the subscriber falls too far behind."""
+        pending = Changes[TemplateChange](self._max_pending)
+        async with self._lock:
+            templates = await run_in_threadpool(self._database.templates)
+            self._subscribers.add(pending)
+        try:
+            yield TemplateSubscription(templates, pending)
+        finally:
+            self._subscribers.remove(pending)
+            pending.end()
+
+    async def add(self, template: Template):
+        """The id must be new."""
+        async with self._lock:
+            await run_in_threadpool(self._database.add_template, template)
+            self._tell(TemplateAdded(template))
+
+    async def change(self, template_id: TemplateId, change: Callable[[Template], Template]) -> Template:
+        """Stores what ``change`` makes of the template, and returns it. Raises ``NoSuchTemplate``.
+
+        No other change comes between the read and the write.
+        """
+        async with self._lock:
+            before = await run_in_threadpool(self._database.template, template_id)
+            if before is None:
+                raise NoSuchTemplate(template_id)
+            after = change(before)
+            await run_in_threadpool(self._database.replace_template, after)
+            self._tell(TemplateUpdated(before, after))
+        return after
+
+    async def remove(self, template_id: TemplateId):
+        """Raises ``NoSuchTemplate``."""
+        async with self._lock:
+            template = await run_in_threadpool(self._database.remove_template, template_id)
+            self._tell(TemplateDeleted(template))
+
+    def _tell(self, change: TemplateChange):
+        for pending in self._subscribers:
+            pending.put(change)

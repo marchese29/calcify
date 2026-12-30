@@ -1,12 +1,53 @@
-"""The harness reports a calcify that doesn't start as a failed assertion that names calcify."""
+"""The harness writes calcify's config file, and reports a calcify that doesn't start as a failed assertion that
+names calcify.
+"""
 
 import sys
+import tomllib
 from pathlib import Path
 
 import pytest
 
-from phase_tests.calcify_server import running_calcify
+from phase_tests.calcify_server import running_calcify, write_config
+from tests.support.caldav import CalDavAccount
+from tests.support.identity_provider import IdentityProvider
 from tests.support.process import free_port
+
+
+@pytest.mark.parametrize(
+    ('admin', 'exclude_lists'), [(None, []), ('dana', ['archive', 'old "stuff"'])], ids=['left out', 'given']
+)
+def test_the_config_written_holds_what_was_given(tmp_path: Path, admin: str | None, exclude_lists: list[str]):
+    config = tmp_path / 'calcify.toml'
+
+    write_config(
+        config,
+        database=tmp_path / 'calcify.db',
+        public_url='http://127.0.0.1:8000',
+        caldav=CalDavAccount('http://127.0.0.1:5232/dav/', 'dana', 'pass "word" \\'),
+        identity_provider=IdentityProvider('http://127.0.0.1:9000'),
+        poll_interval_seconds=7,
+        admin=admin,
+        exclude_lists=exclude_lists,
+    )
+
+    assert tomllib.loads(config.read_text()) == {
+        'database': str(tmp_path / 'calcify.db'),
+        'public_url': 'http://127.0.0.1:8000',
+        'timezone': 'America/Los_Angeles',
+        'caldav': {
+            'url': 'http://127.0.0.1:5232/dav/',
+            'username': 'dana',
+            'password': 'pass "word" \\',
+            'exclude_lists': exclude_lists,
+            'poll_interval_seconds': 7,
+        },
+        'oidc': {
+            'issuer': 'http://127.0.0.1:9000',
+            'client_id': 'calcify',
+            'client_secret': 'test-client-secret',
+        },
+    } | ({} if admin is None else {'admin': admin})
 
 
 @pytest.mark.parametrize(

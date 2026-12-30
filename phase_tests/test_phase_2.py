@@ -9,10 +9,20 @@ from urllib.parse import urljoin, urlsplit
 
 import httpx2
 import pytest
-from pydantic import BaseModel, TypeAdapter, ValidationError
+from pydantic import BaseModel, ValidationError
 
-from phase_tests.calcify_client import Event, next_event, open_events, parse_json, read_events, request, sign_in
-from phase_tests.calcify_server import calcify_command, running_calcify
+from phase_tests.calcify_client import (
+    JSON_ARRAY,
+    Event,
+    next_event,
+    open_events,
+    parse_json,
+    read_events,
+    request,
+    sign_in,
+    task_removed,
+)
+from phase_tests.calcify_server import calcify_command, running_calcify, write_config
 from tests.support.caldav import CalDavAccount, CalDavServerError
 from tests.support.caldav_client import (
     calendars,
@@ -32,7 +42,6 @@ EVENT_WITHIN_SECONDS = 5  # after the response
 POLLED_WITHIN_SECONDS = 35  # one poll and the time to sync
 SEEDED_UID = 'water-plants'
 UNMODELED = ['X-APPLE-SORT-ORDER:734000000', 'LOCATION:The hall cupboard']
-_MEMBERS = TypeAdapter(list[object])
 
 type Streams = tuple[AsyncIterator[Event], AsyncIterator[Event]]
 """A's event stream and B's."""
@@ -99,10 +108,6 @@ def _instant(value: object) -> datetime:
         raise AssertionError(f'not a time: {value!r}') from error
     assert parsed.tzinfo is not None, f'no offset: {value!r}'
     return parsed
-
-
-def _removed(list_id: str, uid: str, reason: str) -> Event:
-    return Event('task.removed', {'list_id': list_id, 'uid': uid, 'reason': reason})
 
 
 async def _call(
@@ -254,7 +259,7 @@ async def _phase_2(
                 _, completed_tag = _written(answer, 'home')
                 assert completed_tag != claimed_tag, answer.text
                 event = await _on_both(streams, 'step 7: task.removed')
-                assert event == _removed('home', bins_uid, 'completed'), event
+                assert event == task_removed('home', bins_uid, 'completed'), event
                 bins_url = _object_url(dav, home, bins_uid)
                 completed = object_lines(dav, bins_url)
                 assert 'STATUS:COMPLETED' in completed, completed
@@ -279,7 +284,7 @@ async def _phase_2(
                 _ = await _call(a, 'DELETE', milk, 412, if_match=milk_tag)
                 _ = await _call(a, 'DELETE', milk, 204, if_match=direct_tag)
                 event = await _on_both(streams, 'step 9: task.removed')
-                assert event == _removed('home', milk_uid, 'deleted'), event
+                assert event == task_removed('home', milk_uid, 'deleted'), event
 
                 # 10. A list made by another client.
                 errands = make_calendar(dav, 'errands', name='Errands')
@@ -294,7 +299,7 @@ async def _phase_2(
                 _ = await _call(b, 'GET', '/members', 403)
                 answer = await _call(a, 'GET', '/members', 200)
                 try:
-                    found = _MEMBERS.validate_json(answer.text)
+                    found = JSON_ARRAY.validate_json(answer.text)
                 except ValidationError as error:
                     raise AssertionError(f'not a list of members: {answer.text}') from error
                 assert _in_order(found) == members, found
@@ -337,24 +342,15 @@ def test_phase_2(caldav_server: CalDavAccount, identity_provider: IdentityProvid
     port = free_port()
     public_url = f'http://127.0.0.1:{port}'
     config = tmp_path / 'calcify.toml'
-    # A JSON string is written the same way in TOML.
-    _ = config.write_text(f"""\
-database = {json.dumps(str(tmp_path / 'calcify.db'))}
-public_url = "{public_url}"
-timezone = "America/Los_Angeles"
-admin = "dana"
-
-[caldav]
-url = {json.dumps(caldav_server.url)}
-username = {json.dumps(caldav_server.username)}
-password = {json.dumps(caldav_server.password)}
-poll_interval_seconds = {POLL_INTERVAL_SECONDS}
-
-[oidc]
-issuer = "{identity_provider.issuer}"
-client_id = "{identity_provider.client_id}"
-client_secret = "{identity_provider.client_secret}"
-""")
+    write_config(
+        config,
+        database=tmp_path / 'calcify.db',
+        public_url=public_url,
+        caldav=caldav_server,
+        identity_provider=identity_provider,
+        poll_interval_seconds=POLL_INTERVAL_SECONDS,
+        admin='dana',
+    )
 
     with dav_client(caldav_server) as dav:
         # Seeded before calcify starts.

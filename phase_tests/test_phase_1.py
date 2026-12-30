@@ -8,9 +8,10 @@ from pathlib import Path
 from urllib.parse import urljoin
 
 import httpx2
-from pydantic import TypeAdapter, ValidationError
+from pydantic import ValidationError
 
 from phase_tests.calcify_client import (
+    JSON_ARRAY,
     Event,
     events_within,
     next_event,
@@ -19,8 +20,9 @@ from phase_tests.calcify_client import (
     read_events,
     request,
     sign_in,
+    task_removed,
 )
-from phase_tests.calcify_server import calcify_command, running_calcify
+from phase_tests.calcify_server import calcify_command, running_calcify, write_config
 from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import dav_client, delete_object, etag, make_calendar, put_object, vtodo
 from tests.support.identity_provider import DANA, IdentityProvider
@@ -28,7 +30,6 @@ from tests.support.process import free_port
 
 POLL_INTERVAL_SECONDS = 10
 CHANGES_ARRIVE_WITHIN_SECONDS = 15  # one poll and the time to sync, and less than two polls
-_ITEMS = TypeAdapter(list[object])
 
 NEW_YORK = [
     'BEGIN:VTIMEZONE',
@@ -74,10 +75,6 @@ def _task(list_id: str, uid: str, tag: str, summary: str, **fields: object) -> d
     return unset | {'list_id': list_id, 'uid': uid, 'etag': tag, 'summary': summary} | fields
 
 
-def _removed(list_id: str, uid: str, reason: str) -> Event:
-    return Event('task.removed', {'list_id': list_id, 'uid': uid, 'reason': reason})
-
-
 def _by_json(value: object) -> str:
     """A sort key for what calcify doesn't promise an order for."""
     return json.dumps(value, sort_keys=True)
@@ -92,7 +89,7 @@ def _in_order(snapshot: Event) -> Event:
     data = dict(snapshot.data)
     for key in ('lists', 'tasks'):
         try:
-            items = _ITEMS.validate_python(data.get(key))
+            items = JSON_ARRAY.validate_python(data.get(key))
         except ValidationError as error:
             raise AssertionError(f'no list of {key} in: {snapshot}') from error
         data[key] = sorted(items, key=_by_json)
@@ -234,9 +231,9 @@ async def _phase_1(dav: httpx2.Client, public_url: str, identity_provider: Ident
         expected = [
             Event('task.upserted', edited_task),
             Event('task.upserted', kettle_task),
-            _removed('chores', 'filters', 'completed'),
-            _removed('shopping', 'milk', 'skipped'),
-            _removed('chores', 'dust-shelves', 'deleted'),
+            task_removed('chores', 'filters', 'completed'),
+            task_removed('shopping', 'milk', 'skipped'),
+            task_removed('chores', 'dust-shelves', 'deleted'),
         ]
         assert sorted(received, key=_by_event) == sorted(expected, key=_by_event)
 
@@ -254,24 +251,15 @@ def test_phase_1(caldav_server: CalDavAccount, identity_provider: IdentityProvid
     port = free_port()
     public_url = f'http://127.0.0.1:{port}'
     config = tmp_path / 'calcify.toml'
-    # A JSON string or list of strings is written the same way in TOML.
-    _ = config.write_text(f"""\
-database = {json.dumps(str(tmp_path / 'calcify.db'))}
-public_url = "{public_url}"
-timezone = "America/Los_Angeles"
-
-[caldav]
-url = {json.dumps(caldav_server.url)}
-username = {json.dumps(caldav_server.username)}
-password = {json.dumps(caldav_server.password)}
-exclude_lists = ["archive"]
-poll_interval_seconds = {POLL_INTERVAL_SECONDS}
-
-[oidc]
-issuer = "{identity_provider.issuer}"
-client_id = "{identity_provider.client_id}"
-client_secret = "{identity_provider.client_secret}"
-""")
+    write_config(
+        config,
+        database=tmp_path / 'calcify.db',
+        public_url=public_url,
+        caldav=caldav_server,
+        identity_provider=identity_provider,
+        poll_interval_seconds=POLL_INTERVAL_SECONDS,
+        exclude_lists=['archive'],
+    )
 
     with dav_client(caldav_server) as dav:
         # Seeded before calcify starts.

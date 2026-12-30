@@ -18,6 +18,7 @@ from tests.support.identity_provider import DANA, IdentityProvider, Person
 
 REQUEST_TIMEOUT_SECONDS = 10
 _EVENT_DATA = TypeAdapter(dict[str, object])
+JSON_ARRAY = TypeAdapter(list[object])
 
 
 @contextmanager
@@ -89,6 +90,10 @@ async def open_events(client: httpx2.AsyncClient) -> AsyncGenerator[httpx2.Respo
 class Event:
     name: str
     data: dict[str, object]
+
+
+def task_removed(list_id: str, uid: str, reason: str) -> Event:
+    return Event('task.removed', {'list_id': list_id, 'uid': uid, 'reason': reason})
 
 
 def _event(lines: list[str]) -> Event:

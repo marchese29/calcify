@@ -4,7 +4,6 @@ import os
 import re
 import subprocess
 import sys
-from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -15,7 +14,6 @@ from calcify.api import Context
 from calcify.api.session import set_session_cookie
 from calcify.app import app
 from tests.support.api import operations, session_cookie, sign_in
-from tests.support.clock import Clock
 
 OPEN = {('GET', '/'), ('GET', '/auth/login'), ('GET', '/auth/oidc/callback')}
 """The only operations that need no session."""
@@ -33,18 +31,6 @@ def _status(method: str, route: str, headers: dict[str, str]) -> int:
 @pytest.mark.parametrize(('method', 'route'), OPERATIONS)
 def test_only_the_open_routes_answer_without_a_cookie(method: str, route: str):
     assert (_status(method, route, {}) == 401) == ((method, route) not in OPEN)
-
-
-@pytest.fixture(params=['made-up', 'expired', 'ended'])
-def dead_token(request: pytest.FixtureRequest, attached: Context, clock: Clock) -> str:
-    token = sign_in(attached)
-    if request.param == 'made-up':
-        return 'made-up'
-    if request.param == 'expired':
-        clock.now += timedelta(days=90).total_seconds()
-    else:
-        attached.database.end_session(token)
-    return token
 
 
 @pytest.mark.parametrize(('method', 'route'), PROTECTED)

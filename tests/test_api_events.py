@@ -1,0 +1,388 @@
+"""``GET /events``, served by uvicorn with a local copy of an in-memory store behind it."""
+
+import asyncio
+from collections.abc import AsyncGenerator, Awaitable, Callable
+from contextlib import asynccontextmanager
+from dataclasses import dataclass, replace
+from datetime import timedelta
+from typing import Any
+
+import httpx2
+import pytest
+
+from calcify.api import Context, attach
+from calcify.app import app
+from calcify.db import Identity
+from calcify.model.ports import Subscription, TaskFeed
+from calcify.model.tasks import Task, TaskList, TaskStatus
+from calcify.state import MAX_PENDING_CHANGES, State, load_state
+from tests.support.api import session_cookie, sign_in
+from tests.support.clock import Clock
+from tests.support.event_stream import LIMIT_SECONDS, EventStream, is_comment, parse_event, serving, until
+from tests.support.task_store import InMemoryTaskStore
+
+CHORES = TaskList('chores', 'Chores')
+ERRANDS = TaskList('errands', 'Errands')
+SHORT = 0.05
+"""A keep-alive interval that passes many times within a test."""
+
+
+def task(uid: str, status: TaskStatus = TaskStatus.NEEDS_ACTION, list_id: str = CHORES.id) -> Task:
+    return Task(list_id=list_id, uid=uid, etag='', summary=f'Task {uid}', status=status)
+
+
+class RecordingFeed:
+    """Counts subscriptions as they are taken and left."""
+
+    def __init__(self, feed: TaskFeed):
+        self._feed = feed
+        self.taken = 0
+        self.left = 0
+        self.on_taken: Callable[[], Awaitable[None]] | None = None
+        """Run once a subscription is taken, before its taker sees it."""
+
+    @asynccontextmanager
+    async def subscribe(self) -> AsyncGenerator[Subscription]:
+        async with self._feed.subscribe() as subscription:
+            self.taken += 1
+            try:
+                if self.on_taken:
+                    await self.on_taken()
+                yield subscription
+            finally:
+                self.left += 1
+
+
+@dataclass
+class Calcify:
+    """The served app, and the other end of its local copy."""
+
+    context: Context
+    store: InMemoryTaskStore
+    state: State
+    feed: RecordingFeed
+    client: httpx2.AsyncClient
+    token: str
+
+    async def publish(self, *tasks: Task) -> list[Task]:
+        """Writes the tasks as another client would, then syncs."""
+        stored = [self.store.put(written) for written in tasks]
+        await self.state.sync()
+        return stored
+
+    @asynccontextmanager
+    async def events(
+        self, token: str | None = None, headers: dict[str, str] | None = None
+    ) -> AsyncGenerator[EventStream]:
+        cookie = session_cookie(token or self.token)
+        async with self.client.stream('GET', '/events', headers=cookie | (headers or {})) as response:
+            yield EventStream(response)
+
+
+@pytest.fixture
+def store() -> InMemoryTaskStore:
+    return InMemoryTaskStore([CHORES, ERRANDS])
+
+
+type Test = Callable[[Calcify], Awaitable[None]]
+
+
+@pytest.fixture
+def run(attached: Context, store: InMemoryTaskStore) -> Callable[..., None]:
+    """Runs a test against the served app. Tasks put in the store before this are loaded at the start."""
+
+    def run(test: Test, *, keep_alive_seconds: float = 60):
+        async def main():
+            state = await load_state(store)
+            feed = RecordingFeed(state)
+            context = replace(attached, feed=feed, keep_alive_seconds=keep_alive_seconds)
+            attach(app, context)
+            token = sign_in(context)
+            async with serving(app) as url, httpx2.AsyncClient(base_url=url, trust_env=False) as client:
+                await test(Calcify(context, store, state, feed, client, token))
+
+        asyncio.run(main())
+
+    return run
+
+
+def uids(snapshot: Any) -> set[str]:
+    return {item['uid'] for item in snapshot['tasks']}
+
+
+def test_without_a_cookie_nothing_is_subscribed(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        response = await calcify.client.get('/events')
+
+        assert response.status_code == 401
+        assert calcify.feed.taken == 0
+
+    run(test)
+
+
+def test_a_dead_session_subscribes_to_nothing(run: Callable[..., None], dead_token: str):
+    async def test(calcify: Calcify):
+        response = await calcify.client.get('/events', headers=session_cookie(dead_token))
+
+        assert response.status_code == 401
+        assert calcify.feed.taken == 0
+
+    run(test)
+
+
+def test_a_stream_starts_with_a_snapshot(run: Callable[..., None], attached: Context, store: InMemoryTaskStore):
+    _ = attached.database.sign_in(Identity('sub-2', 'Sam'))
+    _ = store.put(task('open'))
+    _ = store.put(task('errand', list_id=ERRANDS.id))
+    _ = store.put(task('done', TaskStatus.COMPLETED))
+    _ = store.put(task('skipped', TaskStatus.CANCELLED))
+
+    async def test(calcify: Calcify):
+        async with calcify.events() as stream:
+            assert stream.response.status_code == 200
+            assert stream.response.headers['content-type'] == 'text/event-stream'
+            assert stream.response.headers['cache-control'] == 'no-store'
+            assert stream.response.headers['x-accel-buffering'] == 'no'
+            snapshot = await stream.event()
+
+        assert snapshot.name == 'snapshot'
+        assert [member['id'] for member in snapshot.data['members']] == ['dan', 'sam']
+        assert [task_list['id'] for task_list in snapshot.data['lists']] == ['chores', 'errands']
+        assert uids(snapshot.data) == {'open', 'errand'}
+
+    run(test)
+
+
+def test_each_change_to_the_open_tasks_arrives_as_an_event(run: Callable[..., None], store: InMemoryTaskStore):
+    edited, completed, cancelled, deleted = (store.put(task(uid)) for uid in ('edit', 'complete', 'cancel', 'delete'))
+    done = store.put(task('done', TaskStatus.COMPLETED))
+
+    async def test(calcify: Calcify):
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            store.delete(CHORES.id, deleted.uid)
+            after, added, *_ = await calcify.publish(
+                replace(edited, summary='Water the ferns'),
+                task('add'),
+                replace(completed, status=TaskStatus.COMPLETED),
+                replace(cancelled, status=TaskStatus.CANCELLED),
+                replace(done, summary='Edited after it was done'),
+            )
+            events = [await stream.event() for _ in range(5)]
+            _ = await calcify.publish(task('last'))
+            last = (await stream.event()).data
+
+        upserted = {event.data['uid']: event.data['etag'] for event in events if event.name == 'task.upserted'}
+        assert upserted == {'edit': after.etag, 'add': added.etag}
+        assert after.etag != edited.etag
+        removed = {event.data['uid']: event.data['reason'] for event in events if event.name == 'task.removed'}
+        assert removed == {'complete': 'completed', 'cancel': 'skipped', 'delete': 'deleted'}
+        assert last['uid'] == 'last'
+
+    run(test)
+
+
+def test_a_new_connection_starts_over_whatever_it_says_it_saw(run: Callable[..., None], store: InMemoryTaskStore):
+    first = store.put(task('first'))
+
+    async def test(calcify: Calcify):
+        async with calcify.events() as stream:
+            snapshot = await stream.block()
+            _ = await calcify.publish(task('second'))
+            change = await stream.block()
+        store.delete(CHORES.id, first.uid)
+        await calcify.state.sync()
+
+        async with calcify.events(headers={'Last-Event-ID': '1'}) as stream:
+            fresh = await stream.event()
+            _ = await calcify.publish(task('third'))
+            following = (await stream.event()).data
+
+        assert not any(line.startswith('id:') for line in snapshot + change)
+        assert (fresh.name, uids(fresh.data)) == ('snapshot', {'second'})
+        assert following['uid'] == 'third'
+
+    run(test)
+
+
+def test_every_open_stream_gets_every_change(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        async with calcify.events() as one, calcify.events() as other:
+            for stream in (one, other):
+                _ = await stream.event()
+            _ = await calcify.publish(task('a'))
+            _ = await calcify.publish(task('b'))
+
+            for stream in (one, other):
+                assert [(await stream.event()).data['uid'] for _ in range(2)] == ['a', 'b']
+
+    run(test)
+
+
+def test_a_change_made_before_the_snapshot_is_read_follows_it_once(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        async def change():
+            calcify.feed.on_taken = None
+            _ = await calcify.publish(task('early'))
+
+        calcify.feed.on_taken = change
+        async with calcify.events() as stream:
+            snapshot = await stream.event()
+            early = (await stream.event()).data
+            _ = await calcify.publish(task('late'))
+            late = (await stream.event()).data
+
+        assert (snapshot.name, uids(snapshot.data)) == ('snapshot', set[str]())
+        assert (early['uid'], late['uid']) == ('early', 'late')
+
+    run(test)
+
+
+def test_a_quiet_stream_sends_comments_and_stays_open(run: Callable[..., None], attached: Context):
+    async def test(calcify: Calcify):
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            for _ in range(3):
+                assert is_comment(await stream.block())
+            _ = await calcify.publish(task('after'))
+
+            assert (await stream.event()).data['uid'] == 'after'
+
+    assert attached.keep_alive_seconds == 20
+    run(test, keep_alive_seconds=SHORT)
+
+
+def test_comments_come_between_changes_that_arrive_faster(run: Callable[..., None]):
+    sent = [str(number) for number in range(60)]
+
+    async def test(calcify: Calcify):
+        async def publish():
+            for uid in sent:
+                _ = await calcify.publish(task(uid))
+                await asyncio.sleep(SHORT / 5)
+
+        async with calcify.events() as stream, asyncio.TaskGroup() as group:
+            _ = await stream.event()
+            _ = group.create_task(publish())
+            received: list[str] = []
+            comments_between = 0
+            while len(received) < len(sent):
+                block = await stream.block()
+                if not is_comment(block):
+                    received.append(parse_event(block).data['uid'])
+                elif received:
+                    comments_between += 1
+
+        assert received == sent
+        assert comments_between >= 3
+
+    run(test, keep_alive_seconds=SHORT)
+
+
+def test_a_backlog_of_changes_does_not_put_off_the_comments(run: Callable[..., None]):
+    sent = [str(number) for number in range(MAX_PENDING_CHANGES)]
+
+    async def test(calcify: Calcify):
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            # All queued at once, so the stream never has to wait for the next change.
+            _ = await calcify.publish(*(task(uid) for uid in sent))
+            blocks = [await stream.block()]
+            while sum(not is_comment(block) for block in blocks) < len(sent):
+                blocks.append(await stream.block())
+
+        events = [position for position, block in enumerate(blocks) if not is_comment(block)]
+        assert [parse_event(blocks[position]).data['uid'] for position in events] == sent
+        assert any(is_comment(block) for block in blocks[events[0] : events[-1]])
+
+    run(test, keep_alive_seconds=0.001)
+
+
+@pytest.mark.parametrize('ending', ['logout', 'expiry'])
+@pytest.mark.parametrize('flow', ['quiet', 'steady'])
+def test_a_stream_ends_once_its_session_does(run: Callable[..., None], clock: Clock, ending: str, flow: str):
+    async def test(calcify: Calcify):
+        async def publish():
+            number = 0
+            while True:
+                number += 1
+                _ = await calcify.publish(task(str(number)))
+                await asyncio.sleep(SHORT / 5)
+
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            publisher = asyncio.create_task(publish()) if flow == 'steady' else None
+            if ending == 'logout':
+                response = await calcify.client.post('/auth/logout', headers=session_cookie(calcify.token))
+                assert response.status_code == 204
+            else:
+                clock.now += timedelta(days=90).total_seconds()
+            _ = await stream.rest()
+            if publisher:
+                _ = publisher.cancel()
+        await until(lambda: calcify.feed.left == 1)
+
+    run(test, keep_alive_seconds=SHORT)
+
+
+def test_logout_leaves_the_members_other_streams_open(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        other = sign_in(calcify.context)
+        async with calcify.events() as ending, calcify.events(other) as staying:
+            _ = await ending.event()
+            _ = await staying.event()
+            _ = await calcify.client.post('/auth/logout', headers=session_cookie(calcify.token))
+            _ = await ending.rest()
+            # Past another check of its session.
+            for _ in range(3):
+                assert is_comment(await staying.block())
+            _ = await calcify.publish(task('after'))
+
+            assert (await staying.event()).data['uid'] == 'after'
+
+    run(test, keep_alive_seconds=SHORT)
+
+
+def test_the_response_ends_when_the_changes_do(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            # One more than a subscriber may fall behind, so the local copy ends its changes.
+            _ = await calcify.publish(*(task(str(number)) for number in range(MAX_PENDING_CHANGES + 1)))
+
+            assert await stream.rest() == []
+        await until(lambda: calcify.feed.left == 1)
+
+        async with calcify.events() as stream:
+            snapshot = await stream.event()
+
+        assert (snapshot.name, len(snapshot.data['tasks'])) == ('snapshot', MAX_PENDING_CHANGES + 1)
+
+    run(test)
+
+
+def test_leaving_a_quiet_stream_releases_its_subscription(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            assert (calcify.feed.taken, calcify.feed.left) == (1, 0)
+
+        # Sooner than the keep-alive, and with no change to send.
+        await until(lambda: calcify.feed.left == 1)
+
+    run(test, keep_alive_seconds=LIMIT_SECONDS * 6)
+
+
+def test_a_failure_to_read_the_members_is_a_500(run: Callable[..., None], monkeypatch: pytest.MonkeyPatch):
+    async def test(calcify: Calcify):
+        def fail() -> None:
+            raise OSError('the disk is gone')
+
+        monkeypatch.setattr(calcify.context.database, 'members', fail)
+
+        response = await calcify.client.get('/events', headers=session_cookie(calcify.token))
+
+        assert response.status_code == 500
+        assert calcify.feed.taken == calcify.feed.left
+
+    run(test)

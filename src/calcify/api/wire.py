@@ -80,6 +80,10 @@ def _removed(task: Task, reason: TaskRemovedReason) -> TaskRemovedEvent:
     return TaskRemovedEvent(schemas.TaskRemoved(list_id=task.list_id, uid=task.uid, reason=reason))
 
 
+KEEP_ALIVE = format_sse_event(comment='keep-alive')
+"""An SSE comment, which a client ignores."""
+
+
 def encode(event: Event) -> bytes:
     """One ``event:`` line, one ``data:`` line and a blank line, with no ``id:`` or ``retry:``."""
     return format_sse_event(event=event.name, data_str=event.data.model_dump_json())

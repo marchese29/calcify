@@ -7,7 +7,12 @@ from enum import Enum, auto
 from typing import Final, Literal
 
 from calcify.model.duration import CalendarDuration
+from calcify.model.pattern import check_pattern
 from calcify.model.tasks import Alarm, ListId, MemberId, TemplateId
+
+_DAY = 86400
+_LONGEST_INTERVAL = 36525 * _DAY
+"""About a century: a longer interval could pass the year 9999."""
 
 
 class InvalidSchedule(ValueError):
@@ -24,6 +29,12 @@ class CalendarSchedule:
     """The first day the pattern may fall on."""
     time: TimeOfDay | None = None
 
+    def __post_init__(self):
+        try:
+            check_pattern(self.pattern, self.starts)
+        except ValueError as error:
+            raise InvalidSchedule(str(error)) from error
+
 
 @dataclass(frozen=True, slots=True)
 class AfterCompletionSchedule:
@@ -31,6 +42,13 @@ class AfterCompletionSchedule:
 
     interval: CalendarDuration
     time: TimeOfDay | None = None
+
+    def __post_init__(self):
+        # both parts have one sign, so the sum has it too
+        if not 0 < self.interval.days * _DAY + self.interval.seconds <= _LONGEST_INTERVAL:
+            raise InvalidSchedule('the interval must be more than zero and at most 36525 days')
+        if self.time is not None and self.interval.seconds:
+            raise InvalidSchedule('an interval that is not whole days takes no time of day')
 
 
 @dataclass(frozen=True, slots=True)

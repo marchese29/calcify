@@ -15,7 +15,9 @@ session. Sign-in through OpenID Connect, `GET /me`, `POST /auth/logout`, the
 `POST /templates/{id}/instances` are implemented. Postponing and skipping a task,
 and its history, are still stubs that raise `NotImplementedError`. At startup
 calcify loads every task list before it listens, then polls the CalDAV server for
-changes. The server shows the schema at `/docs`.
+changes. Completing an instance, in calcify or in another client, runs its
+template's actions. Un-completing and template edits do not reach other instances
+yet. The server shows the schema at `/docs`.
 
 ## Configure
 

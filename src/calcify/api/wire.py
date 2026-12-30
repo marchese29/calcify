@@ -7,7 +7,15 @@ from typing import ClassVar, assert_never
 from fastapi.sse import format_sse_event
 
 from calcify.api import schemas
-from calcify.model.changes import TaskAdded, TaskChange, TaskDeleted, TaskUpdated
+from calcify.model.changes import (
+    Change,
+    ListAdded,
+    ListRemoved,
+    ListUpdated,
+    TaskAdded,
+    TaskDeleted,
+    TaskUpdated,
+)
 from calcify.model.tasks import Member, Task, TaskList, TaskRemovedReason, TaskStatus
 
 
@@ -41,7 +49,41 @@ class TaskRemovedEvent:
     data: schemas.TaskRemoved
 
 
-type Event = SnapshotEvent | TaskUpsertedEvent | TaskRemovedEvent
+@dataclass(frozen=True, slots=True)
+class MemberUpsertedEvent:
+    name: ClassVar[str] = 'member.upserted'
+    data: schemas.Member
+
+
+@dataclass(frozen=True, slots=True)
+class MemberRemovedEvent:
+    name: ClassVar[str] = 'member.removed'
+    data: schemas.Member
+    """The member as it was."""
+
+
+@dataclass(frozen=True, slots=True)
+class ListUpsertedEvent:
+    name: ClassVar[str] = 'list.upserted'
+    data: schemas.TaskList
+
+
+@dataclass(frozen=True, slots=True)
+class ListRemovedEvent:
+    name: ClassVar[str] = 'list.removed'
+    data: schemas.TaskList
+    """The list as it was."""
+
+
+type Event = (
+    SnapshotEvent
+    | TaskUpsertedEvent
+    | TaskRemovedEvent
+    | MemberUpsertedEvent
+    | MemberRemovedEvent
+    | ListUpsertedEvent
+    | ListRemovedEvent
+)
 
 
 def snapshot_event(members: Sequence[Member], lists: Sequence[TaskList], open_tasks: Sequence[Task]) -> SnapshotEvent:
@@ -55,8 +97,8 @@ def snapshot_event(members: Sequence[Member], lists: Sequence[TaskList], open_ta
     )
 
 
-def change_event(change: TaskChange) -> Event | None:
-    """The event for a change, or ``None`` when the set of open tasks is as it was."""
+def change_event(change: Change) -> Event | None:
+    """The event for a change, or ``None`` for a list change or when the set of open tasks is as it was."""
     match change:
         case TaskAdded(task):
             return TaskUpsertedEvent(wire_task(task)) if task.is_open else None
@@ -72,6 +114,8 @@ def change_event(change: TaskChange) -> Event | None:
                     assert_never(after.status)
         case TaskDeleted(task):
             return _removed(task, TaskRemovedReason.DELETED) if task.is_open else None
+        case ListAdded() | ListUpdated() | ListRemoved():
+            return None
         case _:
             assert_never(change)
 

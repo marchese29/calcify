@@ -11,7 +11,7 @@ from fastapi.responses import StreamingResponse
 from calcify.api.context import Context, attached_context
 from calcify.api.session import SessionToken, SignedInMember
 from calcify.api.wire import KEEP_ALIVE, SnapshotEvent, change_event, encode, snapshot_event
-from calcify.model.changes import TaskChange
+from calcify.model.changes import Change
 
 router = APIRouter(tags=['events'])
 
@@ -22,7 +22,7 @@ _HEADERS = {'Content-Type': 'text/event-stream', 'Cache-Control': 'no-store', 'X
 async def _subscribed(
     _member: SignedInMember,
     context: Annotated[Context, Depends(attached_context)],
-) -> AsyncGenerator[tuple[SnapshotEvent, AsyncIterator[TaskChange]]]:
+) -> AsyncGenerator[tuple[SnapshotEvent, AsyncIterator[Change]]]:
     """The snapshot and the changes after it. The subscription is held until the response is over.
 
     The signed-in member is declared so that the session is checked before anything is read or subscribed.
@@ -32,11 +32,11 @@ async def _subscribed(
         yield snapshot_event(members, subscription.lists, subscription.open_tasks), subscription.changes
 
 
-type Subscribed = Annotated[tuple[SnapshotEvent, AsyncIterator[TaskChange]], Depends(_subscribed)]
+type Subscribed = Annotated[tuple[SnapshotEvent, AsyncIterator[Change]], Depends(_subscribed)]
 
 
 async def _stream(
-    snapshot: bytes, changes: AsyncIterator[TaskChange], context: Context, token: str
+    snapshot: bytes, changes: AsyncIterator[Change], context: Context, token: str
 ) -> AsyncGenerator[bytes]:
     """The snapshot, then an event for each change, until the changes or the session end, or calcify stops."""
     yield snapshot

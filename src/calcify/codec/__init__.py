@@ -4,6 +4,7 @@ It does no I/O, and it is the only module that knows the format.
 """
 
 from calcify.codec.reading import NoTask, UnreadableTask, decode
-from calcify.codec.writing import UnwritableTask, create, update
+from calcify.codec.writing import create, update
+from calcify.model.ports import UnwritableTask
 
 __all__ = ['NoTask', 'UnreadableTask', 'UnwritableTask', 'create', 'decode', 'update']

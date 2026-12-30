@@ -60,6 +60,12 @@ class Member(Schema):
     name: str
 
 
+class MemberPatch(Schema):
+    """Body of ``PATCH /members/{id}``."""
+
+    name: Annotated[str, Field(min_length=1)]
+
+
 class TaskList(Schema):
     id: ListId
     name: str

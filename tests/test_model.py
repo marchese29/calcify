@@ -3,8 +3,11 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from calcify import codec
+from calcify.model.changes import ListAdded, ListRemoved, ListUpdated
 from calcify.model.config import CalDavConfig, Config, OidcConfig
-from calcify.model.tasks import Task, TaskStatus
+from calcify.model.ports import Conflict, NotFound, UnwritableTask, WrongStatus
+from calcify.model.tasks import Task, TaskList, TaskStatus
 
 
 @pytest.mark.parametrize(
@@ -15,6 +18,24 @@ def test_task_is_open_only_while_it_needs_action(status: TaskStatus, is_open: bo
     task = Task(list_id='home', uid='abc-123', etag='"etag-1"', summary='Take out the bins', status=status)
 
     assert task.is_open is is_open
+
+
+def test_a_list_change_holds_its_lists():
+    home, house = TaskList('home', 'Home'), TaskList('home', 'House')
+
+    assert ListAdded(home).list == home
+    assert ListRemoved(home).list == home
+    assert (ListUpdated(home, house).before, ListUpdated(home, house).after) == (home, house)
+
+
+@pytest.mark.parametrize('error', [Conflict, NotFound, WrongStatus, UnwritableTask])
+def test_a_write_refusal_carries_its_message(error: type[Exception]):
+    assert str(error('abc-123')) == 'abc-123'
+
+
+def test_an_unwritable_task_is_a_value_error_the_codec_still_exports():
+    assert issubclass(UnwritableTask, ValueError)
+    assert codec.UnwritableTask is UnwritableTask
 
 
 def test_config_defaults_and_keeps_secrets_out_of_repr():

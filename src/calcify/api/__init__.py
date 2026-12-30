@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends
 
-from calcify.api import auth, events, tasks, templates
+from calcify.api import auth, events, members, tasks, templates
 from calcify.api.context import Context, attach
 from calcify.api.session import require_member
 
@@ -13,6 +13,7 @@ _signed_in = APIRouter(dependencies=[Depends(require_member)])
 _signed_in.include_router(events.router)
 _signed_in.include_router(tasks.router)
 _signed_in.include_router(templates.router)
+_signed_in.include_router(members.router)
 _signed_in.include_router(auth.router)
 
 router = APIRouter()

@@ -16,6 +16,7 @@ TOP = {
     'database': '"/var/lib/calcify/calcify.db"',
     'public_url': '"https://calcify.example"',
     'timezone': '"America/Los_Angeles"',
+    'admin': '"dana-2"',
 }
 CALDAV = {
     'url': '"https://dav.example/"',
@@ -82,16 +83,18 @@ def test_a_file_with_every_key(path: Path):
         timezone=ZoneInfo('America/Los_Angeles'),
         caldav=CalDavConfig('https://dav.example/', 'household', PASSWORD, ('work', 'old'), 30),
         oidc=OidcConfig('https://id.example/', 'calcify', CLIENT_SECRET),
+        admin='dana-2',
     )
 
 
 def test_defaults(path: Path):
     tables = without('caldav.exclude_lists')
     del tables['caldav']['poll_interval_seconds']
+    del tables['']['admin']
 
-    caldav = load(path, tables).caldav
+    config = load(path, tables)
 
-    assert (caldav.exclude_lists, caldav.poll_interval_seconds) == ((), 45)
+    assert (config.caldav.exclude_lists, config.caldav.poll_interval_seconds, config.admin) == ((), 45, None)
 
 
 @pytest.mark.parametrize(
@@ -149,6 +152,11 @@ def test_a_poll_interval_of_one_second(path: Path):
         ('caldav.exclude_lists', '"work"'),
         ('timezone', '"Mars/Olympus_Mons"'),
         ('timezone', '""'),
+        ('admin', '""'),
+        ('admin', '"Dana"'),
+        ('admin', '"dana smith"'),
+        ('admin', r'"dana\n"'),
+        ('admin', '1'),
     ],
 )
 def test_a_refused_value(path: Path, key: str, value: str):

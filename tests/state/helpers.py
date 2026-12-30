@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Sequence
 
-from calcify.model.changes import TaskChange
+from calcify.model.changes import Change
 from calcify.model.ports import DeltaSync, FullSync, Subscription, SyncToken
 from calcify.model.tasks import ListId, Task, TaskList, TaskStatus
 from tests.support.task_store import InMemoryTaskStore
@@ -16,9 +16,9 @@ def task(uid: str, list_id: ListId = CHORES.id, status: TaskStatus = TaskStatus.
     return Task(list_id=list_id, uid=uid, etag='', summary=f'Task {uid}', status=status)
 
 
-async def pending(subscription: Subscription) -> list[TaskChange]:
+async def pending(subscription: Subscription) -> list[Change]:
     """The changes that are ready to be read."""
-    changes: list[TaskChange] = []
+    changes: list[Change] = []
     try:
         while True:
             async with asyncio.timeout(0.01):

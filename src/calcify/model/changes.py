@@ -1,8 +1,8 @@
-"""What the local copy publishes. Changes describe every task, open or not."""
+"""What the local copy publishes. Changes describe every task, open or not, and the task lists."""
 
 from dataclasses import dataclass
 
-from calcify.model.tasks import Task
+from calcify.model.tasks import Task, TaskList
 
 
 @dataclass(frozen=True, slots=True)
@@ -23,3 +23,28 @@ class TaskDeleted:
 
 
 type TaskChange = TaskAdded | TaskUpdated | TaskDeleted
+
+
+@dataclass(frozen=True, slots=True)
+class ListAdded:
+    list: TaskList
+    """A task list that appeared on the account."""
+
+
+@dataclass(frozen=True, slots=True)
+class ListUpdated:
+    """A task list's name changed."""
+
+    before: TaskList
+    after: TaskList
+
+
+@dataclass(frozen=True, slots=True)
+class ListRemoved:
+    list: TaskList
+    """The list as last seen."""
+
+
+type ListChange = ListAdded | ListUpdated | ListRemoved
+
+type Change = TaskChange | ListChange

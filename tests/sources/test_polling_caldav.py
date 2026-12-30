@@ -2,7 +2,7 @@
 
 import asyncio
 
-from calcify.model.changes import TaskAdded, TaskChange, TaskDeleted, TaskUpdated
+from calcify.model.changes import Change, TaskAdded, TaskDeleted, TaskUpdated
 from calcify.sources import Polling
 from calcify.state import load_state
 from calcify.store import open_store
@@ -32,7 +32,7 @@ def test_writes_by_another_client_reach_a_subscriber(caldav_server: CalDavAccoun
                         put_task(client, f'{chores}edited.ics', 'edited', 'SUMMARY:Water the ferns')
                         delete_object(client, f'{chores}deleted.ics')
 
-                        changes: list[TaskChange] = [await anext(subscription.changes) for _ in range(3)]
+                        changes: list[Change] = [await anext(subscription.changes) for _ in range(3)]
                         _ = polling.cancel()
 
                 async with state.subscribe() as later:

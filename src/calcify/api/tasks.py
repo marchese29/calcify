@@ -35,6 +35,12 @@ async def complete_task(list_id: ListId, uid: TaskUid) -> WriteResult:
     raise NotImplementedError
 
 
+@router.post('/{uid}/reopen')
+async def reopen_task(list_id: ListId, uid: TaskUid, if_match: IfMatch) -> WriteResult:
+    """Set a completed task back to open. A stale ``If-Match`` returns 412."""
+    raise NotImplementedError
+
+
 @router.post('/{uid}/postpone')
 async def postpone_task(list_id: ListId, uid: TaskUid, body: PostponeRequest) -> WriteResult:
     """Move a task to a new due date, optionally shifting its template's schedule."""

@@ -1,7 +1,7 @@
 """What the tests of the local copy share."""
 
 import asyncio
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 
 from calcify.model.changes import Change
 from calcify.model.ports import DeltaSync, FullSync, Subscription, SyncToken
@@ -46,6 +46,8 @@ class WatchedStore(InMemoryTaskStore):
         """The name of every write method called."""
         self.write_failure: Exception | None = None
         """What every write raises."""
+        self.meanwhile: list[Callable[[], object]] = []
+        """What another client does just before each of the next calls to ``update``, one entry per call."""
         self.writing = asyncio.Event()
         """Set when a write has been applied."""
         self._accepting = asyncio.Event()
@@ -67,6 +69,8 @@ class WatchedStore(InMemoryTaskStore):
 
     async def update(self, task: Task) -> Task:
         self._record_write('update')
+        if self.meanwhile:
+            _ = self.meanwhile.pop(0)()
         stored = await super().update(task)
         await self._answer_write()
         return stored

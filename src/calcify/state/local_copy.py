@@ -23,6 +23,9 @@ from calcify.state.subscriber import Changes
 
 _log = logging.getLogger(__name__)
 
+_ATTEMPTS = 3
+"""How often a change without ``if_match`` is sent before its refusal is passed on."""
+
 
 def _by_uid(tasks: Iterable[Task]) -> dict[TaskUid, Task]:
     return {task.uid: task for task in tasks}
@@ -57,6 +60,14 @@ def _changes(before: Mapping[TaskUid, Task], after: Mapping[TaskUid, Task]) -> l
     return changes
 
 
+def _changed(held: Task, change: Callable[[Task], Task]) -> Task:
+    """What ``change`` makes of the held task, at the held ETag."""
+    changed = change(held)
+    if (changed.list_id, changed.uid) != (held.list_id, held.uid):
+        raise ValueError(f'a change to task {held.uid!r} gave task {changed.uid!r} of list {changed.list_id!r}')
+    return replace(changed, etag=held.etag)
+
+
 class State:
     """The local copy, a ``TaskFeed`` and a ``TaskWriter``.
 
@@ -79,7 +90,7 @@ class State:
         """
         for list_id, lock in self._locks.items():
             async with lock:
-                await self._sync_list(list_id)
+                await self._sync_list_or_log(list_id)
 
     async def create(self, task: Task) -> Task:
         """Store a new task. A ``Conflict`` is passed on without a sync: the next poll brings the task in."""
@@ -93,16 +104,16 @@ class State:
     ) -> Task:
         """Write what ``change`` makes of the task, if the copy holds it at ``if_match``.
 
-        ``if_match=None`` is not supported yet.
+        With ``if_match=None``, which is for calcify's own changes, the ETag is not checked and a refused change is made
+        again to the task as it now is, so ``change`` may be called more than once. The list is synced after each
+        refusal: the third refusal is a ``Conflict``, a task that is gone after a sync is ``NotFound``, and a sync that
+        fails raises its ``StoreError``.
         """
-        if if_match is None:
-            raise NotImplementedError
         async with self._lock(list_id):
+            if if_match is None:
+                return await self._reapply(list_id, uid, change)
             held = self._held_at(list_id, uid, if_match)
-            changed = change(held)
-            if (changed.list_id, changed.uid) != (list_id, uid):
-                raise ValueError(f'a change to task {uid!r} gave task {changed.uid!r} of list {changed.list_id!r}')
-            changed = replace(changed, etag=held.etag)
+            changed = _changed(held, change)
             if changed == held:
                 return held
             async with self._synced_if_refused(list_id):
@@ -138,23 +149,47 @@ class State:
             raise NotFound(f'there is no task list {list_id!r}')
         return lock
 
-    def _held_at(self, list_id: ListId, uid: TaskUid, etag: ETag) -> Task:
-        """The held task, which a write was made against at ``etag``."""
+    def _held_task(self, list_id: ListId, uid: TaskUid) -> Task:
         if (task := self._held[list_id].tasks.get(uid)) is None:
             raise NotFound(f'there is no task {uid!r} in list {list_id!r}')
+        return task
+
+    def _held_at(self, list_id: ListId, uid: TaskUid, etag: ETag) -> Task:
+        """The held task, which a write was made against at ``etag``."""
+        task = self._held_task(list_id, uid)
         if task.etag != etag:
             raise Conflict(f'task {uid!r} is not at ETag {etag!r}')
         return task
 
+    async def _reapply(self, list_id: ListId, uid: TaskUid, change: Callable[[Task], Task]) -> Task:
+        """Change the task as held, and again after each refusal and sync. The caller holds the list's lock."""
+        held = self._held_task(list_id, uid)
+        for _ in range(_ATTEMPTS):
+            changed = _changed(held, change)
+            if changed == held:
+                return held
+            try:
+                stored = await self._store.update(changed)
+            except Conflict:
+                await self._sync_list(list_id)
+                held = self._held_task(list_id, uid)
+            else:
+                self._apply(list_id, upserted=(stored,))
+                return stored
+        raise Conflict(f'task {uid!r} was refused {_ATTEMPTS} times')
+
     async def _sync_list(self, list_id: ListId):
-        """Sync one list and publish what changed. The caller holds the list's lock."""
+        """Sync one list and publish what changed. A ``StoreError`` propagates. The caller holds the list's lock."""
         held = self._held[list_id]
+        result = await self._store.sync(list_id, held.token)
+        self._replace(list_id, held.after(result))
+
+    async def _sync_list_or_log(self, list_id: ListId):
+        """``_sync_list``, but a list the store can't sync is logged and keeps what it had."""
         try:
-            result = await self._store.sync(list_id, held.token)
+            await self._sync_list(list_id)
         except StoreError as error:
             _log.warning('could not sync list %r: %s', list_id, error)
-            return
-        self._replace(list_id, held.after(result))
 
     @asynccontextmanager
     async def _synced_if_refused(self, list_id: ListId) -> AsyncGenerator[None]:
@@ -162,7 +197,7 @@ class State:
         try:
             yield
         except Conflict:
-            await self._sync_list(list_id)
+            await self._sync_list_or_log(list_id)
             raise
 
     def _apply(self, list_id: ListId, *, upserted: tuple[Task, ...] = (), removed: tuple[TaskUid, ...] = ()):

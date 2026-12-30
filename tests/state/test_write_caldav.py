@@ -4,13 +4,14 @@ import asyncio
 from collections.abc import AsyncGenerator, Callable, Coroutine, Iterator
 from contextlib import asynccontextmanager
 from dataclasses import replace
+from datetime import UTC, datetime
 
 import httpx2
 import pytest
 
 from calcify.model.changes import TaskAdded, TaskDeleted, TaskUpdated
 from calcify.model.ports import Conflict, NotFound, Subscription, WrongStatus
-from calcify.model.tasks import Task
+from calcify.model.tasks import Task, TaskStatus
 from calcify.state import State, load_state
 from calcify.store import open_store
 from tests.state.helpers import pending, task
@@ -114,6 +115,63 @@ def test_a_change_after_another_clients_write_is_a_conflict(
             theirs = replace(held, summary='Theirs', etag=etag(client, url))
             assert await pending(subscription) == [TaskUpdated(held, theirs)]
             assert 'SUMMARY:Theirs' in object_lines(client, url)
+
+    asyncio.run(run())
+
+
+def _complete(held: Task) -> Task:
+    return replace(held, status=TaskStatus.COMPLETED, completed=datetime(2026, 12, 1, 9, tzinfo=UTC))
+
+
+def test_a_change_without_if_match_is_reapplied_to_another_clients_write(
+    caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    url = f'{chores}a.ics'
+    put_task(client, url, 'a')
+
+    async def run():
+        async with _subscribed(caldav_server) as (state, _):
+            put_task(client, url, 'a', 'SUMMARY:Theirs')
+
+            completed = await state.change('chores', 'a', _complete, if_match=None)
+
+            assert (completed.status, completed.summary) == (TaskStatus.COMPLETED, 'Theirs')
+            assert etag(client, url) == completed.etag
+            assert {'STATUS:COMPLETED', 'SUMMARY:Theirs'} <= set(object_lines(client, url))
+
+    asyncio.run(run())
+
+
+def test_a_change_without_if_match_to_a_created_task_that_another_client_deleted(
+    caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    async def run():
+        async with _subscribed(caldav_server) as (state, subscription):
+            created = await state.create(task('a'))
+            delete_object(client, objects_by_uid(client, chores)['a'])
+
+            with pytest.raises(NotFound):
+                _ = await state.change('chores', 'a', _complete, if_match=None)
+            assert await pending(subscription) == [TaskAdded(created), TaskDeleted(created)]
+            assert objects_by_uid(client, chores) == {}
+
+    asyncio.run(run())
+
+
+def test_a_change_without_if_match_to_a_loaded_task_that_another_client_deleted(
+    caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    url = f'{chores}a.ics'
+    put_task(client, url, 'a')
+
+    async def run():
+        async with _subscribed(caldav_server) as (state, subscription):
+            (held,) = subscription.open_tasks
+            delete_object(client, url)
+
+            with pytest.raises(NotFound):
+                _ = await state.change('chores', 'a', _complete, if_match=None)
+            assert await pending(subscription) == [TaskDeleted(held)]
 
     asyncio.run(run())
 

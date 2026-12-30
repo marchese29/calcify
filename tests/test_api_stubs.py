@@ -1,4 +1,4 @@
-"""Every API handler is a stub: send each one a valid dummy request and check it raises NotImplementedError.
+"""Handlers that are still stubs: send each one a valid request, signed in, and check it raises NotImplementedError.
 
 The inputs are valid so that FastAPI's validation passes and the request reaches the handler. As handlers are
 implemented, move their cases out of this file into real tests.
@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
-from calcify.app import app
+from tests.support.api import operations
 
 ETAG = '"etag-1"'
 
@@ -100,29 +100,19 @@ CASES = [
     Case('POST', f'{TEMPLATE}/instances', '/templates/water-plants/instances', json={'assignee': 'dan'}),
     # Auth
     Case('GET', '/auth/login', '/auth/login'),
-    Case('POST', '/auth/logout', '/auth/logout'),
     Case('GET', '/auth/oidc/callback', '/auth/oidc/callback', params={'code': 'c0de', 'state': 'st4te'}),
-    Case('GET', '/me', '/me'),
 ]
 
 # Routes that are implemented and so are not stubs.
-IMPLEMENTED = {('GET', '/')}
-
-
-@pytest.fixture
-def client() -> TestClient:
-    return TestClient(app)
+IMPLEMENTED = {('GET', '/'), ('GET', '/me'), ('POST', '/auth/logout')}
 
 
 @pytest.mark.parametrize('case', CASES, ids=[c.id for c in CASES])
-def test_handler_is_not_implemented(client: TestClient, case: Case):
+def test_handler_is_not_implemented(signed_in: TestClient, case: Case):
     with pytest.raises(NotImplementedError):
-        client.request(case.method, case.path, json=case.json, headers=case.headers, params=case.params)
+        signed_in.request(case.method, case.path, json=case.json, headers=case.headers, params=case.params)
 
 
 def test_every_route_has_a_case():
-    # The OpenAPI schema lists every route, including those on included routers.
-    paths: dict[str, dict[str, object]] = app.openapi()['paths']
-    routes = {(method.upper(), path) for path, operations in paths.items() for method in operations}
     covered = {(c.method, c.route) for c in CASES}
-    assert routes - IMPLEMENTED == covered
+    assert operations() - IMPLEMENTED == covered

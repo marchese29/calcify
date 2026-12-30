@@ -42,6 +42,15 @@ the epic plan.
   blanks again. (decided by triage, 2026-12-29)
 - The constant for the 40-character limit is named for what it limits, the
   base of the id: `_MAX_BASE_ID_LENGTH`. (decided by triage, 2026-12-29)
+- The `clock` fixture is defined once, in `tests/conftest.py`, and serves
+  every test under `tests/`. A test file does not define its own copy, so a
+  change to the shared clock reaches the database tests too. (decided by
+  triage, 2026-12-29)
+- Tests of the routes sign in their member through one function, `sign_in` in
+  `tests/support/api.py`, which returns the session token. The `signed_in`
+  fixture and the session tests both call it, and a test that only needs a
+  client with a live session takes `signed_in`. (decided by triage,
+  2026-12-29)
 
 ## Review-pass rules
 

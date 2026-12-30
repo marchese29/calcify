@@ -1,7 +1,9 @@
 """Starting and stopping calcify: its lifespan, mostly as a subprocess under uvicorn."""
 
+import asyncio
 import json
 import os
+import signal
 import socket
 import sqlite3
 import subprocess
@@ -12,6 +14,7 @@ from collections.abc import Callable, Generator, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
+from types import FrameType
 
 import httpx2
 import pytest
@@ -228,6 +231,177 @@ def test_later_tasks_arrive_also_after_an_outage(
         proxy.intercept = lambda _: None
 
         eventually(lambda: 'second' in snapshot_uids(settings, token))
+
+
+STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
+
+STOP_LIMIT_SECONDS = 10
+"""How long calcify may take to stop: well under the 30 seconds that a CalDAV request may take."""
+
+
+def stops(process: subprocess.Popen[bytes], stop_signal: signal.Signals) -> int:
+    """Signals calcify and returns its exit status. Fails if it doesn't end by itself."""
+    process.send_signal(stop_signal)
+    return process.wait(STOP_LIMIT_SECONDS)
+
+
+def assert_stopped_cleanly(log: Path):
+    output = log.read_text()
+    assert 'Application shutdown complete' in output
+    assert 'Traceback' not in output
+
+
+@pytest.mark.parametrize('flow', ['quiet', 'busy'])
+@pytest.mark.parametrize('stop_signal', STOP_SIGNALS)
+def test_it_stops_with_streams_open(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client, stop_signal: signal.Signals, flow: str
+):
+    chores = make_calendar(dav, 'chores')
+    config = settings.write(tmp_path / 'calcify.toml')
+    enough = threading.Event()
+
+    def keep_adding():
+        number = 0
+        while not enough.wait(0.05):
+            number += 1
+            put_task(dav, f'{chores}{number}.ics', str(number))
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        url = f'{settings.public_url}/events'
+        cookie = session_cookie(sign_in(settings))
+        with (
+            httpx2.stream('GET', url, headers=cookie, trust_env=False, timeout=LIMIT_SECONDS) as one,
+            httpx2.stream('GET', url, headers=cookie, trust_env=False, timeout=LIMIT_SECONDS) as other,
+        ):
+            streams = [one.iter_lines(), other.iter_lines()]
+            writer = threading.Thread(target=keep_adding)
+            if flow == 'busy':
+                writer.start()
+            try:
+                awaited = 'event: task.upserted' if flow == 'busy' else 'event: snapshot'
+                for lines in streams:
+                    assert awaited in lines
+
+                _ = stops(process, stop_signal)
+
+                for lines in streams:
+                    # Raises if the response doesn't end properly.
+                    _ = list(lines)
+            finally:
+                enough.set()
+                if writer.ident is not None:
+                    writer.join()
+
+    assert_stopped_cleanly(tmp_path / 'log')
+
+
+def never_answer(proxy: Proxy) -> threading.Event:
+    """From now on, requests through the proxy get no answer. The event is set once one is waiting."""
+    held = threading.Event()
+
+    def hold(body: str) -> Reply:
+        held.set()
+        _ = proxy.stopping.wait()
+        return DROPPED
+
+    proxy.intercept = hold
+    return held
+
+
+def test_a_stop_during_the_first_sync_abandons_it(tmp_path: Path, port: int, settings: Settings, proxy: Proxy):
+    held = never_answer(proxy)
+    config = behind(proxy, settings).write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert held.wait(LIMIT_SECONDS)
+        with pytest.raises(ConnectionRefusedError):
+            socket.create_connection(('127.0.0.1', port), timeout=5).close()
+
+        assert stops(process, signal.SIGTERM) != 0
+
+    output = (tmp_path / 'log').read_text()
+    assert 'StoppedError' in output
+
+
+def test_it_stops_while_a_poll_waits(tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client, proxy: Proxy):
+    _ = make_calendar(dav, 'chores')
+    config = behind(proxy, settings).write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        assert never_answer(proxy).wait(LIMIT_SECONDS)
+
+        _ = stops(process, signal.SIGTERM)
+
+    assert_stopped_cleanly(tmp_path / 'log')
+
+
+@pytest.fixture
+def received() -> Iterator[list[int]]:
+    """Stands in for uvicorn's handlers: the signals that reached the handlers from before the lifespan."""
+    signals: list[int] = []
+
+    def record(signum: int, frame: FrameType | None):
+        signals.append(signum)
+
+    before = {signum: signal.signal(signum, record) for signum in STOP_SIGNALS}
+    try:
+        yield signals
+    finally:
+        for signum, handler in before.items():
+            _ = signal.signal(signum, handler)
+
+
+def handlers() -> list[object]:
+    return [signal.getsignal(signum) for signum in STOP_SIGNALS]
+
+
+@pytest.mark.usefixtures('lifespan_config')
+def test_signals_are_noted_and_passed_on(dav: httpx2.Client, received: list[int]):
+    _ = make_calendar(dav, 'chores')
+    before = handlers()
+
+    async def main():
+        async with calcify.app.app.router.lifespan_context(calcify.app.app):
+            context: Context = calcify.app.app.state.context
+            assert not context.stopping.is_set()
+
+            for signum in STOP_SIGNALS:
+                signal.raise_signal(signum)
+
+            async with asyncio.timeout(LIMIT_SECONDS):
+                _ = await context.stopping.wait()
+
+    asyncio.run(main())
+
+    assert received == list(STOP_SIGNALS)
+    assert handlers() == before
+
+
+@pytest.mark.usefixtures('lifespan_config')
+def test_the_handlers_are_put_back_after_a_failed_start(proxy: Proxy, received: list[int]):
+    before = handlers()
+    proxy.intercept = lambda _: DROPPED
+
+    async def main():
+        async with calcify.app.app.router.lifespan_context(calcify.app.app):
+            pass
+
+    with pytest.raises(StoreError):
+        asyncio.run(main())
+
+    assert handlers() == before
+
+
+@pytest.mark.usefixtures('lifespan_config')
+def test_no_handlers_outside_the_main_thread(dav: httpx2.Client, received: list[int]):
+    _ = make_calendar(dav, 'chores')
+    before = handlers()
+
+    # TestClient runs the lifespan in a thread of its own.
+    with TestClient(calcify.app.app):
+        assert handlers() == before
 
 
 @pytest.fixture

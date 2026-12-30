@@ -373,6 +373,45 @@ def test_leaving_a_quiet_stream_releases_its_subscription(run: Callable[..., Non
     run(test, keep_alive_seconds=LIMIT_SECONDS * 6)
 
 
+@pytest.mark.parametrize('flow', ['quiet', 'steady'])
+def test_a_stream_ends_once_calcify_is_stopping(run: Callable[..., None], flow: str):
+    async def test(calcify: Calcify):
+        async def publish():
+            number = 0
+            while True:
+                number += 1
+                _ = await calcify.publish(task(str(number)))
+                await asyncio.sleep(SHORT / 5)
+
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            publisher = asyncio.create_task(publish()) if flow == 'steady' else None
+            if publisher:
+                _ = await stream.event()
+            calcify.context.stopping.set()
+            # Raises if the response doesn't end properly, and times out well before the keep-alive.
+            _ = await stream.rest()
+            if publisher:
+                _ = publisher.cancel()
+        await until(lambda: calcify.feed.left == 1)
+
+    run(test, keep_alive_seconds=LIMIT_SECONDS * 6)
+
+
+def test_a_stream_opened_while_stopping_ends_by_itself(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        calcify.context.stopping.set()
+
+        async with calcify.events() as stream:
+            snapshot = await stream.event()
+            assert await stream.rest() == []
+
+        assert snapshot.name == 'snapshot'
+        await until(lambda: calcify.feed.left == 1)
+
+    run(test, keep_alive_seconds=LIMIT_SECONDS * 6)
+
+
 def test_a_failure_to_read_the_members_is_a_500(run: Callable[..., None], monkeypatch: pytest.MonkeyPatch):
     async def test(calcify: Calcify):
         def fail() -> None:

@@ -1,6 +1,7 @@
 """What the routes need at run time, attached to the app by whoever starts it."""
 
-from dataclasses import dataclass
+import asyncio
+from dataclasses import dataclass, field
 
 from fastapi import FastAPI, Request
 
@@ -19,6 +20,8 @@ class Context:
     """The local copy."""
     keep_alive_seconds: float = 20
     """How often an event stream sends a comment and checks its session."""
+    stopping: asyncio.Event = field(default_factory=asyncio.Event)
+    """Set once calcify has been told to stop, which ends the event streams."""
 
 
 def attach(app: FastAPI, context: Context):

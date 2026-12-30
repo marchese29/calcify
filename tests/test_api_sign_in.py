@@ -17,7 +17,7 @@ from calcify.api import Context, attach
 from calcify.app import app
 from calcify.model.config import OidcConfig
 from calcify.model.tasks import Member
-from tests.support.identity_provider import IdentityProvider
+from tests.support.identity_provider import DANA, SAM, IdentityProvider, Person
 from tests.support.process import free_port
 from tests.support.stub_provider import CODE, DISCOVERY, HTML, Answer, StubProvider, json_answer
 
@@ -72,8 +72,8 @@ def provided(attached: Context, identity_provider: IdentityProvider) -> Context:
     return _use_provider(attached, identity_provider.issuer)
 
 
-def _sign_in(client: TestClient, provider: IdentityProvider) -> httpx2.Response:
-    return client.get(provider.authorize(_login(client)).headers['location'])
+def _sign_in(client: TestClient, provider: IdentityProvider, person: Person = DANA) -> httpx2.Response:
+    return client.get(provider.authorize(_login(client), person).headers['location'])
 
 
 def test_a_sign_in_ends_in_a_session(provided: Context, identity_provider: IdentityProvider):
@@ -86,7 +86,7 @@ def test_a_sign_in_ends_in_a_session(provided: Context, identity_provider: Ident
     assert session is not None
     assert {'httponly', 'samesite=strict', 'path=/', 'secure', 'max-age=7776000'} == _attributes(session)
     me = client.get('/me').json()
-    assert me['name'] == identity_provider.name
+    assert me['name'] == DANA.name
     assert re.fullmatch('[a-z0-9-]+', me['id'])
 
 
@@ -138,9 +138,13 @@ def test_a_wrong_state_leaves_the_sign_in_usable_once(provided: Context, identit
 
 
 def test_each_user_is_one_member(provided: Context, identity_provider: IdentityProvider):
-    for provider in (identity_provider, identity_provider, replace(identity_provider, sub='sub-other')):
-        assert _sign_in(_browser(provided), provider).status_code == 302
+    ids: list[str] = []
+    for person in (DANA, DANA, SAM):
+        client = _browser(provided)
+        assert _sign_in(client, identity_provider, person).status_code == 302
+        ids.append(client.get('/me').json()['id'])
 
+    assert ids == [DANA.preferred_username, DANA.preferred_username, SAM.preferred_username]
     assert len(provided.database.members()) == 2
 
 

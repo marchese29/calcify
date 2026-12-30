@@ -23,7 +23,7 @@ from phase_tests.calcify_client import (
 from phase_tests.calcify_server import calcify_command, running_calcify
 from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import dav_client, delete_object, etag, make_calendar, put_object
-from tests.support.identity_provider import IdentityProvider
+from tests.support.identity_provider import DANA, IdentityProvider
 from tests.support.process import free_port
 
 POLL_INTERVAL_SECONDS = 10
@@ -197,7 +197,7 @@ async def _phase_1(dav: httpx2.Client, public_url: str, identity_provider: Ident
         assert answer.status_code == 200, answer.text
         member = parse_json(answer.text)
         match member:
-            case {'id': str(member_id), 'name': identity_provider.name, **others} if not others:
+            case {'id': str(member_id), 'name': DANA.name, **others} if not others:
                 assert re.fullmatch('[a-z0-9-]+', member_id), member_id
             case _:
                 raise AssertionError(f'not the member who signed in: {member}')

@@ -3,10 +3,12 @@
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Protocol
 
-from calcify.model.changes import Change
-from calcify.model.tasks import ETag, ListId, Task, TaskList, TaskUid
+from calcify.model.changes import Change, TemplateChange
+from calcify.model.tasks import ETag, ListId, Member, Task, TaskList, TaskUid, TemplateId
+from calcify.model.templates import Template
 
 type SyncToken = str
 """Opaque outside the store. Valid only for the store instance that issued it, so never saved across restarts."""
@@ -110,3 +112,43 @@ class TaskFeed(Protocol):
     """Implemented by calcify.state. Used by calcify.api."""
 
     def subscribe(self) -> AbstractAsyncContextManager[Subscription]: ...
+
+
+class TaskReader(Protocol):
+    """Implemented by calcify.state. Used by the reactor."""
+
+    def tasks(self) -> tuple[Task, ...]:
+        """Every held task, finished ones included.
+
+        It does not wait, so subscribing and then calling it, with no ``await`` between, gives the tasks and the
+        changes of one moment.
+        """
+        ...
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateSubscription:
+    """``templates`` and ``changes`` are taken at one moment."""
+
+    templates: tuple[Template, ...]
+    changes: AsyncIterator[TemplateChange]
+
+
+class TemplateFeed(Protocol):
+    """Implemented by calcify.api. Used by its event stream and by the reactor."""
+
+    def subscribe(self) -> AbstractAsyncContextManager[TemplateSubscription]: ...
+
+
+class Definitions(Protocol):
+    """What the reactor reads from calcify's database. Implemented by calcify.db."""
+
+    async def template(self, template_id: TemplateId) -> Template | None: ...
+    async def members(self) -> tuple[Member, ...]: ...
+
+
+class Checkpoint(Protocol):
+    """How far the reactor has got. Implemented by calcify.db."""
+
+    async def load(self) -> datetime | None: ...
+    async def save(self, at: datetime) -> None: ...

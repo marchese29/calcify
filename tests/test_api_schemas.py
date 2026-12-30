@@ -1,4 +1,5 @@
 from datetime import UTC, datetime
+from datetime import time as clock_time
 
 import pytest
 from fastapi import status
@@ -86,3 +87,127 @@ def test_due_time_without_a_timezone_is_rejected(signed_in: TestClient):
     )
 
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+
+TEMPLATE_BODIES = [schemas.TemplateCreate, schemas.TemplatePatch, schemas.InstanceChanges]
+
+
+def _template_body(schema: type[schemas.Schema], fields: dict[str, object]) -> dict[str, object]:
+    """``fields`` in a body of ``schema`` that is otherwise valid."""
+    required = {'summary': 'Bins', 'list_id': 'home'} if schema is schemas.TemplateCreate else {}
+    return required | fields
+
+
+@pytest.mark.parametrize('schema', TEMPLATE_BODIES)
+@pytest.mark.parametrize(
+    'fields',
+    [
+        {'summary': ''},
+        {'summary': ' \t\n\u00a0'},
+        {'summary': 'Bi\x00ns'},
+        {'description': 'a\x1bb'},
+        {'categories': ['a\x7f']},
+        {'categories': ['']},
+        {'alarm': {'before_due': '-PT1H'}},
+    ],
+    ids=[
+        'empty summary',
+        'blank summary',
+        'control in summary',
+        'control in description',
+        'control in category',
+        'empty category',
+        'alarm after due',
+    ],
+)
+def test_a_template_value_that_could_not_be_written_is_refused(schema: type[schemas.Schema], fields: dict[str, object]):
+    with pytest.raises(ValidationError):
+        schema.model_validate(_template_body(schema, fields))
+
+
+@pytest.mark.parametrize('schema', TEMPLATE_BODIES)
+def test_template_text_may_hold_tabs_and_line_breaks(schema: type[schemas.Schema]):
+    fields: dict[str, object] = {'description': 'one\n\ttwo\r\n'}
+
+    body = schema.model_validate(_template_body(schema, fields))
+
+    assert body.model_dump(exclude_unset=True)['description'] == 'one\n\ttwo\r\n'
+
+
+@pytest.mark.parametrize('schema', [schemas.TemplatePatch, schemas.InstanceChanges])
+@pytest.mark.parametrize('field', ['description', 'alarm', 'priority', 'categories'])
+def test_null_clears_a_field(schema: type[schemas.Schema], field: str):
+    assert schema.model_validate({field: None}).model_dump(exclude_unset=True) == {field: None}
+
+
+def test_an_update_may_clear_the_assignee():
+    assert schemas.InstanceChanges.model_validate({'assignee': None}).model_dump() == {'assignee': None}
+
+
+@pytest.mark.parametrize(
+    ('schema', 'field'),
+    [
+        (schemas.TemplatePatch, 'summary'),
+        (schemas.TemplatePatch, 'list_id'),
+        (schemas.TemplatePatch, 'schedule'),
+        (schemas.TemplatePatch, 'on_completed'),
+        (schemas.TemplatePatch, 'settings'),
+        (schemas.InstanceChanges, 'summary'),
+    ],
+)
+def test_null_is_refused_for_a_field_that_cannot_be_cleared(schema: type[schemas.Schema], field: str):
+    with pytest.raises(ValidationError):
+        schema.model_validate({field: None})
+
+
+@pytest.mark.parametrize('field', ['due', 'start'])
+def test_an_update_cannot_set_a_date(field: str):
+    with pytest.raises(ValidationError):
+        schemas.InstanceChanges.model_validate({field: '2027-01-02'})
+
+
+def test_a_calendar_schedule_needs_a_start():
+    with pytest.raises(ValidationError):
+        schemas.CalendarSchedule.model_validate({'pattern': 'FREQ=DAILY'})
+
+
+@pytest.mark.parametrize(
+    ('value', 'parsed'), [('09:05', clock_time(9, 5)), ('23:59:58', clock_time(23, 59, 58))], ids=['HH:MM', 'seconds']
+)
+def test_a_schedule_takes_a_time_of_day(value: str, parsed: clock_time):
+    schedule = schemas.AfterCompletionSchedule.model_validate({'interval': 'P1D', 'time': value})
+
+    assert schedule.time == parsed
+
+
+@pytest.mark.parametrize('value', ['09:00Z', '09:00:00+01:00', '09:00:00.5', '09', '24:00', 3600])
+def test_another_schedule_time_is_refused(value: object):
+    with pytest.raises(ValidationError):
+        schemas.AfterCompletionSchedule.model_validate({'interval': 'P1D', 'time': value})
+
+
+@pytest.mark.parametrize(
+    ('schema', 'body'),
+    [(schemas.CreateAction, {}), (schemas.UpdateAction, {'changes': {}})],
+    ids=['create', 'update'],
+)
+@pytest.mark.parametrize('template', [{}, {'template_id': None}], ids=['absent', 'null'])
+def test_an_action_may_leave_its_template_out(
+    schema: type[schemas.CreateAction | schemas.UpdateAction], body: dict[str, object], template: dict[str, None]
+):
+    assert schema.model_validate(body | template).template_id is None
+
+
+def test_an_offset_cannot_be_negative():
+    with pytest.raises(ValidationError):
+        schemas.OffsetDue.model_validate({'offset': '-PT1H'})
+
+
+def test_an_offset_may_be_zero():
+    assert schemas.OffsetDue.model_validate({'offset': 'PT0S'}).offset == CalendarDuration()
+
+
+@pytest.mark.parametrize('members', [[], ['dan', 'sam', 'dan']], ids=['nobody', 'a member twice'])
+def test_a_rotation_names_distinct_members(members: list[str]):
+    with pytest.raises(ValidationError):
+        schemas.RotationAssignee.model_validate({'members': members})

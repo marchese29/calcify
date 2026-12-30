@@ -50,9 +50,9 @@ CASES = [
         json={
             'summary': 'Start dishwasher',
             'list_id': 'home',
-            'schedule': {'kind': 'none'},
+            'schedule': {'kind': 'calendar', 'pattern': 'FREQ=DAILY', 'starts': '2027-01-02', 'time': '19:30'},
             'on_completed': [
-                {'kind': 'create', 'template_id': 'start-dishwasher'},
+                {'kind': 'create'},
                 {
                     'kind': 'create',
                     'template_id': 'empty-dishwasher',
@@ -67,7 +67,8 @@ CASES = [
         TEMPLATE,
         '/templates/water-plants',
         json={
-            'schedule': {'kind': 'after_completion', 'interval': 'P4D'},
+            'description': None,
+            'schedule': {'kind': 'after_completion', 'interval': 'P4D', 'time': '08:00:00'},
             'on_completed': [
                 {
                     'kind': 'create',

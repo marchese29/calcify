@@ -1,7 +1,7 @@
 """The model as it goes on the wire: API bodies and event stream events (design doc 7.1). No I/O."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, fields
 from typing import ClassVar, assert_never
 
 from fastapi.sse import format_sse_event
@@ -12,11 +12,31 @@ from calcify.model.changes import (
     ListAdded,
     ListRemoved,
     ListUpdated,
+    SyncFinished,
     TaskAdded,
     TaskDeleted,
     TaskUpdated,
 )
 from calcify.model.tasks import Member, Task, TaskList, TaskRemovedReason, TaskStatus
+from calcify.model.templates import (
+    KEEP,
+    Action,
+    AfterCompletionSchedule,
+    AssigneeRule,
+    CalendarSchedule,
+    CreateAction,
+    DueRule,
+    FixedAssignee,
+    InstanceChanges,
+    NoAssignee,
+    NoSchedule,
+    OffsetDue,
+    RotationAssignee,
+    Schedule,
+    ScheduleDue,
+    Template,
+    UpdateAction,
+)
 
 
 def wire_member(member: Member) -> schemas.Member:
@@ -29,6 +49,73 @@ def wire_list(task_list: TaskList) -> schemas.TaskList:
 
 def wire_task(task: Task) -> schemas.Task:
     return schemas.Task.model_validate(task, from_attributes=True)
+
+
+def wire_template(template: Template) -> schemas.Template:
+    return schemas.Template(
+        id=template.id,
+        summary=template.summary,
+        description=template.description,
+        priority=template.priority,
+        categories=list(template.categories),
+        alarm=None if template.alarm is None else schemas.Alarm.model_validate(template.alarm, from_attributes=True),
+        list_id=template.list_id,
+        schedule=_wire_schedule(template.schedule),
+        on_completed=[_wire_action(action) for action in template.on_completed],
+        settings=schemas.TemplateSettings(apply_edits_to_open_instances=template.apply_edits_to_open_instances),
+    )
+
+
+def _wire_schedule(schedule: Schedule) -> schemas.Schedule:
+    match schedule:
+        case CalendarSchedule():
+            return schemas.CalendarSchedule.model_validate(schedule, from_attributes=True)
+        case AfterCompletionSchedule():
+            return schemas.AfterCompletionSchedule.model_validate(schedule, from_attributes=True)
+        case NoSchedule():
+            return schemas.NoSchedule()
+        case _:
+            assert_never(schedule)
+
+
+def _wire_action(action: Action) -> schemas.Action:
+    match action:
+        case CreateAction(template_id, due, list_id, assignee):
+            return schemas.CreateAction(
+                template_id=template_id, due=_wire_due(due), list_id=list_id, assignee=_wire_assignee(assignee)
+            )
+        case UpdateAction(template_id, changes):
+            return schemas.UpdateAction(template_id=template_id, changes=_wire_changes(changes))
+        case _:
+            assert_never(action)
+
+
+def _wire_due(due: DueRule) -> schemas.DueRule:
+    match due:
+        case ScheduleDue():
+            return schemas.ScheduleDue()
+        case OffsetDue(offset):
+            return schemas.OffsetDue(offset=offset)
+        case _:
+            assert_never(due)
+
+
+def _wire_assignee(rule: AssigneeRule) -> schemas.AssigneeRule:
+    match rule:
+        case FixedAssignee(member):
+            return schemas.FixedAssignee(member=member)
+        case RotationAssignee(members):
+            return schemas.RotationAssignee(members=list(members))
+        case NoAssignee():
+            return schemas.NoAssignee()
+        case _:
+            assert_never(rule)
+
+
+def _wire_changes(changes: InstanceChanges) -> schemas.InstanceChanges:
+    """A kept field is not named, so it is not written."""
+    named = {field.name: value for field in fields(changes) if (value := getattr(changes, field.name)) is not KEEP}
+    return schemas.InstanceChanges.model_validate(named, from_attributes=True)
 
 
 @dataclass(frozen=True, slots=True)
@@ -75,6 +162,19 @@ class ListRemovedEvent:
     """The list as it was."""
 
 
+@dataclass(frozen=True, slots=True)
+class TemplateUpsertedEvent:
+    name: ClassVar[str] = 'template.upserted'
+    data: schemas.Template
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateRemovedEvent:
+    name: ClassVar[str] = 'template.removed'
+    data: schemas.Template
+    """The template as it was."""
+
+
 type Event = (
     SnapshotEvent
     | TaskUpsertedEvent
@@ -83,6 +183,8 @@ type Event = (
     | MemberRemovedEvent
     | ListUpsertedEvent
     | ListRemovedEvent
+    | TemplateUpsertedEvent
+    | TemplateRemovedEvent
 )
 
 
@@ -98,7 +200,10 @@ def snapshot_event(members: Sequence[Member], lists: Sequence[TaskList], open_ta
 
 
 def change_event(change: Change) -> Event | None:
-    """The event for a change, or ``None`` for a task change that leaves the set of open tasks as it was."""
+    """The event for a change, or ``None`` for one that sends nothing.
+
+    Those are the end of a sync pass and a task change that leaves the set of open tasks as it was.
+    """
     match change:
         case TaskAdded(task):
             return TaskUpsertedEvent(wire_task(task)) if task.is_open else None
@@ -118,6 +223,8 @@ def change_event(change: Change) -> Event | None:
             return ListUpsertedEvent(wire_list(task_list))
         case ListRemoved(task_list):
             return ListRemovedEvent(wire_list(task_list))
+        case SyncFinished():
+            return None
         case _:
             assert_never(change)
 

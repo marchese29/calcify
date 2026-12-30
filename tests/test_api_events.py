@@ -318,7 +318,8 @@ def test_comments_come_between_changes_that_arrive_faster(run: Callable[..., Non
 
 
 def test_a_backlog_of_changes_does_not_put_off_the_comments(run: Callable[..., None]):
-    sent = [str(number) for number in range(MAX_PENDING_CHANGES)]
+    # The sync's `SyncFinished` takes the last place in the queue.
+    sent = [str(number) for number in range(MAX_PENDING_CHANGES - 1)]
 
     async def test(calcify: Calcify):
         async with calcify.events() as stream:

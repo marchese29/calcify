@@ -17,19 +17,6 @@ the epic plan.
 
 ## Deferred
 
-- The config loader checks only what epic plan section 3 lists, so some values
-  that can't work still load: an empty `database` (which becomes the current
-  directory), an empty `username`, `password`, `client_id` or `client_secret`,
-  a URL with a port that isn't a number or is out of range, a URL with spaces
-  in it, and a `public_url` with a query or fragment (the redirect URI is that
-  value plus `/auth/oidc/callback`, so the path lands after the query). Each
-  fails later, at startup or on the first request, with an error that doesn't
-  name the config key. Refusing them is a few lines in `_http_url` and a
-  non-empty string type in `src/calcify/config.py`, with one row each in
-  `tests/test_config.py`, but it changes which config files calcify accepts,
-  so it needs a line in epic plan section 3 first. (decided by triage,
-  2026-12-29)
-
 ## Rework agreed
 
 - Discovery starts from the client's own URL (`str(client.url)`), which

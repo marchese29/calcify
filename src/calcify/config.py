@@ -18,11 +18,23 @@ class ConfigError(Exception):
 def _http_url(url: str) -> str:
     try:
         parts = urlsplit(url)
-        valid = parts.scheme in ('http', 'https') and bool(parts.hostname)
+        valid = (
+            parts.scheme in ('http', 'https')
+            and bool(parts.hostname)
+            and parts.port != 0  # reading it raises for one that isn't a number or is over 65535
+            and not any(char.isspace() for char in url)
+        )
     except ValueError:  # its message can quote a password written into the URL
         valid = False
     if not valid:
-        raise ValueError('not an http or https URL with a host')
+        raise ValueError('not an http or https URL with a host, a usable port and no spaces')
+    return url
+
+
+def _without_query_or_fragment(url: str) -> str:
+    # Looks for the marks themselves: a bare `?` or `#` parses as empty, and still swallows an appended path.
+    if '?' in url or '#' in url:
+        raise ValueError('has a query or fragment')
     return url
 
 
@@ -33,6 +45,7 @@ def _known_zone(name: str) -> str:
 
 
 type _HttpUrl = Annotated[str, AfterValidator(_http_url)]
+type _NonEmpty = Annotated[str, Field(min_length=1)]
 
 
 class _Table(BaseModel):
@@ -43,21 +56,23 @@ class _Table(BaseModel):
 
 class _CalDavTable(_Table):
     url: _HttpUrl
-    username: str
-    password: str
+    username: _NonEmpty
+    password: _NonEmpty
     exclude_lists: list[str] = []
     poll_interval_seconds: int = Field(default=45, ge=1)
 
 
 class _OidcTable(_Table):
     issuer: _HttpUrl
-    client_id: str
-    client_secret: str
+    client_id: _NonEmpty
+    client_secret: _NonEmpty
 
 
 class _ConfigFile(_Table):
-    database: str
-    public_url: Annotated[_HttpUrl, AfterValidator(lambda url: url.rstrip('/'))]
+    database: _NonEmpty
+    public_url: Annotated[
+        _HttpUrl, AfterValidator(_without_query_or_fragment), AfterValidator(lambda url: url.rstrip('/'))
+    ]
     timezone: Annotated[str, AfterValidator(_known_zone)]
     caldav: _CalDavTable
     oidc: _OidcTable

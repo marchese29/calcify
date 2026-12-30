@@ -141,6 +141,11 @@ def test_a_poll_interval_of_one_second(path: Path):
         ('caldav.poll_interval_seconds', '"45"'),
         ('caldav.poll_interval_seconds', 'true'),
         ('caldav.password', '12345'),
+        ('database', '""'),
+        ('caldav.username', '""'),
+        ('caldav.password', '""'),
+        ('oidc.client_id', '""'),
+        ('oidc.client_secret', '""'),
         ('caldav.exclude_lists', '"work"'),
         ('timezone', '"Mars/Olympus_Mons"'),
         ('timezone', '""'),
@@ -151,9 +156,31 @@ def test_a_refused_value(path: Path, key: str, value: str):
 
 
 @pytest.mark.parametrize('key', ['public_url', 'caldav.url', 'oidc.issuer'])
-@pytest.mark.parametrize('url', ['', 'https://', 'https://:443/', 'dav.example', 'ftp://dav.example/', 'https://['])
+@pytest.mark.parametrize(
+    'url',
+    [
+        '',
+        'https://',
+        'https://:443/',
+        'dav.example',
+        'ftp://dav.example/',
+        'https://[',
+        'https://dav.example:abc/',
+        'https://dav.example:99999/',
+        'https://dav.example:0/',
+        ' https://dav.example/',
+        'https://dav .example/',
+        'https://dav.example/a b',
+        r'https://dav.example/\t',
+    ],
+)
 def test_a_refused_url(path: Path, key: str, url: str):
     assert f'{key}: ' in refusal_of(path, changed(key, f'"{url}"'))
+
+
+@pytest.mark.parametrize('suffix', ['/?q=1', '/#top', '?', '#'])
+def test_a_public_url_with_a_query_or_fragment(path: Path, suffix: str):
+    assert 'public_url: ' in refusal_of(path, changed('public_url', f'"https://calcify.example{suffix}"'))
 
 
 def test_only_the_public_url_loses_its_trailing_slash(path: Path):

@@ -71,6 +71,10 @@ The keys and defaults are in phase plan 1.4. Rules it leaves open:
   value plus `/auth/oidc/callback`. The other two are kept as written: an
   issuer must match exactly.
 - `timezone` must be a zone `zoneinfo` knows.
+- Values that can't work are refused: an empty `database`, `username`,
+  `password`, `client_id` or `client_secret`; a URL with spaces or other
+  whitespace, or with a port that isn't a number from 1 to 65535; and a
+  `public_url` with a query or fragment.
 - `database` is kept as written, and isn't opened or created.
 
 ## 4. Talking to the server (S2 to S4)

@@ -118,9 +118,10 @@ async def read_events(response: httpx2.Response) -> AsyncIterator[Event]:
             lines = []
 
 
-async def next_event(events: AsyncIterator[Event]) -> Event:
+async def next_event(events: AsyncIterator[Event], within: float = REQUEST_TIMEOUT_SECONDS) -> Event:
+    """The next event, which must arrive in `within` seconds. The stream can't be read after a timeout."""
     with _blaming_calcify('send an event'):
-        async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
+        async with asyncio.timeout(within):
             event = await anext(events, None)
     assert event is not None, 'calcify ended the stream'
     return event

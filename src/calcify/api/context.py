@@ -9,7 +9,7 @@ from fastapi import Depends, FastAPI, Request
 from calcify.api.membership import Membership
 from calcify.db import Database
 from calcify.model.config import OidcConfig
-from calcify.model.ports import TaskFeed
+from calcify.model.ports import TaskFeed, TaskWriter
 from calcify.model.tasks import MemberId
 
 
@@ -21,6 +21,8 @@ class Context:
     oidc: OidcConfig
     feed: TaskFeed
     """The local copy."""
+    writer: TaskWriter
+    """Writes tasks through the local copy."""
     membership: Membership
     """Changes the members of ``database``."""
     admin: MemberId | None = None

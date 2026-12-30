@@ -37,9 +37,8 @@ def attached(tmp_path: Path, clock: Clock, public_url: str, monkeypatch: pytest.
     with closing(Database(tmp_path / 'calcify.db', clock=clock)) as database:
         # No provider listens there. A test that signs in attaches its own.
         oidc = OidcConfig('http://127.0.0.1:1', 'calcify', 'test-client-secret')
-        context = Context(
-            database, public_url, oidc, asyncio.run(load_state(InMemoryTaskStore([]))), Membership(database)
-        )
+        state = asyncio.run(load_state(InMemoryTaskStore([])))
+        context = Context(database, public_url, oidc, state, state, Membership(database))
         attach(app, context)
         yield context
 

@@ -93,7 +93,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 state = await _unless_stopped(load_state(store), stopping)
                 membership = Membership(database)
                 context = Context(
-                    database, config.public_url, config.oidc, state, membership, config.admin, stopping=stopping
+                    database, config.public_url, config.oidc, state, state, membership, config.admin, stopping=stopping
                 )
                 attach(app, context)
                 polling = asyncio.create_task(Polling(config.caldav.poll_interval_seconds).run(state.sync))

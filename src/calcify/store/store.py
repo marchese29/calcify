@@ -1,8 +1,8 @@
-"""The store: finds the account's task lists and loads their tasks."""
+"""The store: finds the account's task lists, loads their tasks and syncs what changed."""
 
 import logging
 import secrets
-from collections.abc import AsyncGenerator, Mapping, Sequence
+from collections.abc import AsyncGenerator, Mapping, Sequence, Set
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from itertools import batched
@@ -14,11 +14,12 @@ from caldav.aio import AsyncDAVClient
 
 from calcify.codec import NoTask, UnreadableTask, decode
 from calcify.model.config import CalDavConfig
-from calcify.model.ports import FullSync, StoreError, SyncToken
+from calcify.model.ports import DeltaSync, FullSync, StoreError, SyncToken, TaskStore
 from calcify.model.tasks import ETag, ListId, Task, TaskList, TaskUid
 from calcify.store.client import (
     CALDAV,
     DAV,
+    AnswerError,
     Entry,
     GarbledAnswer,
     connect,
@@ -81,6 +82,25 @@ def _prop_text(href: str, entry: Entry, tag: str) -> str:
     return prop.text
 
 
+def _refuses_token(error: AnswerError) -> bool:
+    """Whether a sync report failed because the server won't take the token, so that everything must be loaded again."""
+    if f'{DAV}valid-sync-token' in error.preconditions:
+        return True
+    return error.status is not None and 400 <= error.status < 500 and error.status not in (401, 429)
+
+
+@dataclass(frozen=True, slots=True)
+class _Changes:
+    """What a sync report says happened since a token."""
+
+    hrefs: Mapping[str, str]
+    """The href of every object added or changed, by key."""
+    deleted: Set[str]
+    """The keys of the objects that are gone."""
+    server_token: str
+    """The server's token for the state after these changes."""
+
+
 @dataclass(frozen=True, slots=True)
 class _Object:
     etag: ETag
@@ -129,12 +149,40 @@ class CalDavStore:
     async def load(self, list_id: ListId) -> FullSync:
         """Every task in the list."""
         url = await self._list_url(list_id)
-        hrefs, server_token = await self._all_hrefs(url)
-        tasks = await self._tasks(list_id, url, hrefs)
-        token = secrets.token_hex()
+        everything = await self._changes(url, '')
+        tasks = await self._tasks(list_id, url, everything.hrefs)
         uids = {key: task.uid for key, task in tasks.items()}
+        return FullSync(tuple(tasks.values()), self._record(list_id, everything.server_token, uids))
+
+    async def sync(self, list_id: ListId, token: SyncToken) -> FullSync | DeltaSync:
+        """What changed in the list since `token`.
+
+        Everything in it, if `token` isn't the latest this store gave for the list or the server refuses its own.
+        """
+        record = self._records.get(list_id)
+        if record is None or record.token != token:
+            return await self.load(list_id)
+        url = await self._list_url(list_id)
+        try:
+            changes = await self._changes(url, record.server_token)
+        except AnswerError as error:
+            if not _refuses_token(error):
+                raise
+            return await self.load(list_id)
+        tasks = await self._tasks(list_id, url, changes.hrefs)
+
+        # An object that changed keeps a UID only if it still reads as a task.
+        uids = {
+            key: uid for key, uid in record.uids.items() if key not in changes.hrefs and key not in changes.deleted
+        } | {key: task.uid for key, task in tasks.items()}
+        removed = set(record.uids.values()) - set(uids.values())
+        return DeltaSync(tuple(tasks.values()), tuple(removed), self._record(list_id, changes.server_token, uids))
+
+    def _record(self, list_id: ListId, server_token: str, uids: Mapping[str, TaskUid]) -> SyncToken:
+        """Replace what is held about the list, and return the caller's new token."""
+        token = secrets.token_hex()
         self._records[list_id] = _Record(token, server_token, uids)
-        return FullSync(tuple(tasks.values()), token)
+        return token
 
     async def _linked_url(self, url: str, tag: str, prop: str) -> str:
         """The URL that the property `tag` of `url` points to."""
@@ -155,11 +203,11 @@ class CalDavStore:
             raise StoreError(f'there is no task list {list_id!r}')
         return self._urls[list_id]
 
-    async def _all_hrefs(self, url: str) -> tuple[Mapping[str, str], str]:
-        """The href of every object in the list at `url`, by key, and the server's token for that state."""
+    async def _changes(self, url: str, token: str) -> _Changes:
+        """What happened in the list at `url` since the server's `token`. An empty token gives everything in it."""
         list_key = href_key(url).rstrip('/')
         hrefs: dict[str, str] = {}
-        token = ''
+        deleted: set[str] = set()
         while True:
             page = await sync_collection(self.client, url, token)
             truncated = any(entry.status == 507 for entry in page.entries)
@@ -173,10 +221,12 @@ class CalDavStore:
                     continue
                 if entry.status == 404:
                     _ = hrefs.pop(entry.key, None)
+                    deleted.add(entry.key)
                 else:
                     hrefs[entry.key] = entry.href
+                    deleted.discard(entry.key)
             if not truncated:
-                return hrefs, token
+                return _Changes(hrefs, deleted, token)
 
     async def _tasks(self, list_id: ListId, url: str, hrefs: Mapping[str, str]) -> dict[str, Task]:
         """The tasks at `hrefs`, by key. What is gone, unreadable or not a task is left out."""
@@ -240,7 +290,7 @@ class CalDavStore:
 
 
 @asynccontextmanager
-async def open_store(config: CalDavConfig, timezone: ZoneInfo) -> AsyncGenerator[CalDavStore]:
+async def open_store(config: CalDavConfig, timezone: ZoneInfo) -> AsyncGenerator[TaskStore]:
     """A store for the account. Entering sends no request, so an unreachable server shows up in the first call."""
     async with connect(config) as client:
         yield CalDavStore(client, config, timezone)

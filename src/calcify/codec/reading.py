@@ -1,5 +1,6 @@
 """Reading a VTODO as a task."""
 
+from collections.abc import Container, Sequence
 from datetime import UTC, datetime, timedelta
 from typing import Any, override
 from zoneinfo import ZoneInfo
@@ -55,20 +56,30 @@ def decode(ics: str, *, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Task
 
     Raises ``UnreadableTask``, and nothing else.
     """
+    return read(ics, list_id=list_id, etag=etag, timezone=timezone)[1]
+
+
+def read(ics: str, *, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> tuple[Component, Task]:
+    """``decode``, along with the VTODO the task was read from."""
     try:
         return _read(ics, list_id, etag, timezone)
     except Exception as error:  # icalendar raises many types, and no bad object may fail its list
         raise UnreadableTask(f'cannot read the VTODO: {error}') from error
 
 
-def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Task:
+def task_vtodo(todos: Sequence[Container[str]]) -> int:
+    """The index of the task among one object's VTODOs: the first without RECURRENCE-ID, or else the first."""
+    return next((i for i, todo in enumerate(todos) if 'RECURRENCE-ID' not in todo), 0)
+
+
+def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> tuple[Component, Task]:
     components = _Parser(ics, ComponentFactory(), Component.types_factory).parse()
     children = [child for calendar in components for child in calendar.subcomponents]
     todos = [child for child in children if child.name == 'VTODO']
     if not todos:
         raise ValueError('no VTODO')
-    todo = next((todo for todo in todos if 'RECURRENCE-ID' not in todo), todos[0])
-    uid = _text(todo, 'UID')
+    todo = todos[task_vtodo(todos)]
+    uid = read_text(todo, 'UID')
     if not uid:
         raise ValueError('no UID')
 
@@ -87,22 +98,23 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Task:
     completed = None if completed_at is None else at_midnight(completed_at, timezone)
     priority = int(_first(todo, 'PRIORITY') or 0)
 
-    return Task(
+    task = Task(
         list_id=list_id,
         uid=uid,
         etag=etag,
-        summary=_text(todo, 'SUMMARY') or '',
-        description=_text(todo, 'DESCRIPTION'),
+        summary=read_text(todo, 'SUMMARY') or '',
+        description=read_text(todo, 'DESCRIPTION'),
         due=due,
         start=start,
-        status=_status(_text(todo, 'STATUS'), completed),
+        status=read_status(read_text(todo, 'STATUS'), completed),
         completed=completed,
         priority=priority if 0 <= priority <= 9 else 0,
         categories=tuple(str(category) for line in _all(todo, 'CATEGORIES') for category in line.cats if category),
-        template_id=_text(todo, 'X-CALCIFY-TEMPLATE') or None,
-        prev_uid=_text(todo, 'X-CALCIFY-PREV') or None,
-        assignee=_text(todo, 'X-CALCIFY-ASSIGNEE') or None,
+        template_id=read_text(todo, 'X-CALCIFY-TEMPLATE') or None,
+        prev_uid=read_text(todo, 'X-CALCIFY-PREV') or None,
+        assignee=read_text(todo, 'X-CALCIFY-ASSIGNEE') or None,
     )
+    return todo, task
 
 
 def _all(todo: Component, name: str) -> list[Any]:
@@ -117,7 +129,8 @@ def _first(todo: Component, name: str) -> Any | None:
     return next(iter(_all(todo, name)), None)
 
 
-def _text(todo: Component, name: str) -> str | None:
+def read_text(todo: Component, name: str) -> str | None:
+    """The first line of a property as text."""
     value = _first(todo, name)
     return None if value is None else str(value)
 
@@ -130,7 +143,8 @@ def _end(start: DueDate, duration: timedelta) -> DueDate:
     return (later.astimezone(UTC) + timedelta(seconds=duration.seconds)).astimezone(later.tzinfo)
 
 
-def _status(status: str | None, completed: datetime | None) -> TaskStatus:
+def read_status(status: str | None, completed: datetime | None) -> TaskStatus:
+    """The status of a VTODO with these ``STATUS`` and ``COMPLETED`` values."""
     written = (status or '').upper()
     if written == 'IN-PROCESS':
         return TaskStatus.NEEDS_ACTION

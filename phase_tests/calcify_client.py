@@ -9,14 +9,17 @@ import json
 from collections.abc import AsyncGenerator, AsyncIterator, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 import httpx2
-from pydantic import TypeAdapter, ValidationError
+from pydantic import BaseModel, TypeAdapter, ValidationError
 
+from tests.support.caldav_client import objects_by_uid
 from tests.support.identity_provider import DANA, IdentityProvider, Person
 
 REQUEST_TIMEOUT_SECONDS = 10
+EVENT_WITHIN_SECONDS = 5  # after the response
 _EVENT_DATA = TypeAdapter(dict[str, object])
 JSON_ARRAY = TypeAdapter(list[object])
 
@@ -146,3 +149,131 @@ async def events_within(events: AsyncIterator[Event], seconds: float) -> list[Ev
         except TimeoutError:
             return received
         raise AssertionError(f'calcify ended the stream after {received}')
+
+
+type Streams = tuple[AsyncIterator[Event], AsyncIterator[Event]]
+"""A's event stream and B's."""
+
+
+def deadline_in(seconds: float) -> float:
+    """The time `seconds` from now on the loop's clock."""
+    return asyncio.get_running_loop().time() + seconds
+
+
+async def next_event_by(events: AsyncIterator[Event], wait: str, deadline: float) -> Event:
+    """The next event, which must arrive by `deadline` on the loop's clock. `wait` names the step in a failure."""
+    try:
+        return await next_event(events, within=deadline - asyncio.get_running_loop().time())
+    except AssertionError as error:
+        raise AssertionError(f'{wait}: {error}') from error
+
+
+async def on_both_by(streams: Streams, wait: str, deadline: float) -> Event:
+    """The next event of both streams, the same on each, which both must get by `deadline`."""
+    a, b = streams
+    on_a = await next_event_by(a, f'{wait} on A', deadline)
+    on_b = await next_event_by(b, f'{wait} on B', deadline)
+    assert on_a == on_b, f'{wait}: A got {on_a}, B got {on_b}'
+    return on_a
+
+
+async def on_both(streams: Streams, wait: str, seconds: float = EVENT_WITHIN_SECONDS) -> Event:
+    """The next event of both streams, the same on each, which both must get within `seconds` from now."""
+    return await on_both_by(streams, wait, deadline_in(seconds))
+
+
+def assert_upserted(event: Event, **fields: object):
+    assert event.name == 'task.upserted', event
+    missing = fields.keys() - event.data.keys()
+    assert not missing, f'no {sorted(missing)} in {event}'
+    assert {name: event.data[name] for name in fields} == fields, event
+
+
+class EventTask(BaseModel):
+    """What the steps read of a task in an event."""
+
+    uid: str
+    etag: str
+    assignee: str | None
+
+
+class _EventTemplate(BaseModel):
+    id: str
+
+
+class Snapshot(BaseModel):
+    """What the steps read of a `snapshot`."""
+
+    members: list[object]
+    lists: list[object]
+    templates: list[_EventTemplate]
+    tasks: list[EventTask]
+
+
+def parse_snapshot(event: Event) -> Snapshot:
+    assert event.name == 'snapshot', event
+    try:
+        return Snapshot.model_validate(event.data)
+    except ValidationError as error:
+        raise AssertionError(f'not a snapshot: {event}') from error
+
+
+def instant(value: object) -> datetime:
+    """The time calcify gave, whatever offset it wrote it with."""
+    assert isinstance(value, str), value
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError as error:
+        raise AssertionError(f'not a time: {value!r}') from error
+    assert parsed.tzinfo is not None, f'no offset: {value!r}'
+    return parsed
+
+
+async def call(
+    client: httpx2.AsyncClient,
+    method: str,
+    url: str,
+    status: int,
+    body: dict[str, object] | None = None,
+    if_match: str | None = None,
+) -> httpx2.Response:
+    """A request that calcify must answer with `status`."""
+    headers = None if if_match is None else {'If-Match': if_match}
+    answer = await request(client, method, url, headers=headers, body=body)
+    assert answer.status_code == status, f'{method} {url} gave {answer.status_code}: {answer.text}'
+    return answer
+
+
+def written(answer: httpx2.Response, list_id: str) -> tuple[str, str]:
+    """The UID and ETag of a `WriteResult` for a task in this list."""
+    match parse_json(answer.text):
+        case {'list_id': str(found), 'uid': str(uid), 'etag': str(tag), **others} if found == list_id and not others:
+            return uid, tag
+        case body:
+            raise AssertionError(f'not a write result for a task in {list_id}: {body}')
+
+
+async def _me(client: httpx2.AsyncClient) -> tuple[str, str]:
+    """The signed-in member's id and name."""
+    answer = await call(client, 'GET', '/me', 200)
+    match parse_json(answer.text):
+        case {'id': str(member_id), 'name': str(name), **others} if not others:
+            return member_id, name
+        case body:
+            raise AssertionError(f'not a member: {body}')
+
+
+async def sign_in_member(
+    client: httpx2.AsyncClient, identity_provider: IdentityProvider, person: Person
+) -> tuple[str, str]:
+    """Sign in, and return the member's id and name."""
+    public_url = str(client.base_url).rstrip('/')
+    _ = await sign_in(client, public_url, identity_provider, person)
+    return await _me(client)
+
+
+def object_url(dav: httpx2.Client, calendar: str, uid: str) -> str:
+    """Where the server holds the task that calcify wrote or kept."""
+    found = objects_by_uid(dav, calendar)
+    assert uid in found, f'no object with UID {uid} in {calendar}: {found}'
+    return found[uid]

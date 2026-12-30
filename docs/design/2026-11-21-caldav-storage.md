@@ -88,6 +88,10 @@ accounts, never tasks. Every task, open or completed, stays in CalDAV, so there
 is no second copy of a task to keep in step. The database does need backing up:
 losing it loses every template, though all tasks survive in CalDAV.
 
+There is one exception to "definitions and accounts": the database also holds a
+single checkpoint time, described in 5.6. It is one value, not a record per
+task.
+
 A task points into the database in two places: it names its template and its
 assignee by id. If either is removed, the task remains. It shows an unknown
 assignee, or acts as a one-off task, until someone changes it.
@@ -205,6 +209,13 @@ the server. No local record of fired actions is needed. Tasks that people
 create, such as one-off tasks and a template's first instance, get a random
 UUID instead.
 
+Derived UIDs alone can't tell a follow-up that was never created from one that
+a person deleted, and a deleted chore must stay stopped (6.7). So calcify saves
+one checkpoint time in its database: every completion before it has been
+handled. On start, calcify runs the actions of instances completed at or after
+the checkpoint, and no others. On its first start there is no checkpoint, so it
+runs nothing and saves the current time.
+
 ### 5.7 Concurrent edits
 
 Every write sends the task's ETag with `If-Match`. If another client changed
@@ -301,6 +312,12 @@ edited or completed is left as an ordinary task, and nothing else is affected.
 Completing the instance again fires its trigger as normal: the new completion
 time gives the new instances new UIDs. If a follow-up was kept, this can leave
 two of it open. That is rare, and a person can delete one.
+
+Calcify keeps the ETags it wrote in memory only. After a restart it has none,
+so un-completing an instance that was completed before the restart deletes
+nothing: every follow-up is kept, and completing the instance again leaves two
+open. This is an accepted limit. Keeping one follow-up too many is safer than
+deleting one that somebody edited.
 
 **Deleting.** Deleting an open instance stops that chore. Calcify creates
 nothing to replace it, so a chore can be stopped from any client, including a

@@ -55,6 +55,11 @@ def wire_task(task: Task) -> schemas.Task:
     return schemas.Task.model_validate(task, from_attributes=True)
 
 
+def wire_write_result(task: Task) -> schemas.WriteResult:
+    """What a mutation answers for the task as it was written."""
+    return schemas.WriteResult(list_id=task.list_id, uid=task.uid, etag=task.etag)
+
+
 def wire_template(template: Template) -> schemas.Template:
     return schemas.Template(
         id=template.id,

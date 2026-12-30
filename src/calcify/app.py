@@ -101,6 +101,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                     state,
                     membership,
                     templates,
+                    config.timezone,
                     config.admin,
                     stopping=stopping,
                 )

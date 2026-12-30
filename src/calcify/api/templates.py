@@ -1,5 +1,6 @@
 """Template definitions (design doc 5 and 7.2)."""
 
+from datetime import datetime
 from uuid import uuid4
 
 from fastapi import APIRouter, status
@@ -8,8 +9,13 @@ from fastapi.concurrency import run_in_threadpool
 from calcify.api.context import AttachedContext, Context
 from calcify.api.refusals import answering_refusals
 from calcify.api.schemas import InstanceCreate, Template, TemplateCreate, TemplateId, TemplatePatch, WriteResult
-from calcify.api.template_bodies import KnownIds, new_template, patched_template
-from calcify.api.wire import wire_template
+from calcify.api.template_bodies import KnownIds, UnknownId, new_template, patched_template
+from calcify.api.wire import wire_template, wire_write_result
+from calcify.db import NoSuchTemplate
+from calcify.model.assignment import assign
+from calcify.model.instances import new_instance
+from calcify.model.ports import NotFound
+from calcify.model.schedules import first_due
 
 router = APIRouter(prefix='/templates', tags=['templates'])
 
@@ -49,6 +55,29 @@ async def delete_template(template_id: TemplateId, context: AttachedContext) -> 
 
 
 @router.post('/{template_id}/instances', status_code=status.HTTP_201_CREATED)
-async def create_instance(template_id: TemplateId, body: InstanceCreate) -> WriteResult:
+async def create_instance(template_id: TemplateId, body: InstanceCreate, context: AttachedContext) -> WriteResult:
     """Create an instance of a template, such as the Start button for a template that isn't running."""
-    raise NotImplementedError
+    with answering_refusals(takes_if_match=False):
+        template = await run_in_threadpool(context.database.template, template_id)
+        if template is None:
+            raise NoSuchTemplate(template_id)
+        members = await run_in_threadpool(context.database.members)
+        due = body.due
+        if due is None:
+            today = datetime.fromtimestamp(context.clock(), context.timezone).date()
+            due = first_due(template.schedule, today=today, timezone=context.timezone)
+        instance = new_instance(
+            template,
+            uid=str(uuid4()),
+            list_id=template.list_id if body.list_id is None else body.list_id,
+            due=due,
+            assignee=None,
+            prev_uid=None,
+        )
+        task = assign(instance, body.assignee, members)
+        try:
+            stored = await context.writer.create(task)
+        except NotFound as error:
+            # The list is not part of the path here, so it is an id that names nothing.
+            raise UnknownId(str(error)) from error
+        return wire_write_result(stored)

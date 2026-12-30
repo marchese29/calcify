@@ -16,6 +16,7 @@ from dataclasses import dataclass, replace
 from pathlib import Path
 from types import FrameType
 from urllib.parse import urljoin, urlsplit
+from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
@@ -45,13 +46,14 @@ class Settings:
     database: Path
     public_url: str
     caldav: CalDavAccount
+    timezone: str = 'America/Los_Angeles'
 
     def write(self, path: Path, extra: str = '') -> Path:
         # A JSON string is written the same way in TOML.
         _ = path.write_text(f"""\
 database = {json.dumps(str(self.database))}
 public_url = "{self.public_url}"
-timezone = "America/Los_Angeles"
+timezone = "{self.timezone}"
 {extra}
 [caldav]
 url = {json.dumps(self.caldav.url)}
@@ -245,6 +247,17 @@ def test_the_admin_is_the_one_in_the_config(tmp_path: Path, port: int, settings:
         response = httpx2.get(url, headers=session_cookie(sign_in(settings)), trust_env=False, timeout=LIMIT_SECONDS)
 
     assert response.status_code == status
+
+
+def test_the_timezone_is_the_one_in_the_config(tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch):
+    config = replace(settings, timezone='Europe/Paris').write(tmp_path / 'calcify.toml')
+    monkeypatch.setenv('CALCIFY_CONFIG', str(config))
+    monkeypatch.setattr(calcify.app.app, 'state', State())
+
+    with TestClient(calcify.app.app):
+        context: Context = calcify.app.app.state.context
+
+    assert context.timezone == ZoneInfo('Europe/Paris')
 
 
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)

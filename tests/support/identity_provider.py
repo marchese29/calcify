@@ -1,0 +1,53 @@
+"""A test OpenID Connect provider with one user, run as a subprocess of the test run."""
+
+import json
+import sys
+from collections.abc import Generator, Iterator
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from pathlib import Path
+
+import httpx2
+import pytest
+
+from tests.support.process import answers, free_port, running_process
+
+
+class IdentityProviderError(Exception):
+    """The provider could not be started, or failed while answering. A broken harness, never a failed assertion."""
+
+
+@dataclass(frozen=True)
+class IdentityProvider:
+    issuer: str
+    sub: str
+    name: str
+    client_id: str = 'calcify'
+    client_secret: str = field(default='test-client-secret', repr=False)  # the provider accepts any client
+
+    def authorize(self, authorization_url: str) -> httpx2.Response:
+        """Choose the user at the provider's sign-in form. A sound request is answered with a redirect to the app."""
+        response = httpx2.post(authorization_url, data={'sub': self.sub}, trust_env=False)
+        if response.status_code >= 500:
+            raise IdentityProviderError(f'the identity provider answered {response.status_code}: {response.text}')
+        return response
+
+
+@contextmanager
+def identity_provider_process(port: int, log: Path) -> Generator[IdentityProvider]:
+    """Run the provider on `port` until the block ends."""
+    provider = IdentityProvider(f'http://127.0.0.1:{port}', sub='sub-7f3a9c', name='Dana Tester')
+    claims = json.dumps({'sub': provider.sub, 'name': provider.name})
+    command = [sys.executable, '-m', 'oidc_provider_mock', '--port', str(port), '--user-claims', claims]
+    with running_process(command, log) as process:
+        discovery = f'{provider.issuer}/.well-known/openid-configuration'
+        if not answers(discovery, lambda: process.poll() is None):
+            output = log.read_text(errors='replace')
+            raise IdentityProviderError(f'the identity provider did not answer at {discovery}. Its output:\n{output}')
+        yield provider
+
+
+@pytest.fixture(scope='session')
+def identity_provider(tmp_path_factory: pytest.TempPathFactory) -> Iterator[IdentityProvider]:
+    with identity_provider_process(free_port(), tmp_path_factory.mktemp('identity') / 'provider.log') as provider:
+        yield provider

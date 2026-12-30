@@ -7,7 +7,8 @@ from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 
-from tests.support.caldav import CalDavAccount, CalDavServerError, free_port, wait_until_answering
+from tests.support.caldav import CalDavAccount, CalDavServerError, wait_until_answering
+from tests.support.process import free_port
 
 SERVER_IMAGE = 'ghcr.io/stalwartlabs/stalwart:v1.2.2'
 CLI_IMAGE = 'ghcr.io/stalwartlabs/cli:1.0.14'

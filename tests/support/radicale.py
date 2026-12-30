@@ -8,9 +8,8 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from pathlib import Path
 
-from tests.support.caldav import CalDavAccount, free_port, wait_until_answering
-
-STOP_TIMEOUT_SECONDS = 10
+from tests.support.caldav import CalDavAccount, wait_until_answering
+from tests.support.process import free_port, running_process
 
 
 @dataclass(frozen=True)
@@ -30,22 +29,9 @@ class RadicaleServer:
 def radicale_process(config: Path, url: str) -> Generator[subprocess.Popen[bytes]]:
     """Run Radicale with `config` until the block ends. `url` is where the config says it listens."""
     log = config.with_name('radicale.log')
-    with log.open('wb') as output:
-        process = subprocess.Popen(
-            [sys.executable, '-m', 'radicale', '--config', str(config)], stdout=output, stderr=subprocess.STDOUT
-        )
-        try:
-            wait_until_answering(
-                url, 'Radicale', lambda: log.read_text(errors='replace'), lambda: process.poll() is None
-            )
-            yield process
-        finally:
-            process.terminate()
-            try:
-                _ = process.wait(STOP_TIMEOUT_SECONDS)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                _ = process.wait()
+    with running_process([sys.executable, '-m', 'radicale', '--config', str(config)], log) as process:
+        wait_until_answering(url, 'Radicale', lambda: log.read_text(errors='replace'), lambda: process.poll() is None)
+        yield process
 
 
 @contextmanager

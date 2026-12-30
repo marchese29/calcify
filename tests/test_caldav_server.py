@@ -12,7 +12,8 @@ from xml.etree import ElementTree
 import httpx2
 import pytest
 
-from tests.support.caldav import CalDavAccount, CalDavServerError, free_port
+from tests.support.caldav import CalDavAccount, CalDavServerError
+from tests.support.process import free_port
 from tests.support.radicale import radicale_process, radicale_server
 from tests.support.stalwart import StalwartServer, stalwart_server
 

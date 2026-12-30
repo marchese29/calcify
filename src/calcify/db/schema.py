@@ -23,6 +23,8 @@ MIGRATIONS: tuple[Migration, ...] = (
     ('ALTER TABLE members ADD COLUMN removed INTEGER NOT NULL DEFAULT 0',),
     # Calcify reads a template whole and never queries inside one, so all but the id is one JSON column.
     ('CREATE TABLE templates (id TEXT PRIMARY KEY NOT NULL, definition TEXT NOT NULL)',),
+    # One row at most: how far the reactor has got, as ISO 8601 text in UTC, so that no precision is lost.
+    ('CREATE TABLE checkpoint (id INTEGER PRIMARY KEY CHECK (id = 1), at TEXT NOT NULL)',),
 )
 """Only ever appended to: ``PRAGMA user_version`` counts the steps a database has had."""
 

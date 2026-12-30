@@ -2,13 +2,23 @@
 
 import asyncio
 import logging
-from collections.abc import AsyncGenerator, Iterable, Mapping
+from collections.abc import AsyncGenerator, Callable, Iterable, Mapping
 from contextlib import asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from calcify.model.changes import TaskAdded, TaskChange, TaskDeleted, TaskUpdated
-from calcify.model.ports import DeltaSync, FullSync, StoreError, Subscription, SyncToken, TaskStore
-from calcify.model.tasks import ListId, Task, TaskList, TaskUid
+from calcify.model.ports import (
+    Conflict,
+    DeltaSync,
+    FullSync,
+    NotFound,
+    StoreError,
+    Subscription,
+    SyncToken,
+    WritableTaskStore,
+    WrongStatus,
+)
+from calcify.model.tasks import ETag, ListId, Task, TaskList, TaskUid
 from calcify.state.subscriber import Changes
 
 _log = logging.getLogger(__name__)
@@ -20,7 +30,7 @@ def _by_uid(tasks: Iterable[Task]) -> dict[TaskUid, Task]:
 
 @dataclass(frozen=True, slots=True)
 class _HeldList:
-    """A list as of the store's latest result for it."""
+    """A list as of the store's latest result for it, and the writes accepted since."""
 
     tasks: Mapping[TaskUid, Task]
     token: SyncToken
@@ -48,28 +58,67 @@ def _changes(before: Mapping[TaskUid, Task], after: Mapping[TaskUid, Task]) -> l
 
 
 class State:
-    """The local copy, a ``TaskFeed``. Get one from ``load_state``, so that it is never partly loaded."""
+    """The local copy, a ``TaskFeed`` and a ``TaskWriter``.
 
-    def __init__(self, store: TaskStore, held: Mapping[TaskList, _HeldList]):
+    Get one from ``load_state``, so that it is never partly loaded.
+    """
+
+    def __init__(self, store: WritableTaskStore, held: Mapping[TaskList, _HeldList]):
         self._store = store
         self._lists = tuple(held)
         self._held: dict[ListId, _HeldList] = {task_list.id: held_list for task_list, held_list in held.items()}
         self._subscribers: set[Changes] = set()
-        self._syncing = asyncio.Lock()
+        # Held by a write and by a sync of the list, so that the two never overlap.
+        self._locks: dict[ListId, asyncio.Lock] = {list_id: asyncio.Lock() for list_id in self._held}
 
     async def sync(self):
         """Bring every list up to date, and publish what changed.
 
-        A list the store can't sync is logged and keeps what it had. A call made while another runs waits, then syncs.
+        A list the store can't sync is logged and keeps what it had. A list that is being written or synced is waited
+        for, then synced.
         """
-        async with self._syncing:
-            for list_id, held in self._held.items():
-                try:
-                    result = await self._store.sync(list_id, held.token)
-                except StoreError as error:
-                    _log.warning('could not sync list %r: %s', list_id, error)
-                    continue
-                self._replace(list_id, held.after(result))
+        for list_id, lock in self._locks.items():
+            async with lock:
+                await self._sync_list(list_id)
+
+    async def create(self, task: Task) -> Task:
+        """Store a new task. A ``Conflict`` is passed on without a sync: the next poll brings the task in."""
+        async with self._lock(task.list_id):
+            stored = await self._store.create(task)
+            self._apply(task.list_id, upserted=(stored,))
+            return stored
+
+    async def change(
+        self, list_id: ListId, uid: TaskUid, change: Callable[[Task], Task], *, if_match: ETag | None
+    ) -> Task:
+        """Write what ``change`` makes of the task, if the copy holds it at ``if_match``.
+
+        ``if_match=None`` is not supported yet.
+        """
+        if if_match is None:
+            raise NotImplementedError
+        async with self._lock(list_id):
+            held = self._held_at(list_id, uid, if_match)
+            changed = change(held)
+            if (changed.list_id, changed.uid) != (list_id, uid):
+                raise ValueError(f'a change to task {uid!r} gave task {changed.uid!r} of list {changed.list_id!r}')
+            changed = replace(changed, etag=held.etag)
+            if changed == held:
+                return held
+            async with self._synced_if_refused(list_id):
+                stored = await self._store.update(changed)
+            self._apply(list_id, upserted=(stored,))
+            return stored
+
+    async def delete(self, list_id: ListId, uid: TaskUid, *, if_match: ETag):
+        """Delete the task, if the copy holds it at ``if_match`` and it is open."""
+        async with self._lock(list_id):
+            held = self._held_at(list_id, uid, if_match)
+            if not held.is_open:
+                raise WrongStatus(f'task {uid!r} is not open')
+            async with self._synced_if_refused(list_id):
+                await self._store.delete(held)
+            self._apply(list_id, removed=(uid,))
 
     @asynccontextmanager
     async def subscribe(self) -> AsyncGenerator[Subscription]:
@@ -83,6 +132,44 @@ class State:
             self._subscribers.remove(changes)
             changes.end()
 
+    def _lock(self, list_id: ListId) -> asyncio.Lock:
+        """The lock of a list the copy holds."""
+        if (lock := self._locks.get(list_id)) is None:
+            raise NotFound(f'there is no task list {list_id!r}')
+        return lock
+
+    def _held_at(self, list_id: ListId, uid: TaskUid, etag: ETag) -> Task:
+        """The held task, which a write was made against at ``etag``."""
+        if (task := self._held[list_id].tasks.get(uid)) is None:
+            raise NotFound(f'there is no task {uid!r} in list {list_id!r}')
+        if task.etag != etag:
+            raise Conflict(f'task {uid!r} is not at ETag {etag!r}')
+        return task
+
+    async def _sync_list(self, list_id: ListId):
+        """Sync one list and publish what changed. The caller holds the list's lock."""
+        held = self._held[list_id]
+        try:
+            result = await self._store.sync(list_id, held.token)
+        except StoreError as error:
+            _log.warning('could not sync list %r: %s', list_id, error)
+            return
+        self._replace(list_id, held.after(result))
+
+    @asynccontextmanager
+    async def _synced_if_refused(self, list_id: ListId) -> AsyncGenerator[None]:
+        """Sync the list if the store refuses the write, so that the stream carries the task as it now is."""
+        try:
+            yield
+        except Conflict:
+            await self._sync_list(list_id)
+            raise
+
+    def _apply(self, list_id: ListId, *, upserted: tuple[Task, ...] = (), removed: tuple[TaskUid, ...] = ()):
+        """Apply an accepted write to the copy and publish it. The list keeps its sync token."""
+        held = self._held[list_id]
+        self._replace(list_id, held.after(DeltaSync(upserted, removed, held.token)))
+
     def _replace(self, list_id: ListId, held: _HeldList):
         """Hold the new list and publish the difference. Not async, so that no subscriber sees one without the other."""
         changes = _changes(self._held[list_id].tasks, held.tasks)
@@ -92,7 +179,7 @@ class State:
                 subscriber.put(change)
 
 
-async def load_state(store: TaskStore) -> State:
+async def load_state(store: WritableTaskStore) -> State:
     """Load every list. Raises ``StoreError`` if any of it can't be loaded."""
     held: dict[TaskList, _HeldList] = {}
     for task_list in await store.lists():

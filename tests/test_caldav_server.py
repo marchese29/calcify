@@ -90,6 +90,14 @@ def test_bad_credentials_are_refused(caldav_server: CalDavAccount, password: str
     assert response.status_code == 401
 
 
+def test_many_requests_without_credentials_are_not_rate_limited(caldav_server: CalDavAccount) -> None:
+    # Calcify's client sends its first request without credentials, and a test run opens many clients.
+    with httpx2.Client(trust_env=False) as client:
+        statuses = {client.request('PROPFIND', caldav_server.url).status_code for _ in range(101)}
+
+    assert statuses == {401}
+
+
 def test_accounts_are_separate(new_caldav_account: Callable[[], CalDavAccount]) -> None:
     first, second = new_caldav_account(), new_caldav_account()
     assert first.username != second.username

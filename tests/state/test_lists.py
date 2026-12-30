@@ -7,10 +7,10 @@ from dataclasses import replace
 
 import pytest
 
-from calcify.model.changes import Change, ListAdded, ListUpdated, TaskAdded, TaskUpdated
+from calcify.model.changes import Change, ListAdded, ListRemoved, ListUpdated, TaskAdded, TaskDeleted, TaskUpdated
 from calcify.model.ports import NotFound, StoreError, TaskFeed, TaskWriter
-from calcify.model.tasks import TaskList, TaskStatus
-from calcify.state import load_state
+from calcify.model.tasks import Task, TaskList, TaskStatus
+from calcify.state import State, load_state
 from calcify.state.subscriber import Changes
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending, task
 
@@ -22,6 +22,10 @@ HOUSE = TaskList(CHORES.id, 'House')
 @pytest.fixture
 def store() -> WatchedStore:
     return WatchedStore()
+
+
+def _watered(held: Task) -> Task:
+    return replace(held, summary='Water')
 
 
 def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
@@ -348,18 +352,340 @@ def test_the_lists_are_in_the_order_of_the_lookup(store: WatchedStore):
     asyncio.run(run())
 
 
-def test_a_list_the_lookup_no_longer_gives_is_kept_last(store: WatchedStore):
+def test_a_removed_list_is_published_after_the_delete_of_each_of_its_tasks(store: WatchedStore):
+    open_task = store.put(task('held'))
+    completed = store.put(task('done', status=TaskStatus.COMPLETED))
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            store.remove_list(CHORES.id)
+            await state.sync()
+
+            assert await pending(subscription) == [TaskDeleted(open_task), TaskDeleted(completed), ListRemoved(CHORES)]
+            await state.sync()
+            assert await pending(subscription) == []
+
+        async with state.subscribe() as after:
+            assert after.lists == (ERRANDS,)
+            assert after.open_tasks == ()
+
+    asyncio.run(run())
+
+
+def test_writes_to_a_removed_list_are_not_found_and_reach_no_store(store: WatchedStore):
     held = store.put(task('held'))
 
     async def run():
         state = await load_state(store)
         store.remove_list(CHORES.id)
-        store.add_list(GARDEN)
         await state.sync()
 
+        with pytest.raises(NotFound):
+            _ = await state.create(task('new'))
+        with pytest.raises(NotFound):
+            _ = await state.change(CHORES.id, held.uid, _watered, if_match=held.etag)
+        with pytest.raises(NotFound):
+            await state.delete(CHORES.id, held.uid, if_match=held.etag)
+        assert store.writes == []
+
+    asyncio.run(run())
+
+
+def test_a_removed_list_is_not_synced_again(store: WatchedStore, caplog: pytest.LogCaptureFixture):
+    async def run():
+        state = await load_state(store)
+        store.remove_list(CHORES.id)
+        await state.sync()
+        await state.sync()
+
+        assert [list_id for list_id, _ in store.calls] == [ERRANDS.id, ERRANDS.id]
+        assert _warnings(caplog) == []
+
+    asyncio.run(run())
+
+
+def test_a_renamed_list_is_removed_under_its_last_name(store: WatchedStore):
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            store.rename_list(CHORES.id, HOUSE.name)
+            await state.sync()
+            store.remove_list(CHORES.id)
+            await state.sync()
+
+            assert await pending(subscription) == [ListUpdated(CHORES, HOUSE), ListRemoved(HOUSE)]
+
+    asyncio.run(run())
+
+
+def test_an_empty_removed_list_is_published_alone(store: WatchedStore):
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            store.remove_list(CHORES.id)
+            await state.sync()
+
+            assert await pending(subscription) == [ListRemoved(CHORES)]
+
+    asyncio.run(run())
+
+
+def test_removals_renames_and_new_lists_are_published_in_that_order_before_task_changes(store: WatchedStore):
+    before = store.put(task('milk', ERRANDS.id))
+    errands = replace(ERRANDS, name='Shopping')
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            store.remove_list(CHORES.id)
+            store.rename_list(ERRANDS.id, errands.name)
+            store.add_list(GARDEN)
+            after = store.put(replace(before, summary='Buy oat milk'))
+            await state.sync()
+
+            assert await pending(subscription) == [
+                ListRemoved(CHORES),
+                ListUpdated(ERRANDS, errands),
+                ListAdded(GARDEN),
+                TaskUpdated(before, after),
+            ]
+
+    asyncio.run(run())
+
+
+async def _removal_behind_a_write(
+    store: WatchedStore, state: State, held: Task
+) -> tuple[asyncio.Task[Task], asyncio.Task[None]]:
+    """A change to ``held`` the store has accepted and not answered, and a sync waiting to remove its list.
+
+    Returns the change and the sync. ``release_writes`` lets both go on.
+    """
+    store.hold_writes()
+    writing = asyncio.create_task(state.change(held.list_id, held.uid, _watered, if_match=held.etag))
+    _ = await store.writing.wait()
+    store.remove_list(held.list_id)
+    syncing = asyncio.create_task(state.sync())
+    await asyncio.sleep(0.01)
+    return writing, syncing
+
+
+def test_a_list_is_removed_only_after_the_write_in_flight_on_it(store: WatchedStore):
+    open_task = store.put(task('held'))
+    completed = store.put(task('done', status=TaskStatus.COMPLETED))
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            writing, syncing = await _removal_behind_a_write(store, state, open_task)
+            second = asyncio.create_task(state.change(CHORES.id, completed.uid, _watered, if_match=completed.etag))
+            await asyncio.sleep(0.01)
+            store.release_writes()
+            stored = await writing
+            with pytest.raises(NotFound):
+                _ = await second
+            await syncing
+
+            assert stored.summary == 'Water'
+            assert await pending(subscription) == [
+                TaskUpdated(open_task, stored),
+                TaskDeleted(stored),
+                TaskDeleted(completed),
+                ListRemoved(CHORES),
+            ]
+            assert store.writes == ['update']
+
+    asyncio.run(run())
+
+
+def test_a_subscriber_has_a_list_until_its_removal_is_published(store: WatchedStore):
+    held = store.put(task('held'))
+
+    async def run():
+        state = await load_state(store)
+        writing, syncing = await _removal_behind_a_write(store, state, held)
+        async with state.subscribe() as during:
+            store.release_writes()
+            stored = await writing
+            await syncing
+
+            assert during.lists == (CHORES, ERRANDS)
+            assert during.open_tasks == (held,)
+            assert await pending(during) == [TaskUpdated(held, stored), TaskDeleted(stored), ListRemoved(CHORES)]
+
         async with state.subscribe() as after:
-            assert after.lists == (ERRANDS, GARDEN, CHORES)
-            assert after.open_tasks == (held,)
+            assert after.lists == (ERRANDS,)
+            assert after.open_tasks == ()
+            assert await pending(after) == []
+
+    asyncio.run(run())
+
+
+def test_a_failed_lookup_removes_nothing(store: WatchedStore):
+    held = store.put(task('held'))
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            store.remove_list(CHORES.id)
+            store.lookup_failure = StoreError('no answer')
+            await state.sync()
+
+            assert await pending(subscription) == []
+            async with state.subscribe() as during:
+                assert during.lists == (CHORES, ERRANDS)
+                assert during.open_tasks == (held,)
+
+            store.lookup_failure = None
+            await state.sync()
+
+            assert await pending(subscription) == [TaskDeleted(held), ListRemoved(CHORES)]
+
+    asyncio.run(run())
+
+
+def test_a_write_to_a_list_the_store_has_dropped_leaves_it_held_until_the_next_sync(store: WatchedStore):
+    held = store.put(task('held'))
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            store.remove_list(CHORES.id)
+            with pytest.raises(NotFound):
+                _ = await state.change(CHORES.id, held.uid, _watered, if_match=held.etag)
+
+            assert store.writes == ['update']
+            assert await pending(subscription) == []
+            async with state.subscribe() as during:
+                assert during.lists == (CHORES, ERRANDS)
+                assert during.open_tasks == (held,)
+
+            await state.sync()
+            assert await pending(subscription) == [TaskDeleted(held), ListRemoved(CHORES)]
+
+    asyncio.run(run())
+
+
+def test_a_removed_list_that_is_given_again_is_loaded_as_a_new_one(store: WatchedStore):
+    old = store.put(task('old'))
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            store.remove_list(CHORES.id)
+            await state.sync()
+            assert await pending(subscription) == [TaskDeleted(old), ListRemoved(CHORES)]
+
+            store.add_list(CHORES)
+            new = store.put(task('new'))
+            store.loads.clear()
+            store.calls.clear()
+            await state.sync()
+
+            assert await pending(subscription) == [ListAdded(CHORES), TaskAdded(new)]
+            assert store.loads == [CHORES.id]
+            assert [list_id for list_id, _ in store.calls] == [ERRANDS.id]
+
+            stored = await state.create(task('more'))
+            assert await pending(subscription) == [TaskAdded(stored)]
+
+    asyncio.run(run())
+
+
+def test_a_list_made_again_between_two_syncs_publishes_only_its_tasks(store: WatchedStore):
+    old = store.put(task('old'))
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            store.remove_list(CHORES.id)
+            store.add_list(CHORES)
+            new = store.put(task('new'))
+            await state.sync()
+
+            assert await pending(subscription) == [TaskDeleted(old), TaskAdded(new)]
+
+    asyncio.run(run())
+
+
+def test_every_list_can_be_removed_and_one_found_later_is_added(store: WatchedStore):
+    chore = store.put(task('held'))
+    errand = store.put(task('milk', ERRANDS.id))
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            store.remove_list(CHORES.id)
+            store.remove_list(ERRANDS.id)
+            await state.sync()
+
+            assert await pending(subscription) == [
+                TaskDeleted(chore),
+                ListRemoved(CHORES),
+                TaskDeleted(errand),
+                ListRemoved(ERRANDS),
+            ]
+            async with state.subscribe() as empty:
+                assert empty.lists == ()
+                assert empty.open_tasks == ()
+
+            store.add_list(GARDEN)
+            await state.sync()
+            assert await pending(subscription) == [ListAdded(GARDEN)]
+
+    asyncio.run(run())
+
+
+def test_a_sync_cancelled_while_it_waits_to_remove_a_list_changes_nothing(store: WatchedStore):
+    held = store.put(task('held'))
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            writing, syncing = await _removal_behind_a_write(store, state, held)
+            _ = syncing.cancel()
+            with pytest.raises(asyncio.CancelledError):
+                await syncing
+            assert await pending(subscription) == []
+            async with state.subscribe() as during:
+                assert during.lists == (CHORES, ERRANDS)
+            store.release_writes()
+            stored = await writing
+
+            async with asyncio.timeout(1):
+                await state.sync()
+            assert await pending(subscription) == [
+                TaskUpdated(held, stored),
+                TaskDeleted(stored),
+                ListRemoved(CHORES),
+            ]
+
+    asyncio.run(run())
+
+
+def test_a_pass_that_removes_a_list_waits_for_the_pass_syncing_tasks(
+    store: WatchedStore, caplog: pytest.LogCaptureFixture
+):
+    held = store.put(task('milk', ERRANDS.id))
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            store.hold()
+            first = asyncio.create_task(state.sync())
+            _ = await store.waiting.wait()
+            store.remove_list(ERRANDS.id)
+            second = asyncio.create_task(state.sync())
+            await asyncio.sleep(0.01)
+
+            store.release()
+            await first
+            await second
+
+            [warning] = _warnings(caplog)
+            assert ERRANDS.id in warning
+            assert await pending(subscription) == [TaskDeleted(held), ListRemoved(ERRANDS)]
+            assert [list_id for list_id, _ in store.calls] == [CHORES.id, ERRANDS.id, CHORES.id]
 
     asyncio.run(run())
 

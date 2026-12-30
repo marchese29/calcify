@@ -4,9 +4,18 @@ import asyncio
 import logging
 from collections.abc import AsyncGenerator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
-from calcify.model.changes import Change, ListAdded, ListUpdated, TaskAdded, TaskChange, TaskDeleted, TaskUpdated
+from calcify.model.changes import (
+    Change,
+    ListAdded,
+    ListRemoved,
+    ListUpdated,
+    TaskAdded,
+    TaskChange,
+    TaskDeleted,
+    TaskUpdated,
+)
 from calcify.model.ports import (
     Conflict,
     DeltaSync,
@@ -32,13 +41,13 @@ def _by_uid(tasks: Iterable[Task]) -> dict[TaskUid, Task]:
 
 
 @dataclass(frozen=True, slots=True)
-class _HeldList:
-    """A list as of the store's latest result for it, and the writes accepted since."""
+class _ListTasks:
+    """A list's tasks as of the store's latest result for it, and the writes accepted since."""
 
     tasks: Mapping[TaskUid, Task]
     token: SyncToken
 
-    def after(self, result: FullSync | DeltaSync) -> '_HeldList':
+    def after(self, result: FullSync | DeltaSync) -> '_ListTasks':
         match result:
             case FullSync():
                 tasks = _by_uid(result.tasks)
@@ -46,12 +55,22 @@ class _HeldList:
                 removed = set(result.removed)
                 kept = {uid: task for uid, task in self.tasks.items() if uid not in removed}
                 tasks = kept | _by_uid(result.upserted)
-        return _HeldList(tasks, result.token)
+        return _ListTasks(tasks, result.token)
 
 
-async def _load(store: WritableTaskStore, list_id: ListId) -> _HeldList:
+@dataclass(slots=True)
+class _ListRecord:
+    """What the copy keeps for one list."""
+
+    task_list: TaskList
+    held: _ListTasks
+    # Held by a write, by a sync of the list and by its removal, so that no two overlap.
+    lock: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+
+async def _load(store: WritableTaskStore, list_id: ListId) -> _ListTasks:
     full = await store.load(list_id)
-    return _HeldList(_by_uid(full.tasks), full.token)
+    return _ListTasks(_by_uid(full.tasks), full.token)
 
 
 def _changes(before: Mapping[TaskUid, Task], after: Mapping[TaskUid, Task]) -> list[TaskChange]:
@@ -79,34 +98,33 @@ class State:
     Get one from ``load_state``, so that it is never partly loaded.
     """
 
-    def __init__(self, store: WritableTaskStore, held: Mapping[TaskList, _HeldList]):
+    def __init__(self, store: WritableTaskStore, held: Mapping[TaskList, _ListTasks]):
         self._store = store
-        self._lists: dict[ListId, TaskList] = {task_list.id: task_list for task_list in held}
+        self._records: dict[ListId, _ListRecord] = {
+            task_list.id: _ListRecord(task_list, held_list) for task_list, held_list in held.items()
+        }
         """The held lists, in the order subscribers are given them."""
-        self._held: dict[ListId, _HeldList] = {task_list.id: held_list for task_list, held_list in held.items()}
         self._subscribers: set[Changes] = set()
-        # Held by a write and by a sync of the list, so that the two never overlap.
-        self._locks: dict[ListId, asyncio.Lock] = {list_id: asyncio.Lock() for list_id in self._held}
-        # Held for a whole pass of `sync`, so that only one at a time adds lists or walks them.
+        # Held for a whole pass of `sync`, so that only one at a time adds, removes or walks the lists.
         self._pass_lock = asyncio.Lock()
 
     async def sync(self):
         """Look up the task lists, bring every list up to date, and publish what changed.
 
-        A lookup that fails is logged and the lists are kept. A new list is loaded, and left out until it can be. A list
-        the store can't sync is logged and keeps what it had. A pass that is running is waited for, and so is a list
-        that is being written.
+        A lookup that fails is logged and the lists are kept. A list the lookup no longer gives is removed. A new list
+        is loaded, and left out until it can be. A list the store can't sync is logged and keeps what it had. A pass
+        that is running is waited for, and so is a list that is being written.
         """
         async with self._pass_lock:
             added = await self._follow_lists()
-            for list_id, lock in self._locks.items():
+            for list_id, record in self._records.items():
                 if list_id not in added:
-                    async with lock:
+                    async with record.lock:
                         await self._sync_list_or_log(list_id)
 
     async def create(self, task: Task) -> Task:
         """Store a new task. A ``Conflict`` is passed on without a sync: the next poll brings the task in."""
-        async with self._lock(task.list_id):
+        async with self._locked(task.list_id):
             stored = await self._store.create(task)
             self._apply(task.list_id, upserted=(stored,))
             return stored
@@ -121,7 +139,7 @@ class State:
         refusal: the third refusal is a ``Conflict``, a task that is gone after a sync is ``NotFound``, and a sync that
         fails raises its ``StoreError``.
         """
-        async with self._lock(list_id):
+        async with self._locked(list_id):
             if if_match is None:
                 return await self._reapply(list_id, uid, change)
             held = self._held_at(list_id, uid, if_match)
@@ -135,7 +153,7 @@ class State:
 
     async def delete(self, list_id: ListId, uid: TaskUid, *, if_match: ETag):
         """Delete the task, if the copy holds it at ``if_match`` and it is open."""
-        async with self._lock(list_id):
+        async with self._locked(list_id):
             held = self._held_at(list_id, uid, if_match)
             if not held.is_open:
                 raise WrongStatus(f'task {uid!r} is not open')
@@ -147,22 +165,31 @@ class State:
     async def subscribe(self) -> AsyncGenerator[Subscription]:
         # No `await` up to the `yield`, so the three parts are of one moment.
         changes = Changes()
-        open_tasks = tuple(task for held in self._held.values() for task in held.tasks.values() if task.is_open)
+        lists = tuple(record.task_list for record in self._records.values())
+        open_tasks = tuple(
+            task for record in self._records.values() for task in record.held.tasks.values() if task.is_open
+        )
         self._subscribers.add(changes)
         try:
-            yield Subscription(tuple(self._lists.values()), open_tasks, changes)
+            yield Subscription(lists, open_tasks, changes)
         finally:
             self._subscribers.remove(changes)
             changes.end()
 
-    def _lock(self, list_id: ListId) -> asyncio.Lock:
-        """The lock of a list the copy holds."""
-        if (lock := self._locks.get(list_id)) is None:
-            raise NotFound(f'there is no task list {list_id!r}')
-        return lock
+    @asynccontextmanager
+    async def _locked(self, list_id: ListId) -> AsyncGenerator[None]:
+        """Take the lock of a list the copy holds. ``NotFound`` if it is not held once the lock is taken."""
+        missing = f'there is no task list {list_id!r}'
+        if (record := self._records.get(list_id)) is None:
+            raise NotFound(missing)
+        async with record.lock:
+            # The list may have been removed during the wait.
+            if self._records.get(list_id) is not record:
+                raise NotFound(missing)
+            yield
 
     def _held_task(self, list_id: ListId, uid: TaskUid) -> Task:
-        if (task := self._held[list_id].tasks.get(uid)) is None:
+        if (task := self._records[list_id].held.tasks.get(uid)) is None:
             raise NotFound(f'there is no task {uid!r} in list {list_id!r}')
         return task
 
@@ -191,25 +218,28 @@ class State:
         raise Conflict(f'task {uid!r} was refused {_ATTEMPTS} times')
 
     async def _follow_lists(self) -> set[ListId]:
-        """Publish renamed lists, then load and publish new ones, and return the new ones.
+        """Publish removed lists, then renamed ones, then load and publish new ones, and return the new ones.
 
-        The caller holds the pass lock. A list the store no longer gives stays held.
+        The caller holds the pass lock.
         """
         try:
             found = await self._store.lists()
         except StoreError as error:
             _log.warning('could not look up the task lists: %s', error)
             return set()
+        given = {task_list.id for task_list in found}
+        for list_id in [list_id for list_id in self._records if list_id not in given]:
+            await self._remove_list(list_id)
         renamed: list[Change] = []
         for task_list in found:
-            if (before := self._lists.get(task_list.id)) is not None and before != task_list:
-                self._lists[task_list.id] = task_list
-                renamed.append(ListUpdated(before, task_list))
+            if (record := self._records.get(task_list.id)) is not None and record.task_list != task_list:
+                renamed.append(ListUpdated(record.task_list, task_list))
+                record.task_list = task_list
         self._order_lists(found)
         self._publish(renamed)
         added: set[ListId] = set()
         for task_list in found:
-            if task_list.id in self._lists:
+            if task_list.id in self._records:
                 continue
             try:
                 held = await _load(self._store, task_list.id)
@@ -217,23 +247,29 @@ class State:
                 _log.warning('could not load list %r: %s', task_list.id, error)
                 continue
             # No `await` from here, so that a subscriber sees all of the new list or none of it.
-            self._lists[task_list.id] = task_list
+            self._records[task_list.id] = _ListRecord(task_list, held)
             self._order_lists(found)
-            self._held[task_list.id] = held
-            self._locks[task_list.id] = asyncio.Lock()
             self._publish((ListAdded(task_list), *_changes({}, held.tasks)))
             added.add(task_list.id)
         return added
 
+    async def _remove_list(self, list_id: ListId):
+        """Drop a list and publish its tasks as deleted, once no write holds it."""
+        record = self._records[list_id]
+        async with record.lock:
+            # No `await` from here, so that a subscriber sees all of the list or none of it.
+            del self._records[list_id]
+            self._publish((*_changes(record.held.tasks, {}), ListRemoved(record.task_list)))
+
     def _order_lists(self, found: Sequence[TaskList]):
-        """Order the held lists as the store gave them, with those it did not give last."""
-        given = [task_list.id for task_list in found if task_list.id in self._lists]
-        # A dict keeps the first place of a repeated key, so this appends only the lists that were not given.
-        self._lists = {list_id: self._lists[list_id] for list_id in (*given, *self._lists)}
+        """Order the held lists as the store gave them. Every held list must be among them."""
+        self._records = {
+            task_list.id: self._records[task_list.id] for task_list in found if task_list.id in self._records
+        }
 
     async def _sync_list(self, list_id: ListId):
         """Sync one list and publish what changed. A ``StoreError`` propagates. The caller holds the list's lock."""
-        held = self._held[list_id]
+        held = self._records[list_id].held
         result = await self._store.sync(list_id, held.token)
         self._replace(list_id, held.after(result))
 
@@ -255,13 +291,14 @@ class State:
 
     def _apply(self, list_id: ListId, *, upserted: tuple[Task, ...] = (), removed: tuple[TaskUid, ...] = ()):
         """Apply an accepted write to the copy and publish it. The list keeps its sync token."""
-        held = self._held[list_id]
+        held = self._records[list_id].held
         self._replace(list_id, held.after(DeltaSync(upserted, removed, held.token)))
 
-    def _replace(self, list_id: ListId, held: _HeldList):
+    def _replace(self, list_id: ListId, held: _ListTasks):
         """Hold the new list and publish the difference. Not async, so that no subscriber sees one without the other."""
-        changes = _changes(self._held[list_id].tasks, held.tasks)
-        self._held[list_id] = held
+        record = self._records[list_id]
+        changes = _changes(record.held.tasks, held.tasks)
+        record.held = held
         self._publish(changes)
 
     def _publish(self, changes: Sequence[Change]):
@@ -272,7 +309,7 @@ class State:
 
 async def load_state(store: WritableTaskStore) -> State:
     """Load every list. Raises ``StoreError`` if any of it can't be loaded."""
-    held: dict[TaskList, _HeldList] = {}
+    held: dict[TaskList, _ListTasks] = {}
     for task_list in await store.lists():
         held[task_list] = await _load(store, task_list.id)
     return State(store, held)

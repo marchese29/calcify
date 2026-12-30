@@ -76,6 +76,7 @@ class _ConfigFile(_Table):
     timezone: Annotated[str, AfterValidator(_known_zone)]
     caldav: _CalDavTable
     oidc: _OidcTable
+    admin: Annotated[str, Field(pattern=r'^[a-z0-9-]+$')] | None = None
 
     def to_config(self) -> Config:
         return Config(
@@ -94,6 +95,7 @@ class _ConfigFile(_Table):
                 client_id=self.oidc.client_id,
                 client_secret=self.oidc.client_secret,
             ),
+            admin=self.admin,
         )
 
 

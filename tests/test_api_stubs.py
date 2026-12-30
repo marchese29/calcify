@@ -10,6 +10,7 @@ from typing import Any
 import pytest
 from fastapi.testclient import TestClient
 
+from calcify.app import app
 from tests.support.api import operations
 
 ETAG = '"etag-1"'
@@ -32,6 +33,7 @@ class Case:
 
 TASK = '/lists/{list_id}/tasks/{uid}'
 TEMPLATE = '/templates/{template_id}'
+MEMBER = '/members/{member_id}'
 
 CASES = [
     # Tasks
@@ -50,6 +52,7 @@ CASES = [
     ),
     Case('DELETE', TASK, '/lists/home/tasks/abc-123', headers={'If-Match': ETAG}),
     Case('POST', f'{TASK}/complete', '/lists/home/tasks/abc-123/complete'),
+    Case('POST', f'{TASK}/reopen', '/lists/home/tasks/abc-123/reopen', headers={'If-Match': ETAG}),
     Case(
         'POST',
         f'{TASK}/postpone',
@@ -96,6 +99,10 @@ CASES = [
     ),
     Case('DELETE', TEMPLATE, '/templates/water-plants'),
     Case('POST', f'{TEMPLATE}/instances', '/templates/water-plants/instances', json={'assignee': 'dan'}),
+    # Members
+    Case('GET', '/members', '/members'),
+    Case('PATCH', MEMBER, '/members/sam', json={'name': 'Sam'}),
+    Case('DELETE', MEMBER, '/members/sam'),
 ]
 
 # Routes that are implemented and so are not stubs.
@@ -118,3 +125,50 @@ def test_handler_is_not_implemented(signed_in: TestClient, case: Case):
 def test_every_route_has_a_case():
     covered = {(c.method, c.route) for c in CASES}
     assert operations() - IMPLEMENTED == covered
+
+
+@pytest.mark.parametrize('case', CASES, ids=[c.id for c in CASES])
+def test_a_stub_needs_a_session(case: Case):
+    response = TestClient(app).request(case.method, case.path, json=case.json, headers=case.headers)
+
+    assert response.status_code == 401
+
+
+def _ref(name: str) -> dict[str, str]:
+    return {'$ref': f'#/components/schemas/{name}'}
+
+
+def _body(content: dict[str, Any]) -> Any:
+    """The schema of a JSON body, without the title FastAPI makes up for it."""
+    schema = content['content']['application/json']['schema']
+    return {key: value for key, value in schema.items() if key != 'title'}
+
+
+@pytest.mark.parametrize(
+    ('method', 'route', 'headers', 'request_body', 'success', 'response_body'),
+    [
+        ('post', f'{TASK}/reopen', ['if-match'], None, '200', _ref('WriteResult')),
+        ('get', '/members', [], None, '200', {'type': 'array', 'items': _ref('Member')}),
+        ('patch', MEMBER, [], _ref('MemberPatch'), '200', _ref('Member')),
+        ('delete', MEMBER, [], None, '204', None),
+    ],
+)
+def test_a_route_has_its_shapes(
+    method: str,
+    route: str,
+    headers: list[str],
+    request_body: dict[str, str] | None,
+    success: str,
+    response_body: dict[str, object] | None,
+):
+    operation = app.openapi()['paths'][route][method]
+
+    assert [p['name'] for p in operation.get('parameters', []) if p['in'] == 'header'] == headers
+    assert (_body(operation['requestBody']) if 'requestBody' in operation else None) == request_body
+    response = operation['responses'][success]
+    assert (_body(response) if 'content' in response else None) == response_body
+
+
+@pytest.mark.parametrize('body', [{}, {'name': ''}, {'name': 'Sam', 'id': 'sam'}])
+def test_a_rename_takes_only_a_name(signed_in: TestClient, body: dict[str, str]):
+    assert signed_in.patch('/members/sam', json=body).status_code == 422

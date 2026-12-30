@@ -9,14 +9,29 @@ import pytest
 from calcify.api import schemas
 from calcify.api.wire import (
     Event,
+    ListRemovedEvent,
+    ListUpsertedEvent,
+    MemberRemovedEvent,
+    MemberUpsertedEvent,
     TaskRemovedEvent,
     TaskUpsertedEvent,
     change_event,
     encode,
     snapshot_event,
+    wire_list,
+    wire_member,
     wire_task,
 )
-from calcify.model.changes import TaskAdded, TaskChange, TaskDeleted, TaskUpdated
+from calcify.model.changes import (
+    ListAdded,
+    ListChange,
+    ListRemoved,
+    ListUpdated,
+    TaskAdded,
+    TaskChange,
+    TaskDeleted,
+    TaskUpdated,
+)
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import Alarm, Member, Task, TaskList, TaskRemovedReason, TaskStatus
 
@@ -168,6 +183,32 @@ def test_an_empty_snapshot_has_every_key():
 )
 def test_a_task_event_is_named_on_its_event_line(event: Event, name: str):
     assert encode(event).startswith(f'event: {name}\n'.encode())
+
+
+@pytest.mark.parametrize(
+    ('event', 'name', 'data'),
+    [
+        (MemberUpsertedEvent(wire_member(Member('dan', 'Dan'))), 'member.upserted', {'id': 'dan', 'name': 'Dan'}),
+        (MemberRemovedEvent(wire_member(Member('dan', 'Dan'))), 'member.removed', {'id': 'dan', 'name': 'Dan'}),
+        (ListUpsertedEvent(wire_list(TaskList('home', 'Home'))), 'list.upserted', {'id': 'home', 'name': 'Home'}),
+        (ListRemovedEvent(wire_list(TaskList('home', 'Home'))), 'list.removed', {'id': 'home', 'name': 'Home'}),
+    ],
+)
+def test_a_member_or_list_event_has_its_name_and_data(event: Event, name: str, data: dict[str, str]):
+    assert encode(event).startswith(f'event: {name}\n'.encode())
+    assert _data(event) == data
+
+
+@pytest.mark.parametrize(
+    'change',
+    [
+        ListAdded(TaskList('home', 'Home')),
+        ListUpdated(TaskList('home', 'Home'), TaskList('home', 'House')),
+        ListRemoved(TaskList('home', 'Home')),
+    ],
+)
+def test_a_list_change_gives_no_event_yet(change: ListChange):
+    assert change_event(change) is None
 
 
 def test_line_breaks_in_text_stay_inside_the_one_data_line():

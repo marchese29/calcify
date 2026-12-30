@@ -5,8 +5,8 @@ stored as ordinary CalDAV tasks (VTODO), so any reminders client still works on
 them, including Apple Reminders and Siri on an iPhone. calcify adds the features
 those clients don't have.
 
-Status: scaffold. Every API route from the design doc exists with typed request
-and response bodies. All but `GET /auth/login` and the OIDC callback need a
+Status: scaffold. Every API route from the design doc, and the member routes,
+exists with typed request and response bodies. All but `GET /auth/login` and the OIDC callback need a
 session. Sign-in through OpenID Connect, `GET /me`, `POST /auth/logout` and the
 `GET /events` stream are implemented; the other handlers raise
 `NotImplementedError`. At startup calcify loads every task list before it listens,
@@ -21,6 +21,7 @@ Every key without a default is required, and an unknown key is an error.
 database = "/var/lib/calcify/calcify.db"  # its directory must exist
 public_url = "http://localhost:8000"      # the redirect URI is this + /auth/oidc/callback
 timezone = "America/Los_Angeles"          # for times other clients write without a zone
+admin = "dana"                            # the admin's member id; default none
 
 [caldav]
 url = "https://dav.example/"

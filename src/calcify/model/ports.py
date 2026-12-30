@@ -1,12 +1,12 @@
 """The seams between modules, so each can be built against fakes of the others."""
 
-from collections.abc import AsyncIterator, Sequence
+from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from typing import Protocol
 
-from calcify.model.changes import TaskChange
-from calcify.model.tasks import ListId, Task, TaskList, TaskUid
+from calcify.model.changes import Change
+from calcify.model.tasks import ETag, ListId, Task, TaskList, TaskUid
 
 type SyncToken = str
 """Opaque outside the store. Valid only for the store instance that issued it, so never saved across restarts."""
@@ -17,6 +17,22 @@ class StoreError(Exception):
 
     The local copy keeps what it had, and the next poll tries again.
     """
+
+
+class Conflict(Exception):
+    """The task is not at the ETag the write was made against."""
+
+
+class NotFound(Exception):
+    """No such task list, or no such task in it."""
+
+
+class WrongStatus(Exception):
+    """The task's status does not allow the change, such as editing a finished task."""
+
+
+class UnwritableTask(ValueError):
+    """The task has values that can't be stored."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -60,6 +76,24 @@ class TaskStore(Protocol):
         ...
 
 
+class WritableTaskStore(TaskStore, Protocol):
+    """Implemented by calcify.store and by the in-memory fake. Used by calcify.state."""
+
+    async def create(self, task: Task) -> Task: ...
+    async def update(self, task: Task) -> Task: ...
+    async def delete(self, task: Task) -> None: ...
+
+
+class TaskWriter(Protocol):
+    """Implemented by calcify.state. Used by calcify.api, and by the reactor from phase 3."""
+
+    async def create(self, task: Task) -> Task: ...
+    async def change(
+        self, list_id: ListId, uid: TaskUid, change: Callable[[Task], Task], *, if_match: ETag | None
+    ) -> Task: ...
+    async def delete(self, list_id: ListId, uid: TaskUid, *, if_match: ETag) -> None: ...
+
+
 @dataclass(frozen=True, slots=True)
 class Subscription:
     """``lists``, ``open_tasks`` and ``changes`` are taken at one moment: no change is missed or repeated between them.
@@ -69,7 +103,7 @@ class Subscription:
 
     lists: tuple[TaskList, ...]
     open_tasks: tuple[Task, ...]
-    changes: AsyncIterator[TaskChange]
+    changes: AsyncIterator[Change]
 
 
 class TaskFeed(Protocol):

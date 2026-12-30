@@ -21,6 +21,7 @@ from calcify.codec.times import (
     write_utc,
 )
 from calcify.model.duration import CalendarDuration
+from calcify.model.ports import UnwritableTask
 from calcify.model.tasks import DueDate, Task
 
 _PRODID = '-//calcify//calcify//EN'
@@ -29,10 +30,6 @@ _PRODID = '-//calcify//calcify//EN'
 _TEXT_CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
 _CONTROL = re.compile(r'[\x00-\x1f\x7f]')
 _NOT_IN_A_CALCIFY_VALUE = re.compile(r'[,;\x00-\x1f\x7f]')
-
-
-class UnwritableTask(ValueError):
-    """The task holds a value that can't be written validly, or would not read back."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -4,7 +4,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from calcify.model.tasks import ListId
+from calcify.model.tasks import ListId, MemberId
 
 
 @dataclass(frozen=True, slots=True)
@@ -33,3 +33,5 @@ class Config:
     """For times other clients write without a zone."""
     caldav: CalDavConfig
     oidc: OidcConfig
+    admin: MemberId | None = None
+    """The member who may manage members. ``None`` means nobody."""

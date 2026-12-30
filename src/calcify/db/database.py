@@ -1,4 +1,4 @@
-"""Members and their sessions."""
+"""Members, their sessions, and templates."""
 
 import hashlib
 import itertools
@@ -12,7 +12,9 @@ from pathlib import Path
 
 from calcify.db.identity import Identity, base_member_id, member_name
 from calcify.db.schema import open_database, transaction
-from calcify.model.tasks import Member, MemberId
+from calcify.db.template_encoding import decode_template, encode_template
+from calcify.model.tasks import Member, MemberId, TemplateId
+from calcify.model.templates import Template
 
 SESSION_LIFETIME = timedelta(days=90)
 """Counted from sign-in. Using a session doesn't extend it."""
@@ -30,6 +32,10 @@ class SignIn:
 
 class NoSuchMember(LookupError):
     """The id names no current member."""
+
+
+class NoSuchTemplate(LookupError):
+    """The id names no template."""
 
 
 def _hash(token: str) -> bytes:
@@ -129,3 +135,42 @@ class Database:
                 raise NoSuchMember(member_id)
             _ = self._connection.execute('DELETE FROM sessions WHERE member_id = ?', (member_id,))
         return Member(*rows[0])
+
+    def templates(self) -> tuple[Template, ...]:
+        """Ordered by id."""
+        with self._lock:
+            rows = self._connection.execute('SELECT id, definition FROM templates ORDER BY id').fetchall()
+        return tuple(decode_template(*row) for row in rows)
+
+    def template(self, template_id: TemplateId) -> Template | None:
+        with self._lock:
+            row = self._connection.execute(
+                'SELECT id, definition FROM templates WHERE id = ?', (template_id,)
+            ).fetchone()
+        return decode_template(*row) if row else None
+
+    def add_template(self, template: Template):
+        """The id must be new."""
+        with self._lock:
+            _ = self._connection.execute(
+                'INSERT INTO templates (id, definition) VALUES (?, ?)', (template.id, encode_template(template))
+            )
+
+    def replace_template(self, template: Template):
+        """Replaces the one with the same id. Raises ``NoSuchTemplate``."""
+        with self._lock:
+            replaced = self._connection.execute(
+                'UPDATE templates SET definition = ? WHERE id = ?', (encode_template(template), template.id)
+            ).rowcount
+        if not replaced:
+            raise NoSuchTemplate(template.id)
+
+    def remove_template(self, template_id: TemplateId) -> Template:
+        """Returns the template as it was, leaving one that can't be read in place. Raises ``NoSuchTemplate``."""
+        with self._lock, transaction(self._connection):
+            rows = self._connection.execute(
+                'DELETE FROM templates WHERE id = ? RETURNING id, definition', (template_id,)
+            ).fetchall()
+            if not rows:
+                raise NoSuchTemplate(template_id)
+            return decode_template(*rows[0])

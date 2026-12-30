@@ -8,18 +8,27 @@ Stories of epic `calcify-84c.5`. This file ranks below the design, the
 
 ## Deferred
 
-- `State` in `src/calcify/state/local_copy.py` keeps what it holds about a
-  list in three dicts with one key set: `_lists`, `_held` and `_locks`.
-  `_follow_lists` adds to all three in its no-`await` section, and
-  `_order_lists` rebuilds `_lists` to keep the order of choice 9. One record
-  per list (its `TaskList`, its tasks and token, its lock) would make adding
-  or removing a list one dict operation. It is left to S3, which takes a list
-  out of all three and so settles the record's shape. S2 only adds, under
-  the pass lock, and the reshaping touches every write path in `State`.
+- The known limit of choice 2 of the epic plan is tracked by a bead and not
+  fixed in this epic: a task list deleted and made again at the same URL
+  between two syncs keeps its old tasks on Stalwart. The bead is a P3 bug
+  with label `lane:storage`, found from `calcify-84c.5`, and is not a child
+  of the phase epic. A fix needs something that tells the two calendars
+  apart, which neither test server is known to give.
   (decided by triage, 2026-12-30)
 
 ## Rework agreed
 
+- `State` in `src/calcify/state/local_copy.py` keeps one `_ListRecord` per
+  list in `_records`: its `TaskList`, its tasks and sync token, and its lock.
+  Adding or removing a list is one dict operation, and `_order_lists`
+  rebuilds `_records` to keep the order of choice 9. Done by
+  `calcify-84c.5.3`; it replaces the three dicts `_lists`, `_held` and
+  `_locks`.
+  (decided by triage, 2026-12-30)
+- In `src/calcify/state/local_copy.py` the list as a whole is `_ListRecord`,
+  and its tasks as of a sync token are `_ListTasks`, held in the record's
+  `held` field. "Held list" in a docstring means the record.
+  (decided by triage, 2026-12-30)
 - `State._publish` takes `Sequence[Change]`, not `Iterable[Change]`: it walks
   the changes once per subscriber, which a generator would not survive.
   (decided by triage, 2026-12-30)

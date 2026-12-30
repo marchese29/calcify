@@ -12,21 +12,9 @@ import pytest
 
 from calcify.db import Database, Identity
 from calcify.model.tasks import Member
+from tests.support.clock import Clock
 
 DAY = timedelta(days=1).total_seconds()
-
-
-class Clock:
-    def __init__(self):
-        self.now = 1_800_000_000.0
-
-    def __call__(self) -> float:
-        return self.now
-
-
-@pytest.fixture
-def clock() -> Clock:
-    return Clock()
 
 
 @pytest.fixture

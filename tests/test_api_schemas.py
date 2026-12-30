@@ -1,12 +1,10 @@
 from fastapi import status
 from fastapi.testclient import TestClient
 
-from calcify.app import app
 
-
-def test_due_time_without_a_timezone_is_rejected():
+def test_due_time_without_a_timezone_is_rejected(signed_in: TestClient):
     # Not midnight, which Pydantic would read as a plain date.
-    response = TestClient(app).patch(
+    response = signed_in.patch(
         '/lists/home/tasks/abc-123', json={'due': '2026-12-31T09:00:00'}, headers={'If-Match': '"etag-1"'}
     )
 

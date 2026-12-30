@@ -1,11 +1,20 @@
-"""The HTTP API (design doc section 7). Every handler is a typed stub for now."""
+"""The HTTP API (design doc section 7). Handlers that aren't implemented yet are typed stubs."""
 
-from fastapi import APIRouter
+from fastapi import APIRouter, Depends
 
 from calcify.api import auth, events, tasks, templates
+from calcify.api.context import Context, attach
+from calcify.api.session import require_member
+
+__all__ = ['Context', 'attach', 'router']
+
+# Every route on a router included here needs a session.
+_signed_in = APIRouter(dependencies=[Depends(require_member)])
+_signed_in.include_router(events.router)
+_signed_in.include_router(tasks.router)
+_signed_in.include_router(templates.router)
+_signed_in.include_router(auth.router)
 
 router = APIRouter()
-router.include_router(events.router)
-router.include_router(tasks.router)
-router.include_router(templates.router)
-router.include_router(auth.router)
+router.include_router(_signed_in)
+router.include_router(auth.sign_in_router)

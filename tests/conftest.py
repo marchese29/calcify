@@ -11,6 +11,7 @@ from starlette.datastructures import State
 from calcify.api import Context, attach
 from calcify.app import app
 from calcify.db import Database
+from calcify.model.config import OidcConfig
 from tests.support.api import session_cookie, sign_in
 from tests.support.clock import Clock
 
@@ -30,7 +31,8 @@ def attached(tmp_path: Path, clock: Clock, public_url: str, monkeypatch: pytest.
     """Attaches to the app for one test. ``app`` is shared, so its state is put back afterwards."""
     monkeypatch.setattr(app, 'state', State())
     with closing(Database(tmp_path / 'calcify.db', clock=clock)) as database:
-        context = Context(database, public_url)
+        # No provider listens there. A test that signs in attaches its own.
+        context = Context(database, public_url, OidcConfig('http://127.0.0.1:1', 'calcify', 'test-client-secret'))
         attach(app, context)
         yield context
 

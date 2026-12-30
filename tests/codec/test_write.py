@@ -115,6 +115,107 @@ def test_status_can_be_changed(status: TaskStatus):
     assert read(saved) == task
 
 
+DONE_AT = datetime(2026, 12, 5, 12, tzinfo=UTC)
+DONE = ('STATUS:COMPLETED', 'COMPLETED:20261205T120000Z', 'PERCENT-COMPLETE:100')
+COMPLETE: dict[str, Any] = {'status': TaskStatus.COMPLETED, 'completed': DONE_AT}
+
+
+@pytest.mark.parametrize(
+    ('before', 'fields', 'status_lines'),
+    [
+        pytest.param(
+            DONE,
+            {'status': TaskStatus.NEEDS_ACTION, 'completed': None},
+            ['STATUS:NEEDS-ACTION'],
+            id='reopened',
+        ),
+        pytest.param(
+            ('PERCENT-COMPLETE:50',),
+            COMPLETE,
+            ['STATUS:COMPLETED', 'COMPLETED:20261205T120000Z'],
+            id='completed',
+        ),
+        pytest.param(
+            ('STATUS:IN-PROCESS', 'PERCENT-COMPLETE:50'),
+            COMPLETE,
+            ['STATUS:COMPLETED', 'COMPLETED:20261205T120000Z'],
+            id='in process, completed',
+        ),
+        pytest.param(
+            ('STATUS:NEEDS-ACTION', 'PERCENT-COMPLETE:50'),
+            {'status': TaskStatus.CANCELLED},
+            ['STATUS:CANCELLED'],
+            id='cancelled',
+        ),
+    ],
+)
+def test_a_new_status_removes_percent_complete(
+    before: tuple[str, ...], fields: dict[str, Any], status_lines: list[str]
+):
+    ics = vtodo('SUMMARY:x', 'X-APPLE-SORT-ORDER:7', *before, 'DTSTAMP:20261201T120000Z')
+
+    saved = change(ics, **fields)
+
+    def others(text: str) -> list[str]:
+        rewritten = ('STATUS:', 'COMPLETED:', 'PERCENT-COMPLETE:', 'DTSTAMP:', 'LAST-MODIFIED:')
+        return [line for line in lines(text) if not line.startswith(rewritten)]
+
+    assert not named(saved, 'PERCENT-COMPLETE')
+    assert named(saved, 'STATUS') + named(saved, 'COMPLETED') == status_lines
+    assert others(saved) == others(ics)
+
+
+@pytest.mark.parametrize(
+    ('before', 'fields'),
+    [
+        pytest.param(('PERCENT-COMPLETE;X-A=b:50',), {'summary': 'New'}, id='open, new summary'),
+        pytest.param(DONE, {'summary': 'New'}, id='completed, new summary'),
+        # STATUS is written here, though the status stays as it was
+        pytest.param(('PERCENT-COMPLETE:50',), {'completed': DONE_AT}, id='open, completion time added'),
+    ],
+)
+def test_percent_complete_is_kept_when_the_status_stays(before: tuple[str, ...], fields: dict[str, Any]):
+    ics = vtodo(*before)
+
+    saved = change(ics, **fields)
+
+    assert named(saved, 'PERCENT-COMPLETE') == named(ics, 'PERCENT-COMPLETE')
+
+
+def test_saving_as_read_keeps_percent_complete():
+    ics = vtodo(*DONE)
+
+    assert save(ics, read(ics)) == ics
+
+
+def test_a_new_status_without_percent_complete_changes_only_what_it_writes():
+    saved = change(vtodo('SUMMARY:x'), **COMPLETE)
+
+    written = (*stamped('DTSTAMP', 'LAST-MODIFIED'), 'STATUS:COMPLETED', 'COMPLETED:20261205T120000Z')
+    assert saved == vtodo('SUMMARY:x', *written)
+
+
+def test_percent_complete_outside_the_tasks_own_lines_is_kept():
+    ics = calendar(
+        'BEGIN:VTODO',
+        'UID:abc',
+        'PERCENT-COMPLETE:50',
+        'BEGIN:VALARM',
+        'PERCENT-COMPLETE:25',
+        'END:VALARM',
+        'END:VTODO',
+        'BEGIN:VTODO',
+        'UID:abc',
+        'RECURRENCE-ID:20261205T120000Z',
+        'PERCENT-COMPLETE:75',
+        'END:VTODO',
+    )
+
+    saved = change(ics, **COMPLETE)
+
+    assert named(saved, 'PERCENT-COMPLETE') == ['PERCENT-COMPLETE:25', 'PERCENT-COMPLETE:75']
+
+
 @pytest.mark.parametrize('line_break', ['\r\n', '\n', '\r'])
 def test_a_line_break_in_text_starts_no_content_line(line_break: str):
     text = f'one{line_break}STATUS:CANCELLED'

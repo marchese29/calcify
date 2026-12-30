@@ -1,11 +1,21 @@
-"""The in-memory `TaskStore` that other tests build against."""
+"""The in-memory `WritableTaskStore` that other tests build against."""
 
 import asyncio
-from collections.abc import Callable
+from collections.abc import Callable, Coroutine
+from dataclasses import replace
 
 import pytest
 
-from calcify.model.ports import DeltaSync, FullSync, StoreError, SyncToken, TaskStore
+from calcify.model.ports import (
+    Conflict,
+    DeltaSync,
+    FullSync,
+    NotFound,
+    StoreError,
+    SyncToken,
+    TaskStore,
+    WritableTaskStore,
+)
 from calcify.model.tasks import ListId, Task, TaskList, TaskStatus
 from tests.support.task_store import InMemoryTaskStore
 
@@ -186,3 +196,180 @@ def test_an_unknown_list_raises(store: InMemoryTaskStore):
     for call in (store.load('nope'), store.sync('nope', token)):
         with pytest.raises(StoreError):
             _ = asyncio.run(call)
+
+
+def _create(store: WritableTaskStore, task: Task) -> Task:
+    return asyncio.run(store.create(task))
+
+
+def _update(store: WritableTaskStore, task: Task) -> Task:
+    return asyncio.run(store.update(task))
+
+
+def _delete(store: WritableTaskStore, task: Task):
+    asyncio.run(store.delete(task))
+
+
+def _writes(store: WritableTaskStore, task: Task) -> tuple[Coroutine[object, object, object], ...]:
+    return store.create(task), store.update(task), store.delete(task)
+
+
+def test_it_is_a_writable_store(store: InMemoryTaskStore):
+    writable: WritableTaskStore = store
+
+    assert asyncio.run(writable.lists()) == (CHORES, ERRANDS)
+
+
+def test_create_stores_the_task_with_a_new_etag(store: InMemoryTaskStore):
+    given = replace(_task('a'), etag='"given"')
+
+    created = _create(store, given)
+
+    assert created.etag not in ('', given.etag)
+    assert created == replace(given, etag=created.etag)
+    assert _load(store).tasks == (created,)
+
+
+def test_create_of_a_held_uid_is_a_conflict(store: InMemoryTaskStore):
+    stored = store.put(_task('a'))
+
+    with pytest.raises(Conflict):
+        _ = _create(store, _task('a', 'Another'))
+
+    assert _load(store).tasks == (stored,)
+
+
+def test_create_ignores_the_given_etag():
+    created = [_create(InMemoryTaskStore([CHORES]), replace(_task('a'), etag=etag)) for etag in ('', '"1"', 'nonsense')]
+
+    assert created == [created[0]] * 3
+
+
+def test_update_at_the_held_etag_stores_the_task(store: InMemoryTaskStore):
+    stored = store.put(_task('a'))
+
+    updated = _update(store, replace(stored, summary='Water the ferns'))
+
+    assert updated.etag != stored.etag
+    assert updated == replace(stored, summary='Water the ferns', etag=updated.etag)
+    assert _load(store).tasks == (updated,)
+
+
+def test_update_at_a_stale_etag_or_of_an_unheld_task_is_a_conflict(store: InMemoryTaskStore):
+    stale = store.put(_task('a'))
+    held = store.put(_task('a', 'Edited elsewhere'))
+
+    for task in (replace(stale, summary='Mine'), replace(held, uid='unknown')):
+        with pytest.raises(Conflict):
+            _ = _update(store, task)
+
+    assert _load(store).tasks == (held,)
+
+
+def test_delete_at_the_held_etag_removes_the_task(store: InMemoryTaskStore):
+    stored = store.put(_task('a'))
+
+    _delete(store, stored)
+
+    assert _load(store).tasks == ()
+
+
+def test_delete_at_a_stale_etag_or_of_a_removed_task_is_a_conflict(store: InMemoryTaskStore):
+    stale = store.put(_task('a'))
+    held = store.put(_task('a', 'Edited elsewhere'))
+    removed = store.put(_task('removed'))
+    store.remove(CHORES.id, removed.uid)
+
+    for task in (stale, removed):
+        with pytest.raises(Conflict):
+            _delete(store, task)
+
+    assert _load(store).tasks == (held,)
+
+
+def test_writes_to_an_unknown_or_removed_list_are_not_found(store: InMemoryTaskStore):
+    stored = store.put(_task('a'))
+    store.remove_list(CHORES.id)
+
+    for task in (stored, replace(stored, list_id='nope')):
+        for call in _writes(store, task):
+            with pytest.raises(NotFound):
+                _ = asyncio.run(call)
+        with pytest.raises(StoreError):
+            _ = _load(store, task.list_id)
+
+
+def test_writes_to_an_unreachable_store_raise_and_change_nothing(store: InMemoryTaskStore):
+    stored = store.put(_task('a'))
+    store.reachable = False
+
+    for task in (stored, _task('new'), replace(stored, list_id='nope')):
+        for call in _writes(store, task):
+            with pytest.raises(StoreError):
+                _ = asyncio.run(call)
+
+    store.reachable = True
+    assert _load(store).tasks == (stored,)
+
+
+def test_sync_reports_a_created_task(store: InMemoryTaskStore):
+    token = _load(store).token
+
+    created = _create(store, _task('a'))
+    delta = _delta(store, token)
+
+    assert (delta.upserted, delta.removed) == ((created,), ())
+
+
+def test_sync_reports_an_updated_task(store: InMemoryTaskStore):
+    stored = store.put(_task('a'))
+    token = _load(store).token
+
+    updated = _update(store, replace(stored, summary='Water the ferns'))
+    delta = _delta(store, token)
+
+    assert (delta.upserted, delta.removed) == ((updated,), ())
+
+
+def test_sync_reports_a_delete_once(store: InMemoryTaskStore):
+    stored = store.put(_task('a'))
+    token = _load(store).token
+
+    _delete(store, stored)
+    first = _delta(store, token)
+    after = _delta(store, first.token)
+
+    assert (first.upserted, first.removed) == ((), ('a',))
+    assert (after.upserted, after.removed) == ((), ())
+
+
+def test_sync_reports_a_created_task_that_another_client_removed(store: InMemoryTaskStore):
+    token = _load(store).token
+
+    _ = _create(store, _task('a'))
+    store.remove(CHORES.id, 'a')
+    first = _delta(store, token)
+    after = _delta(store, first.token)
+
+    assert (first.upserted, first.removed) == ((), ('a',))
+    assert (after.upserted, after.removed) == ((), ())
+
+
+def test_sync_reports_nothing_for_a_task_created_and_deleted(store: InMemoryTaskStore):
+    token = _load(store).token
+
+    _delete(store, _create(store, _task('a')))
+    delta = _delta(store, token)
+
+    assert (delta.upserted, delta.removed) == ((), ())
+
+
+def test_etags_from_writes_and_puts_never_collide(store: InMemoryTaskStore):
+    put = store.put(_task('put'))
+    created = _create(store, _task('created'))
+    put_again = store.put(_task('put'))
+    updated = _update(store, created)
+    last = store.put(_task('last'))
+
+    etags = [task.etag for task in (put, created, put_again, updated, last)]
+    assert len(set(etags)) == len(etags)

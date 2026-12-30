@@ -44,25 +44,6 @@ CASES = [
     Case('GET', f'{TASK}/history', '/lists/home/tasks/abc-123/history'),
     # Templates
     Case(
-        'POST',
-        '/templates',
-        '/templates',
-        json={
-            'summary': 'Start dishwasher',
-            'list_id': 'home',
-            'schedule': {'kind': 'calendar', 'pattern': 'FREQ=DAILY', 'starts': '2027-01-02', 'time': '19:30'},
-            'on_completed': [
-                {'kind': 'create'},
-                {
-                    'kind': 'create',
-                    'template_id': 'empty-dishwasher',
-                    'due': {'kind': 'offset', 'offset': 'PT4H'},
-                    'assignee': {'kind': 'fixed', 'member': 'dan'},
-                },
-            ],
-        },
-    ),
-    Case(
         'PATCH',
         TEMPLATE,
         '/templates/water-plants',
@@ -99,6 +80,7 @@ IMPLEMENTED = {
     ('DELETE', TASK),
     ('POST', f'{TASK}/complete'),
     ('POST', f'{TASK}/reopen'),
+    ('POST', '/templates'),
 }
 
 

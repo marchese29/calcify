@@ -13,14 +13,16 @@ from fastapi.testclient import TestClient
 
 from calcify.api import Context
 from calcify.api.refusals import answering_refusals
+from calcify.api.template_bodies import UnknownId
 from calcify.api.wire import TaskUpsertedEvent, change_event
 from calcify.app import app
-from calcify.db import Identity
+from calcify.db import Identity, NoSuchTemplate
 from calcify.model.assignment import UnknownMember
 from calcify.model.changes import TaskAdded, TaskDeleted, TaskUpdated
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import Conflict, NotFound, StoreError, UnwritableTask, WrongStatus
 from calcify.model.tasks import Alarm, Task, TaskStatus
+from calcify.model.templates import InvalidSchedule
 from calcify.state import State
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending, task
 from tests.support.api import EVERY_FIELD, every_field_task, serving_tasks, session_cookie, sign_in
@@ -995,6 +997,8 @@ def test_deleting_with_a_dead_session_is_refused(attached: Context, dead_token: 
         (WrongStatus('done'), True, 409),
         (UnknownMember('who'), True, 422),
         (UnwritableTask('no'), True, 422),
+        (InvalidSchedule('never'), False, 422),
+        (UnknownId('who'), False, 422),
         (StoreError('down'), True, 502),
     ],
 )
@@ -1003,6 +1007,13 @@ def test_each_refusal_has_its_status(refusal: Exception, takes_if_match: bool, c
         raise refusal
 
     assert (answer.value.status_code, answer.value.detail) == (code, str(refusal))
+
+
+def test_a_missing_template_is_a_404():
+    with pytest.raises(HTTPException) as answer, answering_refusals(takes_if_match=False):
+        raise NoSuchTemplate('bins')
+
+    assert (answer.value.status_code, answer.value.detail) == (404, 'No such template')
 
 
 def test_another_value_error_is_left_alone():

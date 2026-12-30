@@ -1,10 +1,12 @@
-"""The store: finds the account's task lists, loads their tasks and syncs what changed."""
+"""The store: finds the account's task lists, loads their tasks, syncs what changed and writes tasks."""
 
+import hashlib
 import logging
 import secrets
-from collections.abc import AsyncGenerator, Mapping, Sequence, Set
+from collections.abc import AsyncGenerator, Callable, Mapping, Sequence, Set
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
+from datetime import UTC, datetime
 from itertools import batched
 from urllib.parse import unquote, urljoin, urlsplit
 from xml.etree import ElementTree
@@ -12,9 +14,10 @@ from zoneinfo import ZoneInfo
 
 from caldav.aio import AsyncDAVClient
 
+from calcify import codec
 from calcify.codec import NoTask, UnreadableTask, decode
 from calcify.model.config import CalDavConfig
-from calcify.model.ports import DeltaSync, FullSync, StoreError, SyncToken, TaskStore
+from calcify.model.ports import Conflict, DeltaSync, FullSync, NotFound, StoreError, SyncToken
 from calcify.model.tasks import ETag, ListId, Task, TaskList, TaskUid
 from calcify.store.client import (
     CALDAV,
@@ -23,8 +26,10 @@ from calcify.store.client import (
     Entry,
     GarbledAnswer,
     connect,
+    delete_object,
     href_key,
     propfind,
+    put_new,
     report,
     sync_collection,
 )
@@ -115,7 +120,10 @@ class _Record:
     """The store's own, as the caller got it."""
     server_token: str
     uids: Mapping[str, TaskUid]
-    """The UID of every task returned, by its href's key."""
+    """The UID of every task in the list as of the token, by its href's key. Writes leave it alone."""
+    created: dict[TaskUid, str] = field(default_factory=dict[TaskUid, str])
+    """The href of each object created since the token and not deleted. A sync report may leave one out once it is
+    gone (Stalwart does), so the next sync checks them."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -123,9 +131,12 @@ class CalDavStore:
     client: AsyncDAVClient
     config: CalDavConfig
     timezone: ZoneInfo
+    now: Callable[[], datetime]
     _urls: dict[ListId, str] = field(default_factory=dict[ListId, str], init=False)
     """The URL of each task list the last discovery found."""
     _records: dict[ListId, _Record] = field(default_factory=dict[ListId, _Record], init=False)
+    _hrefs: dict[ListId, dict[TaskUid, str]] = field(default_factory=dict[ListId, dict[TaskUid, str]], init=False)
+    """The href of every task returned and not deleted since, for writes."""
 
     async def lists(self) -> tuple[TaskList, ...]:
         """Every task list, without excluded lists and collections that can't hold tasks."""
@@ -152,6 +163,7 @@ class CalDavStore:
         everything = await self._changes(url, '')
         tasks = await self._tasks(list_id, url, everything.hrefs)
         uids = {key: task.uid for key, task in tasks.items()}
+        self._hrefs[list_id] = {task.uid: everything.hrefs[key] for key, task in tasks.items()}
         return FullSync(tuple(tasks.values()), self._record(list_id, everything.server_token, uids))
 
     async def sync(self, list_id: ListId, token: SyncToken) -> FullSync | DeltaSync:
@@ -169,14 +181,67 @@ class CalDavStore:
             if not _refuses_token(error):
                 raise
             return await self.load(list_id)
-        tasks = await self._tasks(list_id, url, changes.hrefs)
+        # What the caller knows includes what it created since the token, which is checked even if the report is silent.
+        created = {href_key(href): (uid, href) for uid, href in record.created.items()}
+        known = dict(record.uids) | {key: uid for key, (uid, _) in created.items()}
+        unreported = {key: href for key, (_, href) in created.items() if key not in changes.deleted}
+        checked = unreported | dict(changes.hrefs)
+        tasks = await self._tasks(list_id, url, checked)
 
-        # An object that changed keeps a UID only if it still reads as a task.
-        uids = {
-            key: uid for key, uid in record.uids.items() if key not in changes.hrefs and key not in changes.deleted
-        } | {key: task.uid for key, task in tasks.items()}
-        removed = set(record.uids.values()) - set(uids.values())
+        # An object that was checked keeps a UID only if it still reads as a task.
+        uids = {key: uid for key, uid in known.items() if key not in checked and key not in changes.deleted} | {
+            key: task.uid for key, task in tasks.items()
+        }
+        removed = set(known.values()) - set(uids.values())
+        hrefs = self._hrefs[list_id]
+        for uid in removed:
+            _ = hrefs.pop(uid, None)
+        hrefs |= {task.uid: checked[key] for key, task in tasks.items()}
         return DeltaSync(tuple(tasks.values()), tuple(removed), self._record(list_id, changes.server_token, uids))
+
+    async def create(self, task: Task) -> Task:
+        """Store a new task, and return it as the server holds it. `task.etag` is ignored."""
+        ics = codec.create(task, now=self.now(), timezone=self.timezone)
+        url = await self._writable_list_url(task.list_id)
+        if task.uid in self._hrefs.get(task.list_id, {}):
+            raise Conflict(f'task {task.uid!r} already exists')
+        # A hash, so that no UID makes a path the server refuses, and a second create of one is refused.
+        target = f'{url.rstrip("/")}/{hashlib.sha256(task.uid.encode()).hexdigest()}.ics'
+        try:
+            await put_new(self.client, target, ics)
+        except AnswerError as error:
+            if error.status in (404, 412) or f'{CALDAV}no-uid-conflict' in error.preconditions:
+                raise Conflict(f'the server refused to create task {task.uid!r}') from error
+            raise
+        href = urlsplit(target).path
+        if (record := self._records.get(task.list_id)) is not None:
+            record.created[task.uid] = href  # before the read-back, so that the next sync reports it if that fails
+        created = await self._read_back(task.list_id, url, href)
+        self._hrefs.setdefault(task.list_id, {})[task.uid] = href
+        return created
+
+    async def delete(self, task: Task) -> None:
+        """Delete the task, if it is still at `task.etag`."""
+        url = await self._writable_list_url(task.list_id)
+        hrefs = self._hrefs.get(task.list_id, {})
+        if (href := hrefs.get(task.uid)) is None:
+            raise Conflict(f'task {task.uid!r} is gone')
+        try:
+            await delete_object(self.client, urljoin(url, href), task.etag)
+        except AnswerError as error:
+            if error.status in (404, 412):
+                raise Conflict(f'task {task.uid!r} is not at ETag {task.etag!r}') from error
+            raise
+        del hrefs[task.uid]
+        if (record := self._records.get(task.list_id)) is not None:
+            _ = record.created.pop(task.uid, None)
+
+    async def _read_back(self, list_id: ListId, url: str, href: str) -> Task:
+        """The task just written at `href`, read as a load reads it."""
+        tasks = await self._tasks(list_id, url, {href_key(href): href})
+        if (task := tasks.get(href_key(href))) is None:
+            raise StoreError(f'the task written at {href} could not be read back')
+        return task
 
     def _record(self, list_id: ListId, server_token: str, uids: Mapping[str, TaskUid]) -> SyncToken:
         """Replace what is held about the list, and return the caller's new token."""
@@ -196,12 +261,23 @@ class CalDavStore:
                     raise StoreError(f'the server gave an unusable {name}') from error
         raise StoreError(f'the server gave no {name}')
 
-    async def _list_url(self, list_id: ListId) -> str:
+    async def _managed_url(self, list_id: ListId) -> str | None:
+        """The URL of the list, or None if the store manages none by that id."""
         if list_id not in self._urls:
             _ = await self.lists()
-        if list_id not in self._urls:
+        return self._urls.get(list_id)
+
+    async def _list_url(self, list_id: ListId) -> str:
+        """The URL of the list, for a read."""
+        if (url := await self._managed_url(list_id)) is None:
             raise StoreError(f'there is no task list {list_id!r}')
-        return self._urls[list_id]
+        return url
+
+    async def _writable_list_url(self, list_id: ListId) -> str:
+        """A write to a list the store does not manage is `NotFound`, where a read is `StoreError`."""
+        if (url := await self._managed_url(list_id)) is None:
+            raise NotFound(f'there is no task list {list_id!r}')
+        return url
 
     async def _changes(self, url: str, token: str) -> _Changes:
         """What happened in the list at `url` since the server's `token`. An empty token gives everything in it."""
@@ -289,8 +365,14 @@ class CalDavStore:
         return found
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 @asynccontextmanager
-async def open_store(config: CalDavConfig, timezone: ZoneInfo) -> AsyncGenerator[TaskStore]:
+async def open_store(
+    config: CalDavConfig, timezone: ZoneInfo, *, now: Callable[[], datetime] = _utc_now
+) -> AsyncGenerator[CalDavStore]:
     """A store for the account. Entering sends no request, so an unreachable server shows up in the first call."""
     async with connect(config) as client:
-        yield CalDavStore(client, config, timezone)
+        yield CalDavStore(client, config, timezone, now)

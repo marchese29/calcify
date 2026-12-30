@@ -1,7 +1,7 @@
-"""The HTTP client, and the one function that sends requests and checks and parses their answers."""
+"""The HTTP client, and the requests it sends, with their answers checked and parsed."""
 
-from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Awaitable, Callable, Generator, Sequence
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
@@ -108,16 +108,33 @@ async def report(client: AsyncDAVClient, url: str, body: str) -> Answer:
     return await _request('REPORT', url, lambda: client.report(url, body=body, depth=None))
 
 
-async def _request(method: str, url: str, send: Callable[[], Awaitable[DAVResponse]]) -> Answer:
-    """Send one request. Anything but a well-formed multistatus with status 207 raises `StoreError`."""
+async def put_new(client: AsyncDAVClient, url: str, ics: str) -> None:
+    """Store `ics` as a new object at `url`. The server refuses if there is one already."""
+    headers = {'Content-Type': 'text/calendar; charset=utf-8', 'If-None-Match': '*'}
+    await _write('PUT', url, lambda: client.put(url, ics, headers))
+
+
+async def delete_object(client: AsyncDAVClient, url: str, etag: str) -> None:
+    """Delete the object at `url`. The server refuses if it is not at `etag`."""
+    await _write('DELETE', url, lambda: client.delete(url, {'If-Match': etag}))
+
+
+def _what(method: str, url: str) -> str:
+    """How a message names a request."""
     # Only the path goes in messages: a configured URL can carry a password.
-    what = f'{method} {urlsplit(url).path}'
+    return f'{method} {urlsplit(url).path}'
+
+
+def _check_status(what: str, response: DAVResponse, expected: Sequence[int]) -> None:
+    if response.status not in expected:
+        raise AnswerError(f'{what} gave HTTP {response.status}', response.status, parse_preconditions(response.raw))
+
+
+@contextmanager
+def _failures(what: str) -> Generator[None]:
+    """Raise whatever goes wrong inside as a `StoreError`."""
     try:
-        response = await send()
-        if response.status != 207:
-            raise AnswerError(f'{what} gave HTTP {response.status}', response.status, parse_preconditions(response.raw))
-        root = ElementTree.fromstring(response.raw)
-        entries = tuple(_entry(element) for element in root.findall(f'{DAV}response'))
+        yield
     except StoreError:
         raise
     except SyntaxError as error:  # ElementTree's and lxml's parse errors both are
@@ -125,6 +142,23 @@ async def _request(method: str, url: str, send: Callable[[], Awaitable[DAVRespon
     except Exception as error:  # python-caldav lets unrelated types through
         status, preconditions = (error.status, error.preconditions) if isinstance(error, DAVError) else (None, [])
         raise AnswerError(f'{what} failed: {type(error).__name__}', status, preconditions) from error
+
+
+async def _write(method: str, url: str, send: Callable[[], Awaitable[DAVResponse]]) -> None:
+    """Send one write. Anything but success raises `StoreError`."""
+    what = _what(method, url)
+    with _failures(what):
+        _check_status(what, await send(), (200, 201, 204))
+
+
+async def _request(method: str, url: str, send: Callable[[], Awaitable[DAVResponse]]) -> Answer:
+    """Send one request. Anything but a well-formed multistatus with status 207 raises `StoreError`."""
+    what = _what(method, url)
+    with _failures(what):
+        response = await send()
+        _check_status(what, response, (207,))
+        root = ElementTree.fromstring(response.raw)
+        entries = tuple(_entry(element) for element in root.findall(f'{DAV}response'))
     if root.tag != f'{DAV}multistatus':
         raise AnswerError(f'{what} gave something other than a multistatus', response.status)
     return Answer(

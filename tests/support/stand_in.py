@@ -92,6 +92,13 @@ class _Handler(BaseHTTPRequestHandler):
         finally:
             self.server.count_connection(-1)
 
+    def parse_request(self) -> bool:
+        # A connection kept open outlives `serving`, so its next request is left unanswered.
+        if self.server.stopping.is_set():
+            self.close_connection = True
+            return False
+        return super().parse_request()
+
     def do_PROPFIND(self):
         request = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode()
         reply = self.server.reply(self.command, self.path, dict(self.headers), request)
@@ -112,6 +119,9 @@ class _Handler(BaseHTTPRequestHandler):
         _ = self.wfile.write(body)
 
     def do_REPORT(self):
+        self.do_PROPFIND()
+
+    def do_PUT(self):
         self.do_PROPFIND()
 
     def do_GET(self):
@@ -138,7 +148,8 @@ class Proxy(StandIn):
         self.bodies.append(body)
         if (scripted := self.intercept(body)) is not None:
             return scripted
-        passed = {name: headers[name] for name in ('Authorization', 'Content-Type', 'Depth') if name in headers}
+        forwarded = ('Authorization', 'Content-Type', 'Depth', 'If-Match', 'If-None-Match')
+        passed = {name: headers[name] for name in forwarded if name in headers}
         url = urljoin(str(self.upstream.base_url), path)
         answer = self.upstream.request(method, url, content=body, headers=passed)
         return Reply(

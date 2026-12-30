@@ -29,7 +29,7 @@ from calcify.store.store import CalDavStore
 from tests.support.account import TIMEZONE, UNREADABLE, account_config, put_task
 from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import delete_object, etag, make_calendar, object_lines, objects_by_uid
-from tests.support.stand_in import Proxy, serving
+from tests.support.stand_in import Proxy, Reply, serving
 
 
 @dataclass(frozen=True)
@@ -358,8 +358,9 @@ def test_a_write_to_an_unreachable_server_is_a_store_error(
 def test_an_update_whose_put_fails_is_a_store_error(caldav_server: CalDavAccount, client: httpx2.Client, chores: str):
     put_task(client, f'{chores}theirs.ics', 'water')
 
-    # The proxy passes the reads on and takes no PUT.
     with httpx2.Client(base_url=caldav_server.url, trust_env=False) as upstream, serving(Proxy(upstream)) as proxy:
+        # Only a PUT sends the task itself, so the reads are passed on.
+        proxy.intercept = lambda body: Reply(501, 'no', 'text/plain') if 'BEGIN:VTODO' in body else None
         url = urljoin(proxy.url, urlsplit(caldav_server.url).path)
         with _open(CalDavConfig(url, caldav_server.username, caldav_server.password, ())) as store:
             [task] = store.load().tasks
@@ -367,6 +368,30 @@ def test_an_update_whose_put_fails_is_a_store_error(caldav_server: CalDavAccount
                 _ = store.update(replace(task, summary='Changed'))
 
     assert str(updated.value).startswith('PUT ')
+
+
+def test_the_proxy_keeps_the_conditions_of_a_write(caldav_server: CalDavAccount, client: httpx2.Client, chores: str):
+    def change_first() -> datetime:
+        put_task(client, objects_by_uid(client, chores)['new'], 'new', 'SUMMARY:Theirs')
+        return _now()
+
+    with httpx2.Client(base_url=caldav_server.url, trust_env=False) as upstream, serving(Proxy(upstream)) as proxy:
+        url = urljoin(proxy.url, urlsplit(caldav_server.url).path)
+        config = CalDavConfig(url, caldav_server.username, caldav_server.password, ())
+        with _open(config) as first:
+            created = first.create(_task('new'))
+        # A second store holds no href for the UID, so only the server can refuse.
+        with _open(config) as second, pytest.raises(Conflict):
+            _ = second.create(replace(_task('new'), summary='Second'))
+        with _open(config) as third:
+            [held] = third.load().tasks
+        assert held == created
+        with _open(config, now=change_first) as fourth:
+            [task] = fourth.load().tasks
+            with pytest.raises(Conflict):
+                _ = fourth.update(replace(task, summary='Ours'))
+
+    assert 'SUMMARY:Theirs' in object_lines(client, objects_by_uid(client, chores)['new'])
 
 
 def test_the_opened_store_is_a_writable_task_store(store: _Store):

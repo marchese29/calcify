@@ -1,9 +1,11 @@
 import asyncio
+import logging
 import os
 import signal
 import threading
 from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
 from contextlib import asynccontextmanager, closing, contextmanager
+from datetime import UTC, datetime
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -13,10 +15,16 @@ from fastapi import FastAPI
 from calcify.api import Context, Membership, TemplateCatalog, attach
 from calcify.api import router as api_router
 from calcify.config import ConfigError, load_config
-from calcify.db import Database
+from calcify.db import Database, StoredCheckpoint, StoredDefinitions
+from calcify.reactor import Reactor, TaskActions
 from calcify.sources import Polling
 from calcify.state import load_state
 from calcify.store import open_store
+
+REACTOR_RETRY_SECONDS = 60
+"""How long after the reactor ends with an error it is run again."""
+
+_log = logging.getLogger(__name__)
 
 
 def _config_path() -> Path:
@@ -83,6 +91,16 @@ async def _unless_stopped[T](work: Coroutine[Any, Any, T], stopping: asyncio.Eve
     return working.result()
 
 
+async def _keep_running(reactor: Reactor):
+    """Run the reactor, and again after each error, until cancelled."""
+    while True:
+        try:
+            await reactor.run()
+        except Exception:
+            _log.exception('the reactor stopped, and is run again in %s seconds', REACTOR_RETRY_SECONDS)
+        await asyncio.sleep(REACTOR_RETRY_SECONDS)
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Nothing is served until every list has loaded. Any failure up to then ends the process."""
@@ -106,13 +124,26 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                     stopping=stopping,
                 )
                 attach(app, context)
-                polling = asyncio.create_task(Polling(config.caldav.poll_interval_seconds).run(state.sync))
+                definitions = StoredDefinitions(database)
+                reactor = Reactor(
+                    feed=state,
+                    reader=state,
+                    definitions=definitions,
+                    checkpoint=StoredCheckpoint(database),
+                    actions=TaskActions(writer=state, reader=state, definitions=definitions, timezone=config.timezone),
+                    now=lambda: datetime.now(UTC),
+                )
+                background = (
+                    asyncio.create_task(Polling(config.caldav.poll_interval_seconds).run(state.sync)),
+                    asyncio.create_task(_keep_running(reactor)),
+                )
                 try:
                     yield
                 finally:
-                    _ = polling.cancel()
-                    # Unlike `await polling`, this doesn't raise the task's CancelledError.
-                    _ = await asyncio.wait([polling])
+                    for task in background:
+                        _ = task.cancel()
+                    # Unlike awaiting them, this doesn't raise their CancelledError.
+                    _ = await asyncio.wait(background)
 
 
 app = FastAPI(title='calcify', lifespan=_lifespan)

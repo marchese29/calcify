@@ -3,6 +3,7 @@
 import asyncio
 import json
 import os
+import re
 import signal
 import socket
 import sqlite3
@@ -13,6 +14,7 @@ import time
 from collections.abc import Callable, Generator, Iterator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import FrameType
 from urllib.parse import urljoin, urlsplit
@@ -25,12 +27,22 @@ from starlette.datastructures import State
 
 import calcify.app
 from calcify.api.context import Context
-from calcify.db import Database, Identity
+from calcify.db import Database, Identity, StoredCheckpoint
+from calcify.model.duration import CalendarDuration
 from calcify.model.ports import StoreError
+from calcify.model.tasks import Alarm
+from calcify.model.templates import CreateAction, FixedAssignee, NoAssignee, OffsetDue, ScheduleDue
 from tests.support.account import put_task
-from tests.support.api import session_cookie
+from tests.support.api import a_template, session_cookie
 from tests.support.caldav import CalDavAccount
-from tests.support.caldav_client import dav_client, make_calendar
+from tests.support.caldav_client import (
+    complete_object,
+    dav_client,
+    lines_by_uid,
+    make_calendar,
+    object_lines,
+    rewrite_todo,
+)
 from tests.support.process import answers, free_port, running_process
 from tests.support.stand_in import DROPPED, Proxy, Reply, serving
 
@@ -47,6 +59,7 @@ class Settings:
     public_url: str
     caldav: CalDavAccount
     timezone: str = 'America/Los_Angeles'
+    poll_interval_seconds: int = 1
 
     def write(self, path: Path, extra: str = '') -> Path:
         # A JSON string is written the same way in TOML.
@@ -59,7 +72,7 @@ timezone = "{self.timezone}"
 url = {json.dumps(self.caldav.url)}
 username = {json.dumps(self.caldav.username)}
 password = {json.dumps(self.caldav.password)}
-poll_interval_seconds = 1
+poll_interval_seconds = {self.poll_interval_seconds}
 
 [oidc]
 issuer = "http://127.0.0.1:1"
@@ -120,8 +133,8 @@ def failed_start(port: int, config: str | None, log: Path) -> str:
     return log.read_text()
 
 
-def eventually(condition: Callable[[], bool]):
-    deadline = time.monotonic() + LIMIT_SECONDS
+def eventually(condition: Callable[[], bool], seconds: float = LIMIT_SECONDS):
+    deadline = time.monotonic() + seconds
     while not condition():
         assert time.monotonic() < deadline
         time.sleep(0.05)
@@ -473,3 +486,247 @@ def test_the_database_is_closed_when_the_first_sync_fails(proxy: Proxy, monkeypa
     [database] = opened
     with pytest.raises(sqlite3.ProgrammingError):
         _ = database.members()
+
+
+@dataclass(frozen=True)
+class Chores:
+    """The lists, templates and member of the dishwasher example, and "Start" as the open instance ``first``."""
+
+    start_list: str
+    empty_list: str
+    member: str
+    first: str
+    """The URL of the instance."""
+
+
+def add_chores(settings: Settings, dav: httpx2.Client, empty_due: str = 'PT4H') -> Chores:
+    start_list, empty_list = make_calendar(dav, 'chores'), make_calendar(dav, 'kitchen')
+    with closing(Database(settings.database)) as database:
+        member = database.sign_in(Identity('sub-1', 'Dan')).member.id
+        empty = replace(a_template('empty', 'Empty'), list_id='kitchen', alarm=Alarm(CalendarDuration.parse('PT0S')))
+        start = replace(
+            a_template('start', 'Start'),
+            on_completed=(
+                CreateAction('start', ScheduleDue(), None, NoAssignee()),
+                CreateAction('empty', OffsetDue(CalendarDuration.parse(empty_due)), None, FixedAssignee(member)),
+            ),
+        )
+        database.add_template(start)
+        database.add_template(empty)
+    first = f'{start_list}first.ics'
+    put_task(dav, first, 'first', 'X-CALCIFY-TEMPLATE:start')
+    return Chores(start_list, empty_list, member, first)
+
+
+def checkpoint(settings: Settings) -> datetime | None:
+    with closing(Database(settings.database)) as database:
+        return database.load_checkpoint()
+
+
+def follow_ups(dav: httpx2.Client, calendar: str) -> list[list[str]]:
+    """The lines of each task in the list that follows ``first``."""
+    return [lines for lines in lines_by_uid(dav, calendar).values() if 'X-CALCIFY-PREV:first' in lines]
+
+
+def followed_up(dav: httpx2.Client, chores: Chores) -> bool:
+    """Whether both follow-ups of ``first`` are on the server."""
+    return bool(follow_ups(dav, chores.start_list) and follow_ups(dav, chores.empty_list))
+
+
+def the_follow_ups(dav: httpx2.Client, chores: Chores) -> tuple[list[str], list[str]]:
+    """The one follow-up of each template, both open."""
+    [start] = follow_ups(dav, chores.start_list)
+    [empty] = follow_ups(dav, chores.empty_list)
+    assert 'STATUS:COMPLETED' not in start + empty
+    return start, empty
+
+
+def moment(lines: list[str], name: str) -> datetime:
+    """The time in the property, which is in UTC or names its zone."""
+    [line] = [line for line in lines if re.match(f'{name}[;:]', line)]
+    head, _, value = line.partition(':')
+    zone = ZoneInfo(head.partition('TZID=')[2]) if 'TZID=' in head else UTC
+    return datetime.strptime(value.removesuffix('Z'), '%Y%m%dT%H%M%S').replace(tzinfo=zone)
+
+
+def test_completing_a_chore_creates_its_follow_ups_once(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    chores = add_chores(settings, dav)
+    config = settings.write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        complete_object(dav, chores.first)
+        eventually(lambda: followed_up(dav, chores))
+
+        _, empty = the_follow_ups(dav, chores)
+        assert f'X-CALCIFY-ASSIGNEE:{chores.member}' in empty
+        assert 'BEGIN:VALARM' in empty
+        completed = moment(object_lines(dav, chores.first), 'COMPLETED')
+        assert moment(empty, 'DUE') == completed + timedelta(hours=4)
+
+        held = [set(lines_by_uid(dav, url)) for url in (chores.start_list, chores.empty_list)]
+        rewrite_todo(dav, chores.first, {'DESCRIPTION': 'Done at last'})
+        put_task(dav, f'{chores.start_list}one-off.ics', 'one-off')
+        token = sign_in(settings)
+        eventually(lambda: 'one-off' in snapshot_uids(settings, token))
+        # A later checkpoint shows that the reactor has handled the edit and the one-off.
+        saved = checkpoint(settings)
+        eventually(lambda: checkpoint(settings) != saved)
+
+        assert [set(lines_by_uid(dav, url)) for url in (chores.start_list, chores.empty_list)] == [
+            held[0] | {'one-off'},
+            held[1],
+        ]
+
+
+def test_completing_through_the_api_does_not_wait_for_a_poll(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    settings = replace(settings, poll_interval_seconds=60)
+    chores = add_chores(settings, dav)
+    config = settings.write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        url = f'{settings.public_url}/lists/chores/tasks/first/complete'
+        response = httpx2.post(url, headers=session_cookie(sign_in(settings)), trust_env=False, timeout=LIMIT_SECONDS)
+
+        assert response.status_code == 200
+        eventually(lambda: followed_up(dav, chores), seconds=5)
+
+
+def test_a_chore_completed_while_stopped_is_followed_up_once(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    chores = add_chores(settings, dav)
+    config = str(settings.write(tmp_path / 'calcify.toml'))
+
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        _ = stops(process, signal.SIGTERM)
+
+    complete_object(dav, chores.first)
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: followed_up(dav, chores))
+        _ = stops(process, signal.SIGTERM)
+
+    saved = checkpoint(settings)
+    assert saved is not None
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        # A later checkpoint shows that the catch-up and a whole sync are over.
+        eventually(lambda: checkpoint(settings) != saved)
+
+        _ = the_follow_ups(dav, chores)
+
+
+def test_the_due_day_is_a_day_in_the_timezone_of_the_config(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    settings = replace(settings, timezone='Asia/Tokyo')
+    chores = add_chores(settings, dav, empty_due='P1D')
+    config = settings.write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        # The 15th in Tokyo, and still the 14th in UTC.
+        rewrite_todo(dav, chores.first, {'STATUS': 'COMPLETED', 'COMPLETED': '20270114T200000Z'})
+        eventually(lambda: followed_up(dav, chores))
+
+        _, empty = the_follow_ups(dav, chores)
+
+    assert 'DUE;VALUE=DATE:20270116' in empty
+
+
+def test_it_stops_while_a_follow_up_is_being_written(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client, proxy: Proxy
+):
+    chores = add_chores(settings, dav)
+    held = threading.Event()
+
+    def hold_writes(body: str) -> Reply | None:
+        # Only a write of a task sends one, so the polls go on.
+        if 'BEGIN:VTODO' not in body:
+            return None
+        held.set()
+        _ = proxy.stopping.wait()
+        return DROPPED
+
+    proxy.intercept = hold_writes
+    config = behind(proxy, settings).write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        complete_object(dav, chores.first)
+        assert held.wait(LIMIT_SECONDS)
+
+        _ = stops(process, signal.SIGTERM)
+
+    assert_stopped_cleanly(tmp_path / 'log')
+
+
+@pytest.mark.parametrize('load_fails', [False, True], ids=['running', 'waiting to run again'])
+@pytest.mark.usefixtures('lifespan_config')
+def test_no_task_is_left_after_the_lifespan(
+    settings: Settings, dav: httpx2.Client, monkeypatch: pytest.MonkeyPatch, load_fails: bool
+):
+    _ = make_calendar(dav, 'chores')
+    loaded = threading.Event()
+
+    class Watched(StoredCheckpoint):
+        async def load(self) -> datetime | None:
+            loaded.set()
+            if load_fails:
+                raise RuntimeError('no checkpoint today')
+            return await super().load()
+
+    monkeypatch.setattr(calcify.app, 'StoredCheckpoint', Watched)
+
+    async def main():
+        async with calcify.app.app.router.lifespan_context(calcify.app.app):
+            context: Context = calcify.app.app.state.context
+            async with asyncio.timeout(LIMIT_SECONDS):
+                while not (loaded.is_set() and (load_fails or checkpoint(settings) is not None)):
+                    await asyncio.sleep(0.05)
+        assert asyncio.all_tasks() == {asyncio.current_task()}
+        with pytest.raises(sqlite3.ProgrammingError):
+            _ = context.database.members()
+
+    asyncio.run(main())
+
+
+@pytest.mark.usefixtures('lifespan_config')
+def test_a_reactor_that_cannot_start_is_run_again(
+    settings: Settings, dav: httpx2.Client, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+):
+    chores = add_chores(settings, dav)
+    failed = threading.Event()
+
+    class FailsOnce(StoredCheckpoint):
+        async def load(self) -> datetime | None:
+            if not failed.is_set():
+                failed.set()
+                raise RuntimeError('no checkpoint today')
+            return await super().load()
+
+    monkeypatch.setattr(calcify.app, 'StoredCheckpoint', FailsOnce)
+    monkeypatch.setattr(calcify.app, 'REACTOR_RETRY_SECONDS', 0.5)
+
+    with TestClient(calcify.app.app) as client:
+        assert client.get('/').status_code == 200
+        eventually(lambda: checkpoint(settings) is not None)
+        complete_object(dav, chores.first)
+
+        eventually(lambda: followed_up(dav, chores))
+
+    [record] = [record for record in caplog.records if record.name == 'calcify.app']
+    assert record.exc_info is not None
+    assert str(record.exc_info[1]) == 'no checkpoint today'

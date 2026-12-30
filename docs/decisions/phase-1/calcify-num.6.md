@@ -15,19 +15,6 @@ the epic plan.
 
 ## Deferred
 
-- When `preferred_username` is not blank but nothing of it survives as an id
-  (`@example.com`, or a username with no Latin letters or digits), the id is
-  `member` even if `name` would give a readable one. The epic plan says "the
-  part of `preferred_username` before any `@`, or else from `name`" and does
-  not say whether a part that comes to nothing falls through to `name`; the
-  code takes the literal reading, where only a blank username does. Trying
-  `name` next is a few lines in `base_member_id` in
-  `src/calcify/db/identity.py` and one more row in the claims table in
-  `tests/db/test_database.py`, but it changes which id is stored for such a
-  member, and ids are permanent and written onto tasks, so it needs a line in
-  the epic plan first. It only affects members created after the change.
-  (decided by triage, 2026-12-29)
-
 ## Rework agreed
 
 - Each migration step reads `PRAGMA user_version` again inside its own

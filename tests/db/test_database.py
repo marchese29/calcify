@@ -63,6 +63,8 @@ def test_identities_that_differ_only_in_sub_get_numbered_ids(database: Database)
         ('Zoë Müller', None, 'zoe-muller', 'Zoë Müller'),
         ('  Ann -- O’Neil!  ', None, 'ann-o-neil', '  Ann -- O’Neil!  '),
         ('山田太郎', None, 'member', '山田太郎'),
+        ('Yamada', '山田', 'yamada', 'Yamada'),
+        ('Dan', '@example.com', 'dan', 'Dan'),
         ('Dan', '   ', 'dan', 'Dan'),
         ('  ', 'dan', 'dan', 'dan'),
         ('a' * 39 + ' bcd', None, 'a' * 39, 'a' * 39 + ' bcd'),

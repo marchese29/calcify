@@ -83,7 +83,8 @@ Rules:
   same `sub` give the same member and change neither its id nor its name.
 - The id is made from the part of `preferred_username` before any `@`, or else
   from `name`: accents dropped, lower case, every other run of characters
-  turned into one hyphen, no hyphen at either end, at most 40 characters. If
+  turned into one hyphen, no hyphen at either end, at most 40 characters.
+  `name` is also used when nothing of `preferred_username` survives this. If
   nothing is left, it is `member`. If it is taken, `-2`, `-3` and so on is
   added.
 - The name is `name`, or else `preferred_username`, or else the id. A blank

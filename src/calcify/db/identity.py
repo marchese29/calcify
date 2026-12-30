@@ -28,13 +28,15 @@ def _claim(value: str | None) -> str | None:
 
 def base_member_id(identity: Identity) -> MemberId:
     """The member's id, unless it is already taken."""
-    if identity.preferred_username:
-        source = identity.preferred_username.partition('@')[0]
-    else:
-        source = identity.name or ''
+    username = (identity.preferred_username or '').partition('@')[0]
+    return _id_from(username) or _id_from(identity.name or '') or 'member'
+
+
+def _id_from(source: str) -> str:
+    """Empty when nothing of ``source`` survives."""
     unaccented = ''.join(c for c in unicodedata.normalize('NFKD', source) if not unicodedata.combining(c))
     slug = re.sub('[^a-z0-9]+', '-', unaccented.lower()).strip('-')
-    return slug[:_MAX_BASE_ID_LENGTH].rstrip('-') or 'member'
+    return slug[:_MAX_BASE_ID_LENGTH].rstrip('-')
 
 
 def member_name(identity: Identity, member_id: MemberId) -> str:

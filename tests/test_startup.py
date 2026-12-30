@@ -17,6 +17,7 @@ from dataclasses import dataclass, replace
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from types import FrameType
+from typing import Any
 from urllib.parse import urljoin, urlsplit
 from zoneinfo import ZoneInfo
 
@@ -148,12 +149,17 @@ def sign_in(settings: Settings) -> str:
         return database.sign_in(Identity('sub-1', 'Dan')).token
 
 
-def snapshot_titles(settings: Settings, token: str) -> dict[str, str]:
-    """The title of each task, by UID, in the first event of a new connection."""
+def snapshot(settings: Settings, token: str) -> Any:
+    """The data of the first event of a new connection."""
     url = f'{settings.public_url}/events'
     with httpx2.stream('GET', url, headers=session_cookie(token), trust_env=False, timeout=10) as response:
         data = next(line for line in response.iter_lines() if line.startswith('data: '))
-    return {task['uid']: task['summary'] for task in json.loads(data.removeprefix('data: '))['tasks']}
+    return json.loads(data.removeprefix('data: '))
+
+
+def snapshot_titles(settings: Settings, token: str) -> dict[str, str]:
+    """The title of each task, by UID, in a new snapshot."""
+    return {task['uid']: task['summary'] for task in snapshot(settings, token)['tasks']}
 
 
 def snapshot_uids(settings: Settings, token: str) -> set[str]:
@@ -636,6 +642,68 @@ def test_reopening_through_the_api_removes_only_the_untouched_follow_up(
         eventually(lambda: snapshot_titles(settings, token)[uid] == 'Renamed', seconds=5)
         [kept] = follow_ups(dav, chores.empty_list)
         assert todo_properties(kept)['SUMMARY'] == 'Renamed'
+
+
+def test_a_deleted_or_cancelled_instance_stops_its_chore(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    chores = add_chores(settings, dav)
+    config = settings.write(tmp_path / 'calcify.toml')
+    calendars = (chores.start_list, chores.empty_list)
+
+    def held() -> list[set[str]]:
+        return [set(lines_by_uid(dav, url)) for url in calendars]
+
+    def saved_after(at: datetime) -> bool:
+        saved = checkpoint(settings)
+        return saved is not None and saved > at
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        token = sign_in(settings)
+        headers = session_cookie(token)
+        complete_object(dav, chores.first)
+        eventually(lambda: followed_up(dav, chores))
+        start, empty = (todo_properties(lines)['UID'] for lines in the_follow_ups(dav, chores))
+        completed = moment(object_lines(dav, chores.first), 'COMPLETED')
+        eventually(lambda: saved_after(completed))
+        # Calcify holds both, so that their leaving the snapshot below is its handling of what is done to them.
+        eventually(lambda: {start, empty} <= snapshot_uids(settings, token))
+        before = held()
+
+        [etag] = [task['etag'] for task in snapshot(settings, token)['tasks'] if task['uid'] == start]
+        url = f'{settings.public_url}/lists/chores/tasks/{start}'
+        response = httpx2.delete(url, headers=headers | {'If-Match': etag}, trust_env=False, timeout=LIMIT_SECONDS)
+        assert response.status_code == 204
+        rewrite_todo(dav, objects_by_uid(dav, chores.empty_list)[empty], {'STATUS': 'CANCELLED'})
+
+        eventually(lambda: {start, empty}.isdisjoint(snapshot_uids(settings, token)))
+        saved = checkpoint(settings)
+        assert saved is not None
+        eventually(lambda: saved_after(saved))
+
+        assert held() == [before[0] - {start}, before[1]]
+        assert todo_properties(lines_by_uid(dav, chores.empty_list)[empty])['STATUS'] == 'CANCELLED'
+
+        # Not running: both templates are there, with no open task of either.
+        stopped = snapshot(settings, token)
+        assert {template['id'] for template in stopped['templates']} == {'start', 'empty'}
+        assert stopped['tasks'] == []
+
+        url = f'{settings.public_url}/templates/start/instances'
+        response = httpx2.post(url, json={}, headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+
+        assert response.status_code == 201
+        uid = response.json()['uid']
+        [(found, lines)] = [
+            (found, lines)
+            for found, lines in lines_by_uid(dav, chores.start_list).items()
+            if 'X-CALCIFY-TEMPLATE:start' in lines and 'STATUS:COMPLETED' not in lines
+        ]
+        assert found == uid
+        assert 'X-CALCIFY-PREV' not in todo_properties(lines)
+        assert uid in snapshot_uids(settings, token)
 
 
 def test_a_chore_completed_while_stopped_is_followed_up_once(

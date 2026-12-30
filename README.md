@@ -5,9 +5,12 @@ stored as ordinary CalDAV tasks (VTODO), so any reminders client still works on
 them, including Apple Reminders and Siri on an iPhone. calcify adds the features
 those clients don't have.
 
-Status: scaffold only. Every API route from the design doc exists with typed
-request and response bodies, but each handler raises `NotImplementedError`.
-The dev server shows the schema at `/docs`.
+Status: scaffold. Every API route from the design doc exists with typed request
+and response bodies. All but `GET /auth/login` and the OIDC callback need a
+session. Sign-in through OpenID Connect, `GET /me` and `POST /auth/logout` are
+implemented; the other handlers raise `NotImplementedError`. Sign-in isn't
+started by `calcify.app` until E1.8, so the dev server can't sign anyone in yet.
+It shows the schema at `/docs`.
 
 ## Develop
 

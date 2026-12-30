@@ -1,6 +1,8 @@
 """What the routes need at run time, attached to the app by whoever starts it."""
 
 import asyncio
+import time
+from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated
 
@@ -31,6 +33,8 @@ class Context:
     """How often an event stream sends a comment and checks its session."""
     stopping: asyncio.Event = field(default_factory=asyncio.Event)
     """Set once calcify has been told to stop, which ends the event streams."""
+    clock: Callable[[], float] = time.time
+    """The current time in seconds since the epoch."""
 
 
 def attach(app: FastAPI, context: Context):

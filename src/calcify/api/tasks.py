@@ -2,6 +2,7 @@
 
 from collections.abc import Collection
 from dataclasses import replace
+from datetime import UTC, datetime
 from typing import Annotated
 from uuid import uuid4
 
@@ -13,7 +14,7 @@ from calcify.api.refusals import answering_refusals
 from calcify.api.schemas import ETag, ListId, PostponeRequest, TaskCreate, TaskPatch, TaskUid, WriteResult
 from calcify.model.assignment import UnknownMember, assign
 from calcify.model.ports import NotFound, TaskFeed, WrongStatus
-from calcify.model.tasks import Alarm, Member, Task
+from calcify.model.tasks import Alarm, Member, Task, TaskStatus
 
 router = APIRouter(prefix='/lists/{list_id}/tasks', tags=['tasks'])
 
@@ -59,6 +60,20 @@ def _edited(task: Task, patch: TaskPatch, members: Collection[Member]) -> Task:
     return assign(edited, patch.assignee, members) if 'assignee' in named else edited
 
 
+def _completed(task: Task, at: datetime) -> Task:
+    """``task`` completed at ``at``. ``WrongStatus`` unless it is open."""
+    if not task.is_open:
+        raise WrongStatus(f'task {task.uid!r} is not open')
+    return replace(task, status=TaskStatus.COMPLETED, completed=at)
+
+
+def _reopened(task: Task) -> Task:
+    """``task`` open again. ``WrongStatus`` unless it is completed, so a cancelled task stays cancelled."""
+    if task.status != TaskStatus.COMPLETED:
+        raise WrongStatus(f'task {task.uid!r} is not completed')
+    return replace(task, status=TaskStatus.NEEDS_ACTION, completed=None)
+
+
 def _written(task: Task) -> WriteResult:
     return WriteResult(list_id=task.list_id, uid=task.uid, etag=task.etag)
 
@@ -100,15 +115,19 @@ async def delete_task(list_id: ListId, uid: TaskUid, if_match: IfMatch) -> None:
 
 
 @router.post('/{uid}/complete')
-async def complete_task(list_id: ListId, uid: TaskUid) -> WriteResult:
-    """Complete a task and run its template's completed trigger straight away."""
-    raise NotImplementedError
+async def complete_task(list_id: ListId, uid: TaskUid, context: AttachedContext) -> WriteResult:
+    """Complete an open task. No ``If-Match``: it applies to the task as it now is."""
+    # Read once, so that a change that is reapplied keeps the time the member asked.
+    at = datetime.fromtimestamp(int(context.clock()), UTC)
+    with answering_refusals(takes_if_match=False):
+        return _written(await context.writer.change(list_id, uid, lambda held: _completed(held, at), if_match=None))
 
 
 @router.post('/{uid}/reopen')
-async def reopen_task(list_id: ListId, uid: TaskUid, if_match: IfMatch) -> WriteResult:
+async def reopen_task(list_id: ListId, uid: TaskUid, if_match: IfMatch, context: AttachedContext) -> WriteResult:
     """Set a completed task back to open. A stale ``If-Match`` returns 412."""
-    raise NotImplementedError
+    with answering_refusals(takes_if_match=True):
+        return _written(await context.writer.change(list_id, uid, _reopened, if_match=if_match))
 
 
 @router.post('/{uid}/postpone')

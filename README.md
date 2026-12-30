@@ -8,11 +8,12 @@ those clients don't have.
 Status: scaffold. Every API route from the design doc, and the member routes,
 exists with typed request and response bodies. All but `GET /auth/login` and the OIDC callback need a
 session. Sign-in through OpenID Connect, `GET /me`, `POST /auth/logout`, the
-`GET /events` stream, the member routes, `POST /lists/{list}/tasks` and
-`PATCH /lists/{list}/tasks/{uid}` are implemented. Completing, reopening,
-deleting, postponing and skipping a task, its history and the template routes
-are still stubs that raise `NotImplementedError`. At startup calcify loads every task list before it listens,
-then polls the CalDAV server for changes. The server shows the schema at `/docs`.
+`GET /events` stream, the member routes, `POST /lists/{list}/tasks`,
+`PATCH /lists/{list}/tasks/{uid}`, and `POST .../complete` and `POST .../reopen`
+on a task are implemented. Deleting, postponing and skipping a task, its history
+and the template routes are still stubs that raise `NotImplementedError`. At
+startup calcify loads every task list before it listens, then polls the CalDAV
+server for changes. The server shows the schema at `/docs`.
 
 ## Configure
 

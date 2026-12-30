@@ -38,8 +38,6 @@ MEMBER = '/members/{member_id}'
 CASES = [
     # Tasks
     Case('DELETE', TASK, '/lists/home/tasks/abc-123', headers={'If-Match': ETAG}),
-    Case('POST', f'{TASK}/complete', '/lists/home/tasks/abc-123/complete'),
-    Case('POST', f'{TASK}/reopen', '/lists/home/tasks/abc-123/reopen', headers={'If-Match': ETAG}),
     Case(
         'POST',
         f'{TASK}/postpone',
@@ -101,6 +99,8 @@ IMPLEMENTED = {
     ('DELETE', MEMBER),
     ('POST', '/lists/{list_id}/tasks'),
     ('PATCH', TASK),
+    ('POST', f'{TASK}/complete'),
+    ('POST', f'{TASK}/reopen'),
 }
 
 

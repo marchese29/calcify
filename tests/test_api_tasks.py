@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 from uuid import UUID
 
 import httpx2
@@ -24,6 +24,7 @@ from calcify.model.tasks import Alarm, Task, TaskStatus
 from calcify.state import State
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending, task
 from tests.support.api import EVERY_FIELD, every_field_task, serving_tasks, session_cookie, sign_in
+from tests.support.clock import Clock
 from tests.support.task_store import InMemoryTaskStore
 
 TASKS = f'/lists/{CHORES.id}/tasks'
@@ -65,12 +66,12 @@ def store() -> InMemoryTaskStore:
 
 
 @pytest.fixture
-def run(attached: Context, store: InMemoryTaskStore) -> Callable[[Test], None]:
-    """Runs a test on one event loop. The signed-in member is ``dan``."""
+def run(attached: Context, store: InMemoryTaskStore, clock: Clock) -> Callable[[Test], None]:
+    """Runs a test on one event loop. The signed-in member is ``dan``, and the app tells the time by ``clock``."""
 
     def run(test: Test):
         async def main():
-            async with serving_tasks(attached, store) as (client, state):
+            async with serving_tasks(replace(attached, clock=clock), store) as (client, state):
                 await test(Calcify(client, state, store))
 
         asyncio.run(main())
@@ -525,6 +526,295 @@ def test_editing_with_a_dead_session_is_refused(attached: Context, dead_token: s
     headers = {'If-Match': '"1"', **session_cookie(dead_token)}
 
     response = TestClient(app).patch(f'{TASKS}/a', json={'summary': 'x'}, headers=headers)
+
+    assert response.status_code == 401
+
+
+STARTED = datetime(2027, 1, 15, 8, tzinfo=UTC)
+"""Where ``Clock`` starts (1_800_000_000)."""
+DONE = replace(task('a'), status=TaskStatus.COMPLETED, completed=datetime(2026, 12, 30, 12, tzinfo=UTC))
+
+
+async def complete(calcify: Calcify, held: Task, headers: dict[str, str] | None = None) -> httpx2.Response:
+    return await calcify.client.post(f'{TASKS}/{held.uid}/complete', headers=headers)
+
+
+async def reopen(calcify: Calcify, held: Task, etag: str | None = None) -> httpx2.Response:
+    """``POST .../reopen`` of ``held``, at its own ETag unless given another."""
+    return await calcify.client.post(
+        f'{TASKS}/{held.uid}/reopen', headers={'If-Match': held.etag if etag is None else etag}
+    )
+
+
+def test_completing_a_task_records_the_time(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, FULL)
+        async with calcify.state.subscribe() as subscription:
+            response = await complete(calcify, held)
+
+            assert response.status_code == 200
+            (stored,) = await calcify.held()
+            assert response.json() == {'list_id': CHORES.id, 'uid': held.uid, 'etag': stored.etag}
+            assert stored.etag != held.etag
+            assert stored == replace(held, status=TaskStatus.COMPLETED, completed=STARTED, etag=stored.etag)
+            assert stored.completed is not None and stored.completed.utcoffset() == timedelta(0)
+            assert await pending(subscription) == [TaskUpdated(held, stored)]
+
+    run(test)
+
+
+def test_the_completion_time_has_no_fraction_of_a_second(run: Callable[[Test], None], clock: Clock):
+    clock.now += 0.75
+
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+
+        _ = await complete(calcify, held)
+
+        (stored,) = await calcify.held()
+        assert stored.completed == STARTED
+        assert stored.completed is not None and stored.completed.microsecond == 0
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    'finished', [DONE, task('a', status=TaskStatus.CANCELLED)], ids=['completed task', 'cancelled task']
+)
+def test_a_finished_task_cannot_be_completed(run: Callable[[Test], None], finished: Task):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, finished)
+
+        response = await complete(calcify, held)
+
+        assert response.status_code == 409
+        assert await calcify.held() == (held,)
+
+    run(test)
+
+
+def test_completing_ignores_if_match(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+
+        response = await complete(calcify, held, {'If-Match': '"stale"'})
+
+        assert response.status_code == 200
+
+    run(test)
+
+
+def test_a_completion_is_reapplied_to_another_clients_change(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+        theirs = calcify.store.put(replace(held, summary='Theirs'))
+
+        response = await complete(calcify, held)
+
+        assert response.status_code == 200
+        (stored,) = await calcify.held()
+        assert stored == replace(theirs, status=TaskStatus.COMPLETED, completed=STARTED, etag=response.json()['etag'])
+
+    run(test)
+
+
+def test_a_reapplied_completion_keeps_the_time_it_was_asked(attached: Context, clock: Clock):
+    def advance():
+        clock.now += 60
+
+    async def main():
+        store = WatchedStore()
+        async with serving_tasks(replace(attached, clock=clock), store) as (client, state):
+            held = await state.create(task('a'))
+            _ = store.put(replace(held, summary='Theirs'))
+            store.meanwhile = [advance]
+
+            response = await client.post(f'{TASKS}/a/complete')
+
+            assert response.status_code == 200
+            assert store.writes == ['create', 'update', 'update']
+            (stored,) = (await store.load(CHORES.id)).tasks
+            assert stored.completed == STARTED
+
+    asyncio.run(main())
+
+
+def test_a_task_another_client_completed_cannot_be_completed(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+        theirs = calcify.store.put(replace(DONE, etag=held.etag))
+
+        response = await complete(calcify, held)
+
+        assert response.status_code == 409
+        assert await calcify.held() == (theirs,)
+
+    run(test)
+
+
+def test_completing_a_task_another_client_deleted_is_not_found(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+        calcify.store.remove(CHORES.id, held.uid)
+
+        response = await complete(calcify, held)
+
+        assert response.status_code == 404
+
+    run(test)
+
+
+def test_a_completion_refused_three_times_is_a_conflict(attached: Context):
+    async def main():
+        store = WatchedStore()
+        async with serving_tasks(attached, store) as (client, state):
+            _ = await state.create(task('a'))
+            store.write_failure = Conflict('changed again')
+
+            response = await client.post(f'{TASKS}/a/complete')
+
+            assert response.status_code == 409
+            assert store.writes == ['create', 'update', 'update', 'update']
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize('path', [f'{NOWHERE}/a', f'{TASKS}/nothing'], ids=['unknown list', 'unknown uid'])
+def test_completing_an_unknown_task_is_not_found(run: Callable[[Test], None], path: str):
+    async def test(calcify: Calcify):
+        _ = await holding(calcify)
+
+        response = await calcify.client.post(f'{path}/complete')
+
+        assert response.status_code == 404
+
+    run(test)
+
+
+def test_reopening_clears_the_completion_time(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, replace(DONE, assignee='dan'))
+        async with calcify.state.subscribe() as subscription:
+            response = await reopen(calcify, held)
+
+            assert response.status_code == 200
+            (stored,) = await calcify.held()
+            assert response.json() == {'list_id': CHORES.id, 'uid': held.uid, 'etag': stored.etag}
+            assert stored.etag != held.etag
+            assert stored == replace(held, status=TaskStatus.NEEDS_ACTION, completed=None, etag=stored.etag)
+            assert await pending(subscription) == [TaskUpdated(held, stored)]
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    'unfinished', [task('a'), task('a', status=TaskStatus.CANCELLED)], ids=['open task', 'cancelled task']
+)
+def test_only_a_completed_task_can_be_reopened(run: Callable[[Test], None], unfinished: Task):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, unfinished)
+
+        response = await reopen(calcify, held)
+
+        assert response.status_code == 409
+        assert await calcify.held() == (held,)
+
+    run(test)
+
+
+def test_reopening_at_a_stale_etag_is_refused(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, DONE)
+
+        response = await reopen(calcify, held, etag='"stale"')
+
+        assert response.status_code == 412
+        assert await calcify.held() == (held,)
+
+    run(test)
+
+
+def test_reopening_again_at_the_completed_etag_is_refused(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, DONE)
+        _ = await reopen(calcify, held)
+        reopened = await calcify.held()
+
+        response = await reopen(calcify, held)
+
+        assert response.status_code == 412
+        assert await calcify.held() == reopened
+
+    run(test)
+
+
+def test_reopening_without_if_match_is_refused_before_the_task_is_looked_up(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        response = await calcify.client.post(f'{TASKS}/nothing/reopen')
+
+        assert response.status_code == 422
+
+    run(test)
+
+
+@pytest.mark.parametrize('path', [f'{NOWHERE}/a', f'{TASKS}/nothing'], ids=['unknown list', 'unknown uid'])
+def test_reopening_an_unknown_task_is_not_found(run: Callable[[Test], None], path: str):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, DONE)
+
+        response = await calcify.client.post(f'{path}/reopen', headers={'If-Match': held.etag})
+
+        assert response.status_code == 404
+
+    run(test)
+
+
+def test_a_reopened_task_can_be_completed_again(run: Callable[[Test], None], clock: Clock):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+        first = await complete(calcify, held)
+
+        clock.now += 60
+        reopened = await reopen(calcify, held, etag=first.json()['etag'])
+        clock.now += 60
+        second = await complete(calcify, held)
+
+        assert (first.status_code, reopened.status_code, second.status_code) == (200, 200, 200)
+        (stored,) = await calcify.held()
+        assert stored.completed == STARTED + timedelta(minutes=2)
+
+    run(test)
+
+
+@pytest.mark.parametrize(('action', 'before'), [('complete', task('a')), ('reopen', DONE)], ids=['complete', 'reopen'])
+def test_a_status_change_the_store_fails_is_not_published(attached: Context, action: str, before: Task):
+    async def main():
+        store = WatchedStore()
+        async with serving_tasks(attached, store) as (client, state):
+            held = await state.create(before)
+            store.write_failure = StoreError('down')
+            async with state.subscribe() as subscription:
+                response = await client.post(f'{TASKS}/{held.uid}/{action}', headers={'If-Match': held.etag})
+
+                assert response.status_code == 502
+                assert await pending(subscription) == []
+                assert store.writes == ['create', 'update']
+
+    asyncio.run(main())
+
+
+@pytest.mark.parametrize('action', ['complete', 'reopen'])
+def test_a_status_change_needs_a_session(action: str):
+    response = TestClient(app).post(f'{TASKS}/a/{action}', headers={'If-Match': '"1"'})
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize('action', ['complete', 'reopen'])
+def test_a_status_change_with_a_dead_session_is_refused(attached: Context, dead_token: str, action: str):
+    headers = {'If-Match': '"1"', **session_cookie(dead_token)}
+
+    response = TestClient(app).post(f'{TASKS}/a/{action}', headers=headers)
 
     assert response.status_code == 401
 

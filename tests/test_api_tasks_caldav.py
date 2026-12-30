@@ -124,6 +124,41 @@ def test_a_summary_edit_keeps_the_unmodeled_line_and_returns_the_servers_etag(
     asyncio.run(run())
 
 
+def test_completing_and_reopening_write_and_clear_the_completion(
+    attached: Context, caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    url = f'{chores}bins.ics'
+    put_object(client, url, vtodo('bins', 'SUMMARY:Bins', 'X-CALCIFY-ASSIGNEE:dan', 'X-OTHER:kept'))
+    kept = {'X-CALCIFY-ASSIGNEE:dan', 'X-OTHER:kept'}
+
+    async def run():
+        async with _serving(attached, caldav_server) as (calcify, _):
+            completed = await calcify.post(f'{TASKS}/bins/complete')
+
+            assert completed.status_code == 200
+            completed_etag = completed.json()['etag']
+            assert completed_etag == etag(client, url)
+            lines = object_lines(client, url)
+            assert 'STATUS:COMPLETED' in lines
+            assert any(line.startswith('COMPLETED') for line in lines)
+            assert kept <= set(lines)
+
+            reopened = await calcify.post(f'{TASKS}/bins/reopen', headers={'If-Match': completed_etag})
+
+            assert reopened.status_code == 200
+            assert reopened.json()['etag'] == etag(client, url)
+            lines = object_lines(client, url)
+            assert 'STATUS:COMPLETED' not in lines
+            assert not any(line.startswith('COMPLETED') for line in lines)
+            assert kept <= set(lines)
+
+            again = await calcify.post(f'{TASKS}/bins/reopen', headers={'If-Match': completed_etag})
+
+            assert again.status_code == 412
+
+    asyncio.run(run())
+
+
 def test_every_field_survives_the_server(
     attached: Context, caldav_server: CalDavAccount, client: httpx2.Client, chores: str
 ):

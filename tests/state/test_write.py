@@ -4,6 +4,7 @@ import asyncio
 import logging
 from collections.abc import Callable, Coroutine
 from dataclasses import replace
+from itertools import pairwise
 
 import pytest
 
@@ -135,7 +136,7 @@ def test_a_change_to_a_task_that_is_not_held_is_not_found(store: WatchedStore, l
     async def run():
         state = await load_state(store)
 
-        for if_match in (held.etag, '"stale"'):
+        for if_match in (held.etag, '"stale"', None):
             with pytest.raises(NotFound):
                 _ = await state.change(list_id, uid, change, if_match=if_match)
         assert (seen, store.writes) == ([], [])
@@ -182,9 +183,10 @@ def test_the_error_of_a_change_is_passed_on(store: WatchedStore, error: Exceptio
     async def run():
         state = await load_state(store)
 
-        with pytest.raises(type(error)) as raised:
-            _ = await state.change(CHORES.id, 'a', change, if_match=held.etag)
-        assert raised.value is error
+        for if_match in (held.etag, None):
+            with pytest.raises(type(error)) as raised:
+                _ = await state.change(CHORES.id, 'a', change, if_match=if_match)
+            assert raised.value is error
         assert store.writes == []
 
     asyncio.run(run())
@@ -205,7 +207,8 @@ def test_a_change_that_changes_nothing_is_not_written(store: WatchedStore, chang
     async def run():
         state = await load_state(store)
         async with state.subscribe() as subscription:
-            assert await state.change(CHORES.id, 'a', change, if_match=held.etag) == held
+            for if_match in (held.etag, None):
+                assert await state.change(CHORES.id, 'a', change, if_match=if_match) == held
             assert store.writes == []
             assert await pending(subscription) == []
 
@@ -336,18 +339,215 @@ def test_a_finished_task_can_be_reopened(store: WatchedStore):
     asyncio.run(run())
 
 
-def test_a_change_without_if_match_is_not_implemented(store: WatchedStore):
-    _ = store.put(task('a'))
+def _complete(held: Task) -> Task:
+    return replace(held, status=TaskStatus.COMPLETED)
 
-    def change(current: Task) -> Task:
-        raise AssertionError(f'called with {current}')
+
+def _recording(change: Callable[[Task], Task], seen: list[Task]) -> Callable[[Task], Task]:
+    """``change``, which records each task it is given in ``seen``."""
+
+    def recorded(current: Task) -> Task:
+        seen.append(current)
+        return change(current)
+
+    return recorded
+
+
+def test_a_change_without_if_match_is_written_at_once_when_accepted(store: WatchedStore):
+    held = store.put(task('a'))
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            changed = await state.change(CHORES.id, 'a', _rename, if_match=None)
+
+            assert changed == replace(_rename(held), etag=changed.etag)
+            assert changed.etag != held.etag
+            assert store.writes == ['update']
+            assert await pending(subscription) == [TaskUpdated(held, changed)]
+            await state.sync()
+            assert await pending(subscription) == []
+
+    asyncio.run(run())
+
+
+def test_a_change_without_if_match_is_reapplied_after_a_refusal(store: WatchedStore):
+    held = store.put(task('a'))
+    seen: list[Task] = []
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            theirs = store.put(replace(held, summary='Theirs'))
+
+            mine = await state.change(CHORES.id, 'a', _recording(_complete, seen), if_match=None)
+
+            assert seen == [held, theirs]
+            assert mine == replace(_complete(theirs), etag=mine.etag)
+            assert await pending(subscription) == [TaskUpdated(held, theirs), TaskUpdated(theirs, mine)]
+
+    asyncio.run(run())
+
+
+def test_a_change_without_if_match_is_accepted_on_the_third_attempt(store: WatchedStore):
+    held = store.put(task('a'))
+    renamed = replace(held, summary='Theirs')
+    store.meanwhile = [
+        lambda: store.put(renamed),
+        lambda: store.put(replace(renamed, description='Also theirs')),
+    ]
 
     async def run():
         state = await load_state(store)
 
-        with pytest.raises(NotImplementedError):
-            _ = await state.change(CHORES.id, 'a', change, if_match=None)
-        assert store.writes == []
+        mine = await state.change(CHORES.id, 'a', _complete, if_match=None)
+
+        assert store.writes == ['update'] * 3
+        assert (mine.summary, mine.description, mine.status) == ('Theirs', 'Also theirs', TaskStatus.COMPLETED)
+        assert (await store.load(CHORES.id)).tasks == (mine,)
+
+    asyncio.run(run())
+
+
+def test_a_change_without_if_match_refused_three_times_is_a_conflict(store: WatchedStore):
+    held = store.put(task('a'))
+    theirs: list[Task] = []
+    store.meanwhile = [
+        lambda summary=summary: theirs.append(store.put(replace(held, summary=summary)))
+        for summary in ('First', 'Second', 'Third')
+    ]
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            with pytest.raises(Conflict):
+                _ = await state.change(CHORES.id, 'a', _complete, if_match=None)
+
+            assert store.writes == ['update'] * 3
+            assert [list_id for list_id, _ in store.calls] == [CHORES.id] * 3
+            assert await pending(subscription) == [
+                TaskUpdated(before, after) for before, after in pairwise([held, *theirs])
+            ]
+
+    asyncio.run(run())
+
+
+def test_a_change_without_if_match_to_a_task_another_client_deleted_is_not_found(store: WatchedStore):
+    held = store.put(task('a'))
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            store.remove(CHORES.id, 'a')
+
+            with pytest.raises(NotFound):
+                _ = await state.change(CHORES.id, 'a', _rename, if_match=None)
+            assert await pending(subscription) == [TaskDeleted(held)]
+            assert store.writes == ['update']
+
+    asyncio.run(run())
+
+
+def test_a_change_without_if_match_to_a_created_task_that_is_gone_is_not_found(store: WatchedStore):
+    async def run():
+        state = await load_state(store)
+        created = await state.create(task('a'))
+        async with state.subscribe() as subscription:
+            store.remove(CHORES.id, 'a')
+
+            with pytest.raises(NotFound):
+                _ = await state.change(CHORES.id, 'a', _rename, if_match=None)
+            assert await pending(subscription) == [TaskDeleted(created)]
+            assert store.writes == ['create', 'update']
+
+    asyncio.run(run())
+
+
+def test_a_task_gone_after_the_third_refusal_is_not_found(store: WatchedStore):
+    held = store.put(task('a'))
+    store.meanwhile = [
+        lambda: store.put(replace(held, summary='First')),
+        lambda: store.put(replace(held, summary='Second')),
+        lambda: store.remove(CHORES.id, 'a'),
+    ]
+
+    async def run():
+        state = await load_state(store)
+
+        with pytest.raises(NotFound):
+            _ = await state.change(CHORES.id, 'a', _complete, if_match=None)
+
+    asyncio.run(run())
+
+
+def _on_the_second_attempt(second: Callable[[Task], Task]) -> Callable[[Task], Task]:
+    """A change that renames the task, until it is given another client's ``Theirs``: then it is ``second``."""
+    return lambda current: second(current) if current.summary == 'Theirs' else _rename(current)
+
+
+def test_the_error_of_a_reapplied_change_is_passed_on(store: WatchedStore):
+    held = store.put(task('a'))
+    error = WrongStatus('finished')
+
+    def refuse(_current: Task) -> Task:
+        raise error
+
+    async def run():
+        state = await load_state(store)
+        _ = store.put(replace(held, summary='Theirs'))
+
+        with pytest.raises(WrongStatus) as raised:
+            _ = await state.change(CHORES.id, 'a', _on_the_second_attempt(refuse), if_match=None)
+        assert raised.value is error
+        assert store.writes == ['update']
+
+    asyncio.run(run())
+
+
+def test_a_reapplied_change_that_changes_nothing_is_not_written(store: WatchedStore):
+    held = store.put(task('a'))
+
+    async def run():
+        state = await load_state(store)
+        theirs = store.put(replace(held, summary='Theirs'))
+
+        assert await state.change(CHORES.id, 'a', _on_the_second_attempt(_as_held), if_match=None) == theirs
+        assert store.writes == ['update']
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('change', [_another_uid, _another_list])
+def test_a_reapplied_change_that_gives_another_task_is_refused(store: WatchedStore, change: Callable[[Task], Task]):
+    held = store.put(task('a'))
+
+    async def run():
+        state = await load_state(store)
+        _ = store.put(replace(held, summary='Theirs'))
+
+        with pytest.raises(ValueError):
+            _ = await state.change(CHORES.id, 'a', _on_the_second_attempt(change), if_match=None)
+        assert store.writes == ['update']
+
+    asyncio.run(run())
+
+
+def test_a_change_without_if_match_fails_when_the_sync_after_a_refusal_does(store: WatchedStore):
+    held = store.put(task('a'))
+    error = StoreError('no answer')
+
+    async def run():
+        state = await load_state(store)
+        async with state.subscribe() as subscription:
+            _ = store.put(replace(held, summary='Theirs'))
+            store.failures[CHORES.id] = error
+
+            with pytest.raises(StoreError) as raised:
+                _ = await state.change(CHORES.id, 'a', _rename, if_match=None)
+            assert raised.value is error
+            assert store.writes == ['update']
+            assert await pending(subscription) == []
+            assert await _open_tasks(state) == {held}
 
     asyncio.run(run())
 
@@ -472,14 +672,20 @@ def _delete(state: State, held: Task) -> Coroutine[object, object, object]:
     return state.delete(held.list_id, held.uid, if_match=held.etag)
 
 
+def _change_without_if_match(state: State, held: Task) -> Coroutine[object, object, object]:
+    return state.change(held.list_id, held.uid, _rename, if_match=None)
+
+
 @pytest.mark.parametrize(
     ('write', 'error'),
     [
         (_create, StoreError('no answer')),
         (_change, StoreError('no answer')),
+        (_change_without_if_match, StoreError('no answer')),
         (_delete, StoreError('no answer')),
         (_create, UnwritableTask('no such date')),
         (_change, UnwritableTask('no such date')),
+        (_change_without_if_match, UnwritableTask('no such date')),
     ],
 )
 def test_a_write_that_fails_changes_nothing(store: WatchedStore, write: _Write, error: Exception):
@@ -493,6 +699,7 @@ def test_a_write_that_fails_changes_nothing(store: WatchedStore, write: _Write, 
             with pytest.raises(type(error)) as raised:
                 _ = await write(state, held)
             assert raised.value is error
+            assert len(store.writes) == 1
             assert await pending(subscription) == []
             assert await _open_tasks(state) == {held}
             assert store.calls == []
@@ -560,6 +767,31 @@ def test_a_write_does_not_wait_for_the_sync_of_another_list(store: WatchedStore)
 
         store.release()
         await syncing
+
+    asyncio.run(run())
+
+
+def test_the_lock_of_a_list_is_held_from_a_refusal_to_the_next_attempt(store: WatchedStore):
+    held = store.put(task('a'))
+
+    async def run():
+        state = await load_state(store)
+        _ = store.put(replace(held, summary='Theirs'))
+        store.hold()
+        reapplying = asyncio.create_task(state.change(CHORES.id, 'a', _complete, if_match=None))
+        _ = await store.waiting.wait()
+
+        creating = asyncio.create_task(state.create(task('b')))
+        async with asyncio.timeout(1):
+            _ = await state.create(task('c', ERRANDS.id))
+        await asyncio.sleep(0.01)
+        assert store.writes == ['update', 'create']
+        assert not creating.done()
+
+        store.release()
+        _ = await reapplying
+        _ = await creating
+        assert store.writes == ['update', 'create', 'update', 'create']
 
     asyncio.run(run())
 

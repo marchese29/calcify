@@ -1,4 +1,4 @@
-"""The harness blames calcify for not starting, so the phase test's `xfail` covers it."""
+"""The harness reports a calcify that doesn't start as a failed assertion that names calcify."""
 
 import sys
 from pathlib import Path

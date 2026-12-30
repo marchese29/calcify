@@ -21,13 +21,6 @@ the epic plan.
 
 ## Deferred
 
-- The module docstring of `phase_tests/test_calcify_server.py` says the phase
-  test's `xfail` covers a calcify that doesn't start. That marker is gone
-  since S1. The docstring is reworded to say what the file tests: that the
-  harness reports a calcify that doesn't start as a failed assertion. Neither
-  story of this epic may edit that file, so the rewording is a separate change
-  to `phase_tests/`. (decided by triage, 2026-12-29)
-
 ## Rework agreed
 
 - `tests/test_startup.py` stores its plain test tasks with `put_task` from

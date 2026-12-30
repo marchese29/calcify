@@ -15,6 +15,7 @@ from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
 from pathlib import Path
 from types import FrameType
+from urllib.parse import urljoin, urlsplit
 
 import httpx2
 import pytest
@@ -90,7 +91,8 @@ def proxy(dav: httpx2.Client) -> Iterator[Proxy]:
 
 
 def behind(proxy: Proxy, settings: Settings) -> Settings:
-    return replace(settings, caldav=replace(settings.caldav, url=proxy.url))
+    url = urljoin(proxy.url, urlsplit(settings.caldav.url).path)
+    return replace(settings, caldav=replace(settings.caldav, url=url))
 
 
 @contextmanager
@@ -168,7 +170,7 @@ def test_a_start_that_fails(tmp_path: Path, port: int, settings: Settings, failu
             cause = 'PROPFIND / failed: ConnectionError'
         case 'password refused':
             broken = replace(settings, caldav=replace(account, password='caldav-hunter2'))
-            cause = 'PROPFIND / failed: AuthorizationError'
+            cause = f'PROPFIND {urlsplit(account.url).path} failed: AuthorizationError'
         case _:
             broken = replace(settings, database=tmp_path / 'missing' / 'calcify.db')
             cause = 'unable to open database file'

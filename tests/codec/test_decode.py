@@ -1,31 +1,12 @@
 from datetime import UTC, date, datetime
 from itertools import permutations
-from pathlib import Path
 from zoneinfo import ZoneInfo
 
 import pytest
 
-from calcify.codec import UnreadableTask, decode
+from calcify.codec import UnreadableTask
 from calcify.model.tasks import Task, TaskStatus
-
-HOUSEHOLD = ZoneInfo('America/Chicago')
-SAMPLES = Path(__file__).parent / 'samples'
-
-
-def read(ics: str) -> Task:
-    return decode(ics, list_id='home', etag='"etag-1"', timezone=HOUSEHOLD)
-
-
-def sample(name: str) -> str:
-    return (SAMPLES / f'{name}.ics').read_text()
-
-
-def calendar(*lines: str) -> str:
-    return '\r\n'.join(['BEGIN:VCALENDAR', 'VERSION:2.0', *lines, 'END:VCALENDAR', ''])
-
-
-def vtodo(*lines: str) -> str:
-    return calendar('BEGIN:VTODO', 'UID:abc', *lines, 'END:VTODO')
+from tests.codec.ics import HOUSEHOLD, calendar, read, sample, vtodo
 
 
 def custom_zone_vtodo(offset: str | None, tzid: str = 'Office') -> str:

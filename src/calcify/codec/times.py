@@ -6,16 +6,17 @@ raw value and ``TZID`` are resolved against the object's own ``VTIMEZONE`` compo
 
 import re
 from collections.abc import Mapping
-from datetime import datetime, time, tzinfo
+from datetime import UTC, datetime, time, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 
-from icalendar import Timezone
+from icalendar import Timezone, vDate, vDatetime
 from icalendar.timezone.tzp import TZP
 
 from calcify.model.tasks import DueDate
 
 # `strptime` alone also takes fields with a digit missing
 _WRITTEN_FORM = re.compile(r'[0-9]{8}(T[0-9]{6}Z?)?')
+_UTC_KEYS = frozenset({'UTC', 'Etc/UTC'})
 
 
 def read_time(value: str, tzid: str | None, vtimezones: Mapping[str, Timezone], timezone: ZoneInfo) -> DueDate:
@@ -44,6 +45,38 @@ def _named_zone(tzid: str) -> tzinfo | None:
 
 def _custom_zone(vtimezone: Timezone) -> tzinfo:
     return vtimezone.to_tz(lookup_tzid=False)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+
+
+def write_time(value: DueDate, timezone: ZoneInfo) -> tuple[str, ZoneInfo | None]:
+    """What follows a property name for ``value``, and the zone it names. ``timezone`` is the household's."""
+    if not isinstance(value, datetime):
+        return f';VALUE=DATE:{vDate(value).to_ical().decode()}', None
+    zone = value.tzinfo if isinstance(value.tzinfo, ZoneInfo) else timezone
+    # a zero offset is UTC, but a named zone that is at zero for part of the year is not
+    is_utc = value.utcoffset() == timedelta(0) and not isinstance(value.tzinfo, ZoneInfo)
+    if not is_utc and zone.key not in _UTC_KEYS:
+        local = _wall_time(value.astimezone(zone))
+        # not so in the second pass through the hour repeated when daylight saving ends
+        if instant(read_time(local, zone.key, {}, timezone)) == instant(value):
+            return f';TZID={zone.key}:{local}', zone
+    return write_utc(value), None
+
+
+def write_utc(value: datetime) -> str:
+    """What follows a property name for ``value`` in UTC."""
+    return f':{_wall_time(value.astimezone(UTC))}Z'
+
+
+def _wall_time(value: datetime) -> str:
+    return vDatetime(value.replace(tzinfo=None)).to_ical().decode()
+
+
+def instant(value: object) -> object:
+    """``value`` ready to compare: a time in UTC, anything else as it is.
+
+    Plain ``==`` on times is wrong in the hour repeated when daylight saving ends.
+    """
+    return value.astimezone(UTC) if isinstance(value, datetime) else value
 
 
 def at_midnight(value: DueDate, timezone: ZoneInfo) -> datetime:

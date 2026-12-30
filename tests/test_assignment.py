@@ -4,9 +4,10 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from calcify.model.assignment import UnknownMember, assign
+from calcify.model.assignment import UnknownMember, assign, next_assignee
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import Alarm, Member, Task, TaskStatus
+from calcify.model.templates import AssigneeRule, FixedAssignee, NoAssignee, RotationAssignee
 
 DANA = Member('dana', 'Dana B')
 SAM = Member('sam', 'Sam C')
@@ -92,3 +93,29 @@ def test_assigns_a_finished_task_like_an_open_one(status: TaskStatus):
 @pytest.mark.parametrize('members', [MEMBERS, list(MEMBERS), frozenset(MEMBERS)], ids=['tuple', 'list', 'frozenset'])
 def test_accepts_any_collection_of_members(members: Collection[Member]):
     assert assign(UNASSIGNED, 'sam', members).assignee == 'sam'
+
+
+ABC = RotationAssignee(('a', 'b', 'c'))
+
+
+@pytest.mark.parametrize(
+    ('rule', 'previous', 'current', 'expected'),
+    [
+        pytest.param(FixedAssignee('a'), 'b', 'abc', 'a', id='fixed'),
+        pytest.param(FixedAssignee('a'), 'b', 'bc', None, id='fixed, gone'),
+        pytest.param(NoAssignee(), 'a', 'abc', None, id='nobody'),
+        pytest.param(ABC, 'a', 'abc', 'b', id='after A'),
+        pytest.param(ABC, 'c', 'abc', 'a', id='after C, wrapping'),
+        pytest.param(ABC, None, 'abc', 'a', id='after nobody'),
+        pytest.param(ABC, 'd', 'abcd', 'a', id='after a member not in the rotation'),
+        pytest.param(ABC, 'a', 'ac', 'c', id='after A, B gone'),
+        pytest.param(ABC, 'b', 'ac', 'c', id='after B, who is gone'),
+        pytest.param(ABC, None, 'bc', 'b', id='after nobody, A gone'),
+        pytest.param(RotationAssignee(('a',)), 'a', 'abc', 'a', id='rotation of one'),
+        pytest.param(ABC, 'a', 'd', None, id='nobody left'),
+    ],
+)
+def test_who_the_next_instance_goes_to(rule: AssigneeRule, previous: str | None, current: str, expected: str | None):
+    members = tuple(Member(member, member.upper()) for member in current)
+
+    assert next_assignee(rule, previous, members) == expected

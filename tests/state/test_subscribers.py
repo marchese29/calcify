@@ -4,9 +4,9 @@ import asyncio
 
 import pytest
 
-from calcify.model.changes import TaskAdded
+from calcify.model.changes import SyncFinished, TaskAdded
 from calcify.state import MAX_PENDING_CHANGES, load_state
-from tests.state.helpers import CHORES, WatchedStore, pending, task
+from tests.state.helpers import CHORES, WatchedStore, everything, pending, task
 
 
 @pytest.fixture
@@ -52,12 +52,14 @@ def test_a_full_queue_is_still_read(store: WatchedStore):
     async def run():
         state = await load_state(store)
         async with state.subscribe() as subscription:
-            added = {TaskAdded(store.put(task(str(number)))) for number in range(MAX_PENDING_CHANGES)}
+            # With the pass's `SyncFinished`, the queue is full.
+            added = {TaskAdded(store.put(task(str(number)))) for number in range(MAX_PENDING_CHANGES - 1)}
             await state.sync()
 
-            changes = await pending(subscription)
-            assert len(changes) == MAX_PENDING_CHANGES
+            *changes, finished = await everything(subscription)
+            assert len(changes) == MAX_PENDING_CHANGES - 1
             assert set(changes) == added
+            assert isinstance(finished, SyncFinished)
 
     asyncio.run(run())
 
@@ -66,10 +68,11 @@ def test_a_subscriber_that_falls_behind_is_ended(store: WatchedStore):
     async def run():
         state = await load_state(store)
         async with state.subscribe() as behind, state.subscribe() as keeping_up:
-            for number in range(MAX_PENDING_CHANGES):
+            # With the pass's `SyncFinished`, the queue is full.
+            for number in range(MAX_PENDING_CHANGES - 1):
                 _ = store.put(task(str(number)))
             await state.sync()
-            assert len(await pending(keeping_up)) == MAX_PENDING_CHANGES
+            assert len(await everything(keeping_up)) == MAX_PENDING_CHANGES
 
             one_more = store.put(task('one more'))
             await state.sync()
@@ -83,7 +86,7 @@ def test_a_subscriber_that_falls_behind_is_ended(store: WatchedStore):
             with pytest.raises(StopAsyncIteration):
                 _ = await anext(behind.changes)
             async with state.subscribe() as again:
-                assert len(again.open_tasks) == MAX_PENDING_CHANGES + 2
+                assert len(again.open_tasks) == MAX_PENDING_CHANGES + 1
                 assert one_more in again.open_tasks
                 assert after_the_end in again.open_tasks
 

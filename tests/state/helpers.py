@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Callable, Sequence
 
-from calcify.model.changes import Change
+from calcify.model.changes import Change, SyncFinished
 from calcify.model.ports import DeltaSync, FullSync, Subscription, SyncToken
 from calcify.model.tasks import ListId, Task, TaskList, TaskStatus
 from tests.support.task_store import InMemoryTaskStore
@@ -17,7 +17,12 @@ def task(uid: str, list_id: ListId = CHORES.id, status: TaskStatus = TaskStatus.
 
 
 async def pending(subscription: Subscription) -> list[Change]:
-    """The changes that are ready to be read."""
+    """The task and list changes that are ready to be read."""
+    return [change for change in await everything(subscription) if not isinstance(change, SyncFinished)]
+
+
+async def everything(subscription: Subscription) -> list[Change]:
+    """Every change that is ready to be read, ``SyncFinished`` too."""
     changes: list[Change] = []
     try:
         while True:

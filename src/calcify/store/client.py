@@ -110,7 +110,16 @@ async def report(client: AsyncDAVClient, url: str, body: str) -> Answer:
 
 async def put_new(client: AsyncDAVClient, url: str, ics: str) -> None:
     """Store `ics` as a new object at `url`. The server refuses if there is one already."""
-    headers = {'Content-Type': 'text/calendar; charset=utf-8', 'If-None-Match': '*'}
+    await _put(client, url, ics, {'If-None-Match': '*'})
+
+
+async def put_over(client: AsyncDAVClient, url: str, ics: str, etag: str) -> None:
+    """Replace the object at `url` with `ics`. The server refuses if it is not at `etag`."""
+    await _put(client, url, ics, {'If-Match': etag})
+
+
+async def _put(client: AsyncDAVClient, url: str, ics: str, condition: dict[str, str]) -> None:
+    headers = {'Content-Type': 'text/calendar; charset=utf-8'} | condition
     await _write('PUT', url, lambda: client.put(url, ics, headers))
 
 

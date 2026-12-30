@@ -3,8 +3,8 @@
 import hashlib
 import logging
 import secrets
-from collections.abc import AsyncGenerator, Callable, Mapping, Sequence, Set
-from contextlib import asynccontextmanager
+from collections.abc import AsyncGenerator, Callable, Generator, Mapping, Sequence, Set
+from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from itertools import batched
@@ -30,6 +30,7 @@ from calcify.store.client import (
     href_key,
     propfind,
     put_new,
+    put_over,
     report,
     sync_collection,
 )
@@ -92,6 +93,21 @@ def _refuses_token(error: AnswerError) -> bool:
     if f'{DAV}valid-sync-token' in error.preconditions:
         return True
     return error.status is not None and 400 <= error.status < 500 and error.status not in (401, 429)
+
+
+def _stale(task: Task) -> Conflict:
+    return Conflict(f'task {task.uid!r} is not at ETag {task.etag!r}')
+
+
+@contextmanager
+def _refusal_as_conflict(task: Task) -> Generator[None]:
+    """Raise the server's refusal of a write made with `If-Match` as a `Conflict`."""
+    try:
+        yield
+    except AnswerError as error:
+        if error.status in (404, 412):
+            raise _stale(task) from error
+        raise
 
 
 @dataclass(frozen=True, slots=True)
@@ -220,21 +236,40 @@ class CalDavStore:
         self._hrefs.setdefault(task.list_id, {})[task.uid] = href
         return created
 
+    async def update(self, task: Task) -> Task:
+        """Rewrite the task, if it is still at `task.etag`, and return it as the server holds it.
+
+        Only the fields calcify models change, on the object as the server holds it now. The
+        exception: a new status removes `PERCENT-COMPLETE` (see `codec.update`).
+        """
+        url = await self._writable_list_url(task.list_id)
+        href = self._held_href(task)
+        current = (await self._objects(task.list_id, url, (href,))).get(href)
+        if current is None or current.etag != task.etag:
+            raise _stale(task)
+        try:
+            ics = codec.update(current.ics, task, now=self.now(), timezone=self.timezone)
+        except UnreadableTask as error:
+            raise StoreError(f'the task at {href} could not be read') from error
+        with _refusal_as_conflict(task):
+            await put_over(self.client, urljoin(url, href), ics, task.etag)
+        return await self._read_back(task.list_id, url, href)
+
     async def delete(self, task: Task) -> None:
         """Delete the task, if it is still at `task.etag`."""
         url = await self._writable_list_url(task.list_id)
-        hrefs = self._hrefs.get(task.list_id, {})
-        if (href := hrefs.get(task.uid)) is None:
-            raise Conflict(f'task {task.uid!r} is gone')
-        try:
+        href = self._held_href(task)
+        with _refusal_as_conflict(task):
             await delete_object(self.client, urljoin(url, href), task.etag)
-        except AnswerError as error:
-            if error.status in (404, 412):
-                raise Conflict(f'task {task.uid!r} is not at ETag {task.etag!r}') from error
-            raise
-        del hrefs[task.uid]
+        del self._hrefs[task.list_id][task.uid]
         if (record := self._records.get(task.list_id)) is not None:
             _ = record.created.pop(task.uid, None)
+
+    def _held_href(self, task: Task) -> str:
+        """The href to write the task at. To the store, a task it holds none for is gone."""
+        if (href := self._hrefs.get(task.list_id, {}).get(task.uid)) is None:
+            raise Conflict(f'task {task.uid!r} is gone')
+        return href
 
     async def _read_back(self, list_id: ListId, url: str, href: str) -> Task:
         """The task just written at `href`, read as a load reads it."""

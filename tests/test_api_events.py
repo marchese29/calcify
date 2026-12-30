@@ -160,7 +160,7 @@ def test_each_change_to_the_open_tasks_arrives_as_an_event(run: Callable[..., No
     async def test(calcify: Calcify):
         async with calcify.events() as stream:
             _ = await stream.event()
-            store.delete(CHORES.id, deleted.uid)
+            store.remove(CHORES.id, deleted.uid)
             after, added, *_ = await calcify.publish(
                 replace(edited, summary='Water the ferns'),
                 task('add'),
@@ -190,7 +190,7 @@ def test_a_new_connection_starts_over_whatever_it_says_it_saw(run: Callable[...,
             snapshot = await stream.block()
             _ = await calcify.publish(task('second'))
             change = await stream.block()
-        store.delete(CHORES.id, first.uid)
+        store.remove(CHORES.id, first.uid)
         await calcify.state.sync()
 
         async with calcify.events(headers={'Last-Event-ID': '1'}) as stream:

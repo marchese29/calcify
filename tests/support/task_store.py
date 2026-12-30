@@ -19,14 +19,16 @@ class _Snapshot:
 class InMemoryTaskStore:
     def __init__(self, lists: Iterable[TaskList]):
         self.reachable = True
-        self._lists = tuple(lists)
-        self._tasks: dict[ListId, dict[TaskUid, Task]] = {task_list.id: {} for task_list in self._lists}
+        self._lists: dict[ListId, TaskList] = {}
+        self._tasks: dict[ListId, dict[TaskUid, Task]] = {}
+        for task_list in lists:
+            self.add_list(task_list)
         self._snapshots: dict[SyncToken, _Snapshot] = {}
         self._revision = 0
 
     async def lists(self) -> Sequence[TaskList]:
         self._check_reachable()
-        return self._lists
+        return tuple(self._lists.values())
 
     async def load(self, list_id: ListId) -> FullSync:
         tasks = self._read(list_id)
@@ -50,9 +52,23 @@ class InMemoryTaskStore:
         self._tasks[stored.list_id][stored.uid] = stored
         return stored
 
-    def delete(self, list_id: ListId, uid: TaskUid):
+    def remove(self, list_id: ListId, uid: TaskUid):
         """Delete a task, as another client would."""
         del self._tasks[list_id][uid]
+
+    def add_list(self, task_list: TaskList):
+        """Make an empty list, as another client would."""
+        self._lists[task_list.id] = task_list
+        self._tasks[task_list.id] = {}
+
+    def rename_list(self, list_id: ListId, name: str):
+        """Rename a list, as another client would."""
+        self._lists[list_id] = replace(self._lists[list_id], name=name)
+
+    def remove_list(self, list_id: ListId):
+        """Delete a list and its tasks, as another client would."""
+        del self._lists[list_id]
+        del self._tasks[list_id]
 
     def refuse_tokens(self):
         """Refuse every token issued so far."""

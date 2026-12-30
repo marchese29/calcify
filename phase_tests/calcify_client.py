@@ -14,7 +14,7 @@ from typing import Any
 import httpx2
 from pydantic import TypeAdapter, ValidationError
 
-from tests.support.identity_provider import IdentityProvider
+from tests.support.identity_provider import DANA, IdentityProvider, Person
 
 REQUEST_TIMEOUT_SECONDS = 10
 _EVENT_DATA = TypeAdapter(dict[str, object])
@@ -36,20 +36,27 @@ def parse_json(text: str) -> Any:
 
 
 async def request(
-    client: httpx2.AsyncClient, method: str, url: str, headers: dict[str, str] | None = None
+    client: httpx2.AsyncClient,
+    method: str,
+    url: str,
+    headers: dict[str, str] | None = None,
+    body: dict[str, object] | None = None,
 ) -> httpx2.Response:
+    """`body` is sent as JSON."""
     with _blaming_calcify(f'answer {method} {url}'):
-        return await client.request(method, url, headers=headers)
+        return await client.request(method, url, headers=headers, json=body)
 
 
-async def sign_in(client: httpx2.AsyncClient, public_url: str, identity_provider: IdentityProvider) -> str:
+async def sign_in(
+    client: httpx2.AsyncClient, public_url: str, identity_provider: IdentityProvider, person: Person = DANA
+) -> str:
     """Sign `client` in from `GET /auth/login`, and return its session cookie as a `name=value` pair."""
     login = await request(client, 'GET', '/auth/login')
     assert login.status_code == 302, login.text
     authorization_url = login.headers.get('location', '')
     assert authorization_url.startswith(f'{identity_provider.issuer}/'), authorization_url
 
-    redirect = identity_provider.authorize(authorization_url)
+    redirect = identity_provider.authorize(authorization_url, person)
     assert redirect.status_code == 302, redirect.text
     callback_url = redirect.headers['location']
     assert callback_url.startswith(f'{public_url}/auth/oidc/callback?'), callback_url

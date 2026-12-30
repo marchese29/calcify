@@ -14,9 +14,12 @@ import httpx2
 import pytest
 
 from tests.support.identity_provider import (
+    DANA,
     PROVIDER_SCRIPT,
+    SAM,
     IdentityProvider,
     IdentityProviderError,
+    Person,
     identity_provider_process,
 )
 from tests.support.process import free_port
@@ -24,7 +27,8 @@ from tests.support.process import free_port
 REDIRECT_URI = 'http://127.0.0.1:1/auth/oidc/callback'  # never requested
 
 
-def test_authorization_code_sign_in_gives_the_users_claims(identity_provider: IdentityProvider):
+@pytest.mark.parametrize('person', [DANA, SAM], ids=lambda person: person.preferred_username)
+def test_authorization_code_sign_in_gives_the_users_claims(identity_provider: IdentityProvider, person: Person):
     with httpx2.Client(trust_env=False) as client:
         discovery = client.get(f'{identity_provider.issuer}/.well-known/openid-configuration').json()
         query = urlencode(
@@ -38,7 +42,7 @@ def test_authorization_code_sign_in_gives_the_users_claims(identity_provider: Id
             }
         )
 
-        redirect = identity_provider.authorize(f'{discovery["authorization_endpoint"]}?{query}')
+        redirect = identity_provider.authorize(f'{discovery["authorization_endpoint"]}?{query}', person)
 
         assert redirect.status_code == 302, redirect.text
         location = redirect.headers['Location']
@@ -57,7 +61,11 @@ def test_authorization_code_sign_in_gives_the_users_claims(identity_provider: Id
     payload = tokens['id_token'].split('.')[1]
     id_token = json.loads(base64.urlsafe_b64decode(payload + '=' * (-len(payload) % 4)))
     for claims in (id_token, userinfo):
-        assert (claims['sub'], claims['name']) == (identity_provider.sub, identity_provider.name)
+        assert (claims['sub'], claims['name'], claims['preferred_username']) == (
+            person.sub,
+            person.name,
+            person.preferred_username,
+        )
     assert (id_token['iss'], id_token['nonce']) == (identity_provider.issuer, 'some-nonce')
 
 
@@ -76,7 +84,7 @@ def test_provider_that_fails_to_answer_is_a_broken_harness():
         server.timeout = 10  # so the thread ends even if nothing connects
         thread = Thread(target=server.handle_request)
         thread.start()
-        provider = IdentityProvider(f'http://127.0.0.1:{server.server_port}', sub='sub', name='name')
+        provider = IdentityProvider(f'http://127.0.0.1:{server.server_port}')
         with pytest.raises(IdentityProviderError, match='answered 500'):
             _ = provider.authorize(f'{provider.issuer}/oauth2/authorize')
         thread.join()

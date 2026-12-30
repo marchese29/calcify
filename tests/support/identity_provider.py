@@ -1,10 +1,10 @@
-"""A test OpenID Connect provider with one user, run as a subprocess of the test run."""
+"""A test OpenID Connect provider with two users, run as a subprocess of the test run."""
 
 import json
 import subprocess
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 
 import httpx2
@@ -20,16 +20,27 @@ class IdentityProviderError(Exception):
 
 
 @dataclass(frozen=True)
-class IdentityProvider:
-    issuer: str
+class Person:
+    """A user the provider knows. The fields are the claims it gives about them."""
+
     sub: str
     name: str
+    preferred_username: str
+
+
+DANA = Person('sub-7f3a9c', 'Dana Tester', 'dana')
+SAM = Person('sub-2b8e1d', 'Sam Tester', 'sam')
+
+
+@dataclass(frozen=True)
+class IdentityProvider:
+    issuer: str
     client_id: str = 'calcify'
     client_secret: str = field(default='test-client-secret', repr=False)  # the provider accepts any client
 
-    def authorize(self, authorization_url: str) -> httpx2.Response:
-        """Choose the user at the provider's sign-in form. A sound request is answered with a redirect to the app."""
-        response = httpx2.post(authorization_url, data={'sub': self.sub}, trust_env=False)
+    def authorize(self, authorization_url: str, person: Person = DANA) -> httpx2.Response:
+        """Choose `person` at the provider's sign-in form. A sound request is answered with a redirect to the app."""
+        response = httpx2.post(authorization_url, data={'sub': person.sub}, trust_env=False)
         if response.status_code >= 500:
             raise IdentityProviderError(f'the identity provider answered {response.status_code}: {response.text}')
         return response
@@ -46,13 +57,13 @@ def _uv(*arguments: str) -> str:
 @contextmanager
 def identity_provider_process(port: int, log: Path, script: Path = PROVIDER_SCRIPT) -> Generator[IdentityProvider]:
     """Run the provider on `port` until the block ends."""
-    provider = IdentityProvider(f'http://127.0.0.1:{port}', sub='sub-7f3a9c', name='Dana Tester')
-    claims = json.dumps({'sub': provider.sub, 'name': provider.name})
+    provider = IdentityProvider(f'http://127.0.0.1:{port}')
+    users = [argument for person in (DANA, SAM) for argument in ('--user-claims', json.dumps(asdict(person)))]
     # Done before the startup timeout begins, as the first run may have to download the packages.
     _ = _uv('sync', '--locked', '--script', str(script))
     # Not `uv run`: stopping the process must stop the provider itself, even if it takes a kill.
     python = _uv('python', 'find', '--script', str(script))
-    command = [python, str(script), '--port', str(port), '--user-claims', claims]
+    command = [python, str(script), '--port', str(port), *users]
     with running_process(command, log) as process:
         discovery = f'{provider.issuer}/.well-known/openid-configuration'
         if not answers(discovery, lambda: process.poll() is None):

@@ -2,6 +2,7 @@
 
 import base64
 import json
+import shutil
 import socket
 from http.server import BaseHTTPRequestHandler, HTTPServer
 from pathlib import Path
@@ -12,7 +13,13 @@ from urllib.parse import parse_qs, urlencode, urlsplit
 import httpx2
 import pytest
 
-from tests.support.identity_provider import IdentityProvider, IdentityProviderError, identity_provider_process
+from tests.support.identity_provider import (
+    PROVIDER_SCRIPT,
+    IdentityProvider,
+    IdentityProviderError,
+    identity_provider_process,
+)
+from tests.support.process import free_port
 
 REDIRECT_URI = 'http://127.0.0.1:1/auth/oidc/callback'  # never requested
 
@@ -73,6 +80,27 @@ def test_provider_that_fails_to_answer_is_a_broken_harness():
         with pytest.raises(IdentityProviderError, match='answered 500'):
             _ = provider.authorize(f'{provider.issuer}/oauth2/authorize')
         thread.join()
+
+
+def test_environment_that_cannot_be_prepared_is_a_broken_harness(tmp_path: Path):
+    script = Path(shutil.copy(PROVIDER_SCRIPT, tmp_path))
+    lock = Path(shutil.copy(f'{PROVIDER_SCRIPT}.lock', tmp_path))
+    _ = script.write_text(script.read_text().replace('authlib<1.10', 'authlib<1.9'))  # the lock is now stale
+    locked = lock.read_bytes()
+
+    with pytest.raises(IdentityProviderError, match='needs to be updated'):
+        with identity_provider_process(free_port(), tmp_path / 'log', script):
+            pass
+
+    assert lock.read_bytes() == locked
+
+
+def test_provider_is_gone_once_its_block_ends(tmp_path: Path):
+    with identity_provider_process(free_port(), tmp_path / 'log') as provider:
+        pass
+
+    with pytest.raises(httpx2.ConnectError):
+        _ = httpx2.get(provider.issuer, trust_env=False)
 
 
 def test_provider_that_cannot_start_is_a_broken_harness(tmp_path: Path):

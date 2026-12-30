@@ -41,7 +41,9 @@ from tests.support.caldav_client import (
     lines_by_uid,
     make_calendar,
     object_lines,
+    objects_by_uid,
     rewrite_todo,
+    todo_properties,
 )
 from tests.support.process import answers, free_port, running_process
 from tests.support.stand_in import DROPPED, Proxy, Reply, serving
@@ -146,12 +148,16 @@ def sign_in(settings: Settings) -> str:
         return database.sign_in(Identity('sub-1', 'Dan')).token
 
 
-def snapshot_uids(settings: Settings, token: str) -> set[str]:
-    """The UIDs in the first event of a new connection."""
+def snapshot_titles(settings: Settings, token: str) -> dict[str, str]:
+    """The title of each task, by UID, in the first event of a new connection."""
     url = f'{settings.public_url}/events'
     with httpx2.stream('GET', url, headers=session_cookie(token), trust_env=False, timeout=10) as response:
         data = next(line for line in response.iter_lines() if line.startswith('data: '))
-    return {task['uid'] for task in json.loads(data.removeprefix('data: '))['tasks']}
+    return {task['uid']: task['summary'] for task in json.loads(data.removeprefix('data: '))['tasks']}
+
+
+def snapshot_uids(settings: Settings, token: str) -> set[str]:
+    return set(snapshot_titles(settings, token))
 
 
 @pytest.mark.parametrize('config', [None, ''], ids=['unset', 'empty'])
@@ -597,6 +603,39 @@ def test_completing_through_the_api_does_not_wait_for_a_poll(
 
         assert response.status_code == 200
         eventually(lambda: followed_up(dav, chores), seconds=5)
+
+
+def test_reopening_through_the_api_removes_only_the_untouched_follow_up(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    settings = replace(settings, poll_interval_seconds=60)
+    chores = add_chores(settings, dav)
+    config = settings.write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        token = sign_in(settings)
+        url = f'{settings.public_url}/lists/chores/tasks/first'
+        headers = session_cookie(token)
+        completed = httpx2.post(f'{url}/complete', headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+        assert completed.status_code == 200
+        eventually(lambda: followed_up(dav, chores), seconds=5)
+
+        _, empty = the_follow_ups(dav, chores)
+        uid = todo_properties(empty)['UID']
+        # Calcify holds it, so it has read back what it wrote and the edit below is someone else's.
+        eventually(lambda: uid in snapshot_titles(settings, token))
+        rewrite_todo(dav, objects_by_uid(dav, chores.empty_list)[uid], {'SUMMARY': 'Renamed'})
+        headers |= {'If-Match': completed.json()['etag']}
+        response = httpx2.post(f'{url}/reopen', headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+
+        assert response.status_code == 200
+        eventually(lambda: not follow_ups(dav, chores.start_list), seconds=5)
+        # The list is synced only after the delete is refused.
+        eventually(lambda: snapshot_titles(settings, token)[uid] == 'Renamed', seconds=5)
+        [kept] = follow_ups(dav, chores.empty_list)
+        assert todo_properties(kept)['SUMMARY'] == 'Renamed'
 
 
 def test_a_chore_completed_while_stopped_is_followed_up_once(

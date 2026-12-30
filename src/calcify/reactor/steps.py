@@ -1,12 +1,12 @@
 """The one failure rule for the reactor's task writes: which wait and are tried again, and which are dropped."""
 
 import logging
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 
 from calcify.model.ports import Conflict, NotFound, StoreError, UnwritableTask, WrongStatus
-from calcify.model.tasks import Task, TaskUid
+from calcify.model.tasks import Task, TaskStatus, TaskUid
 
 MAX_TRIES = 10
 """How many complete sync passes a waiting step may fail at before it is given up."""
@@ -27,6 +27,15 @@ class Completion:
     def same_as(self, other: Completion) -> bool:
         """By the instance's own ``completed``: ``at`` is not compared."""
         return (self.instance.uid, self.instance.completed) == (other.instance.uid, other.instance.completed)
+
+    def holds_in(self, tasks: Iterable[Task]) -> bool:
+        """Whether the instance is still completed with this completion, in whichever list it now is."""
+        return any(
+            task.uid == self.instance.uid
+            and task.status == TaskStatus.COMPLETED
+            and task.completed == self.instance.completed
+            for task in tasks
+        )
 
 
 @dataclass(frozen=True, slots=True, eq=False)

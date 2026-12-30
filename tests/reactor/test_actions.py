@@ -2,16 +2,14 @@
 
 import asyncio
 import logging
-from collections.abc import Sequence
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
-from zoneinfo import ZoneInfo
 
 import pytest
 
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import Conflict, StoreError, UnwritableTask
-from calcify.model.tasks import Alarm, DueDate, Member, Task, TaskStatus, TaskUid, TemplateId
+from calcify.model.tasks import Alarm, DueDate, Member, Task, TaskStatus, TemplateId
 from calcify.model.templates import (
     Action,
     AfterCompletionSchedule,
@@ -20,7 +18,6 @@ from calcify.model.templates import (
     DueRule,
     FixedAssignee,
     InstanceChanges,
-    NoAssignee,
     NoSchedule,
     OffsetDue,
     RotationAssignee,
@@ -29,27 +26,30 @@ from calcify.model.templates import (
     Template,
     UpdateAction,
 )
-from calcify.reactor import Completion, TaskActions, Write
+from calcify.reactor import Completion
 from tests.reactor.helpers import (
     A_DAY_LATER,
-    BARRIER,
+    BIN_FIRST,
     EARLIER,
     LIMIT,
     NOON,
+    RENAME,
     SAVED,
-    FakeActions,
+    RealActions,
     World,
-    new_world,
+    complete_bin,
+    create,
+    follow_ups,
+    made_from,
+    real_world,
     started,
-    template,
+    task_actions,
 )
-from tests.state.helpers import CHORES, ERRANDS, WatchedStore
+from tests.state.helpers import CHORES, ERRANDS
 from tests.support.account import TIMEZONE, warnings
 
-BIN_FIRST = '39f43bb4-78c0-5d2b-a208-d9bff3946c23'
-"""The UID that action 0 gives for task ``bin`` completed at ``NOON``."""
 BIN_FIRST_WITHOUT_A_TIME = '0e3fab71-23a6-51bd-a83c-ca9a75c60120'
-"""The same for a completion without a time."""
+"""As ``BIN_FIRST``, for a completion without a time."""
 
 EVENING = datetime(2027, 1, 15, 7, 30, tzinfo=UTC)
 """The evening of the 14th in ``TIMEZONE``."""
@@ -58,94 +58,13 @@ ALARM = Alarm(CalendarDuration())
 FOUR_HOURS = CalendarDuration(seconds=4 * 3600)
 ONE_DAY = CalendarDuration(days=1)
 
-HOUSEHOLD = (Member('a', 'A'), Member('b', 'B'), Member('c', 'C'))
 ROTATION = RotationAssignee(('a', 'b', 'c'))
-
-RENAME = InstanceChanges(summary='New')
-
-
-def create(template_id: TemplateId, *, due: DueRule | None = None, list_id: str | None = None) -> CreateAction:
-    return CreateAction(template_id, due or ScheduleDue(), list_id, NoAssignee())
-
-
-def made_from(template_id: TemplateId, *actions: Action, schedule: Schedule | None = None) -> Template:
-    return replace(template(template_id), on_completed=actions, schedule=schedule or NoSchedule())
 
 
 def completed_bin(completed: datetime | None = NOON, **fields: object) -> Task:
     """An instance of ``bins`` as its trigger sees it."""
     task = Task(CHORES.id, 'bin', '', 'bin', template_id='bins', status=TaskStatus.COMPLETED, completed=completed)
     return replace(task, **fields)
-
-
-class RefusingStore(WatchedStore):
-    """Treats the create of an instance by what its template is, and its update by its UID."""
-
-    def __init__(self):
-        super().__init__()
-        self.refusals: dict[TemplateId, Exception] = {}
-        """What the create raises, with nothing stored."""
-        self.lost: set[TemplateId] = set()
-        """The task is stored, and the answer to the first create is lost."""
-        self.stuck: set[TemplateId] = set()
-        """The create never reaches the server."""
-        self.reached = asyncio.Event()
-        """Set when a stuck create is called."""
-        self.creates: list[TemplateId | None] = []
-        """The template of the task of every ``create`` call."""
-        self.down: set[TaskUid] = set()
-        """The update raises ``StoreError``, with nothing stored."""
-        self.updates: list[TaskUid] = []
-        """The task of every ``update`` call."""
-
-    async def update(self, task: Task) -> Task:
-        self.updates.append(task.uid)
-        if task.uid in self.down:
-            self.writes.append('update')
-            raise StoreError('down')
-        return await super().update(task)
-
-    async def create(self, task: Task) -> Task:
-        self.creates.append(task.template_id)
-        if task.template_id in self.stuck:
-            self.reached.set()
-            _ = await asyncio.Event().wait()
-        if task.template_id is not None and (refusal := self.refusals.get(task.template_id)) is not None:
-            self.writes.append('create')
-            raise refusal
-        stored = await super().create(task)
-        if task.template_id in self.lost:
-            self.lost.remove(task.template_id)
-            raise StoreError('the answer was lost')
-        return stored
-
-
-class RealActions(FakeActions):
-    """``TaskActions``, but for the barrier that ``World.settle`` waits on."""
-
-    def __init__(self, world: World):
-        super().__init__()
-        self._real = task_actions(world)
-
-    async def writes(self, action: Action, position: int, completion: Completion) -> Sequence[Write]:
-        if action.template_id == BARRIER:
-            return await super().writes(action, position, completion)
-        return await self._real.writes(action, position, completion)
-
-
-def task_actions(world: World, timezone: ZoneInfo = TIMEZONE) -> TaskActions:
-    return TaskActions(writer=world.state, reader=world.state, definitions=world.definitions, timezone=timezone)
-
-
-async def real_world(*templates: Template, checkpoint: datetime | None = NOON) -> tuple[World, RefusingStore]:
-    """A world whose reactor, once started, runs ``TaskActions``."""
-    store = RefusingStore()
-    world = await new_world(checkpoint, store)
-    world.definitions.household = HOUSEHOLD
-    for added in templates:
-        world.definitions.add(added)
-    world.actions = RealActions(world)
-    return world, store
 
 
 async def run_action(world: World, action: Action, completion: Completion, position: int = 0):
@@ -161,20 +80,6 @@ async def made(action: CreateAction, instance: Task, *templates: Template, at: d
     await run_action(world, action, Completion(instance, at))
     (task,) = world.state.tasks()
     return task
-
-
-async def complete_bin(world: World, **fields: object):
-    """Add an instance of ``bins``, and complete it for the running reactor."""
-    _ = await world.add('bin', 'bins', **fields)
-    _ = await world.complete('bin')
-    await world.settle()
-
-
-def follow_ups(world: World, uid: TaskUid = 'bin') -> dict[TemplateId | None, Task]:
-    found = [task for task in world.state.tasks() if task.prev_uid == uid]
-    by_template = {task.template_id: task for task in found}
-    assert len(by_template) == len(found)
-    return by_template
 
 
 @pytest.mark.parametrize('created', ['bins', 'other'], ids=['its own template', 'another template'])

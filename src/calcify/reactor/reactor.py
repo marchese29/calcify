@@ -1,4 +1,4 @@
-"""Follows the local copy, and runs a template's actions when an instance is completed."""
+"""Follows the local copy: runs a template's actions when an instance is completed, and takes them back."""
 
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
@@ -8,9 +8,9 @@ from typing import Protocol
 
 from calcify.model.changes import Change, SyncFinished, TaskAdded, TaskDeleted, TaskUpdated
 from calcify.model.ports import Checkpoint, Definitions, TaskFeed, TaskReader
-from calcify.model.tasks import Task, TaskStatus
+from calcify.model.tasks import Task
 from calcify.model.templates import Action
-from calcify.reactor.happened import Completed, completed_since, what_happened
+from calcify.reactor.happened import Completed, Reopened, completed_since, what_happened
 from calcify.reactor.steps import Completion, Step, Steps
 
 _log = logging.getLogger(__name__)
@@ -18,7 +18,7 @@ _log = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class Write:
-    """One task write that an action asks for.
+    """One task write that ``Actions`` asks for.
 
     ``name`` is for the log. ``call`` may be called again after it raises ``StoreError`` or ``Conflict``.
     """
@@ -28,13 +28,17 @@ class Write:
 
 
 class Actions(Protocol):
-    """What the actions of a completed trigger do."""
+    """What completing an instance writes, and un-completing it."""
 
     async def writes(self, action: Action, position: int, completion: Completion) -> Sequence[Write]:
         """The writes that the action at ``position`` in ``on_completed`` needs. It makes none itself.
 
         It is asked when the action's turn comes, after the writes of the actions before it were tried.
         """
+        ...
+
+    def deletes(self, instance: Task) -> Sequence[Write]:
+        """The deletes of the untouched follow-ups of ``instance``, which was reopened. It makes none itself."""
         ...
 
 
@@ -114,9 +118,13 @@ class Reactor:
             case TaskAdded(task=task):
                 await self._run_found((task,))
             case TaskUpdated():
-                # A reopening is left alone.
-                if isinstance(happened := what_happened(change), Completed):
-                    await self._trigger(happened)
+                match what_happened(change):
+                    case Completed() as completed:
+                        await self._trigger(completed)
+                    case Reopened() as reopened:
+                        await self._take_back(reopened)
+                    case None:
+                        pass
             case _:
                 pass
 
@@ -151,10 +159,12 @@ class Reactor:
             for write in writes:
                 await self._steps.run(Step(write.name, write.call, completion))
 
+    async def _take_back(self, reopened: Reopened):
+        """Delete the follow-ups that nobody has touched."""
+        if await self._definitions.template(reopened.template_id) is None:
+            return
+        for write in self._actions.deletes(reopened.instance):
+            await self._steps.run(Step(write.name, write.call))
+
     def _still_completed(self, completion: Completion) -> bool:
-        """Looks in every list, so that moving a task does not lose what waits for it."""
-        instance = completion.instance
-        return any(
-            task.uid == instance.uid and task.status == TaskStatus.COMPLETED and task.completed == instance.completed
-            for task in self._reader.tasks()
-        )
+        return completion.holds_in(self._reader.tasks())

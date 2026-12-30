@@ -1,4 +1,4 @@
-"""What the actions of a completed trigger write (design doc sections 5.3 and 5.6)."""
+"""What a completed trigger's actions write, and what un-completing deletes (design doc 5.3, 5.6 and 6.7)."""
 
 import logging
 from collections.abc import Collection, Sequence
@@ -13,7 +13,7 @@ from calcify.model.assignment import UnknownMember, assign, next_assignee
 from calcify.model.instances import new_instance
 from calcify.model.ports import Conflict, Definitions, NotFound, TaskReader, TaskWriter
 from calcify.model.schedules import next_due, offset_due
-from calcify.model.tasks import DueDate, Member, Task, TaskUid, TemplateId
+from calcify.model.tasks import DueDate, ListId, Member, Task, TaskUid, TemplateId
 from calcify.model.templates import (
     KEEP,
     Action,
@@ -24,6 +24,7 @@ from calcify.model.templates import (
     Template,
     UpdateAction,
 )
+from calcify.reactor.follow_ups import FollowUps
 from calcify.reactor.reactor import Write
 from calcify.reactor.steps import Completion
 
@@ -68,7 +69,7 @@ class TaskActions:
     """``Actions`` that writes tasks."""
 
     def __init__(self, *, writer: TaskWriter, reader: TaskReader, definitions: Definitions, timezone: ZoneInfo):
-        self._writer = writer
+        self._follow_ups = FollowUps(writer)
         self._reader = reader
         self._definitions = definitions
         self._timezone = timezone
@@ -81,6 +82,16 @@ class TaskActions:
                 return (Write(name, partial(self._create, action, uid, completion)),)
             case UpdateAction():
                 return await self._updates(action, completion)
+
+    def deletes(self, instance: Task) -> Sequence[Write]:
+        return tuple(
+            Write(
+                f'the delete of task {task.uid!r} after task {instance.uid!r}',
+                partial(self._delete, task.list_id, task.uid),
+            )
+            for task in self._reader.tasks()
+            if task.prev_uid == instance.uid and self._follow_ups.completion_if_untouched(task) is not None
+        )
 
     async def _updates(self, action: UpdateAction, completion: Completion) -> Sequence[Write]:
         """A write for each instance of the template that is open now."""
@@ -97,7 +108,7 @@ class TaskActions:
         return tuple(
             Write(
                 f'the update of task {task.uid!r} after task {completion.instance.uid!r}',
-                partial(self._writer.change, task.list_id, task.uid, change, if_match=None),
+                partial(self._follow_ups.change, task.list_id, task.uid, change),
             )
             for task in self._reader.tasks()
             if _is_open_instance(task, template_id)
@@ -121,10 +132,25 @@ class TaskActions:
             prev_uid=completion.instance.uid,
         )
         try:
-            _ = await self._writer.create(task)
+            await self._follow_ups.create(task, completion)
         except Conflict:
             # The store raises this for a 404 too, so the task may well not exist.
             _log.warning('the server refused to create task %r in list %r: the follow-up may be missing', uid, list_id)
+
+    async def _delete(self, list_id: ListId, uid: TaskUid):
+        """Delete the follow-up, if it is untouched and its completion is gone. Everything is read again on each try."""
+        tasks = self._reader.tasks()
+        task = next((task for task in tasks if (task.list_id, task.uid) == (list_id, uid)), None)
+        if task is None:
+            return
+        completion = self._follow_ups.completion_if_untouched(task)
+        # Completed again with the same time, its trigger finds the UID held: this is the only follow-up.
+        if completion is None or completion.holds_in(tasks):
+            return
+        try:
+            await self._follow_ups.delete(task)
+        except Conflict, NotFound:
+            _log.info('task %r was changed or deleted elsewhere, so it is left alone', uid)
 
     def _due(self, action: CreateAction, template: Template, completion: Completion) -> DueDate | None:
         instance = completion.instance

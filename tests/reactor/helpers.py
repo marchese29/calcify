@@ -6,15 +6,27 @@ from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from itertools import count
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from calcify.model.ports import StoreError, Subscription
-from calcify.model.tasks import Member, Task, TaskStatus, TaskUid, TemplateId
-from calcify.model.templates import Action, CreateAction, NoAssignee, NoSchedule, ScheduleDue, Template
-from calcify.reactor import Completion, Reactor, Write
+from calcify.model.tasks import ListId, Member, Task, TaskStatus, TaskUid, TemplateId
+from calcify.model.templates import (
+    Action,
+    CreateAction,
+    DueRule,
+    InstanceChanges,
+    NoAssignee,
+    NoSchedule,
+    Schedule,
+    ScheduleDue,
+    Template,
+)
+from calcify.reactor import Completion, Reactor, TaskActions, Write
 from calcify.state import State, load_state
 from tests.state.helpers import CHORES, WatchedStore
+from tests.support.account import TIMEZONE
 
 NOON = datetime(2026, 12, 30, 12, tzinfo=UTC)
 EARLIER = NOON - timedelta(hours=1)
@@ -28,6 +40,11 @@ LIMIT = 10
 
 BARRIER = 'barrier'
 _barriers = count()
+
+HOUSEHOLD = (Member('a', 'A'), Member('b', 'B'), Member('c', 'C'))
+RENAME = InstanceChanges(summary='New')
+BIN_FIRST = '39f43bb4-78c0-5d2b-a208-d9bff3946c23'
+"""The UID that action 0 gives for task ``bin`` completed at ``NOON``."""
 
 
 def action(name: str) -> CreateAction:
@@ -122,6 +139,9 @@ class FakeActions:
         if name in self.broken:
             raise RuntimeError('a bug in the action')
         return tuple(self._write(write, completion) for write in self.gives.get(name, (name,)))
+
+    def deletes(self, instance: Task) -> Sequence[Write]:
+        return ()
 
     def _write(self, name: str, completion: Completion) -> Write:
         async def call():
@@ -240,3 +260,119 @@ async def started(world: World) -> AsyncGenerator[World]:
 async def running(checkpoint: datetime | None = None) -> AsyncGenerator[World]:
     async with started(await new_world(checkpoint)) as world:
         yield world
+
+
+def create(template_id: TemplateId, *, due: DueRule | None = None, list_id: str | None = None) -> CreateAction:
+    return CreateAction(template_id, due or ScheduleDue(), list_id, NoAssignee())
+
+
+def made_from(template_id: TemplateId, *actions: Action, schedule: Schedule | None = None) -> Template:
+    return replace(template(template_id), on_completed=actions, schedule=schedule or NoSchedule())
+
+
+class RefusingStore(WatchedStore):
+    """Treats the create of an instance by what its template is, and its update and delete by their UID."""
+
+    def __init__(self):
+        super().__init__()
+        self.refusals: dict[TemplateId, Exception] = {}
+        """What the create raises, with nothing stored."""
+        self.lost: set[TemplateId] = set()
+        """The task is stored, and the answer to the first create is lost."""
+        self.stuck: set[TemplateId] = set()
+        """The create never reaches the server."""
+        self.reached = asyncio.Event()
+        """Set when a stuck create is called."""
+        self.creates: list[TemplateId | None] = []
+        """The template of the task of every ``create`` call."""
+        self.down: set[TaskUid] = set()
+        """The update raises ``StoreError``, with nothing stored."""
+        self.down_deletes: set[TaskUid] = set()
+        """The delete raises ``StoreError``, with nothing deleted."""
+        self.lost_deletes: set[TaskUid] = set()
+        """The task is deleted, and the answer to the first delete is lost."""
+        self.updates: list[TaskUid] = []
+        """The task of every ``update`` call."""
+        self.deletes: list[TaskUid] = []
+        """The task of every ``delete`` call."""
+
+    def move(self, task: Task, list_id: ListId):
+        """Move a task to another list, as another client would on a server that keeps the ETag of unchanged text."""
+        self.remove(task.list_id, task.uid)
+        self._tasks[list_id][task.uid] = replace(task, list_id=list_id)
+
+    async def update(self, task: Task) -> Task:
+        self.updates.append(task.uid)
+        if task.uid in self.down:
+            self.writes.append('update')
+            raise StoreError('down')
+        return await super().update(task)
+
+    async def delete(self, task: Task):
+        self.deletes.append(task.uid)
+        if task.uid in self.down_deletes:
+            self.writes.append('delete')
+            raise StoreError('down')
+        await super().delete(task)
+        if task.uid in self.lost_deletes:
+            self.lost_deletes.remove(task.uid)
+            raise StoreError('the answer was lost')
+
+    async def create(self, task: Task) -> Task:
+        self.creates.append(task.template_id)
+        if task.template_id in self.stuck:
+            self.reached.set()
+            _ = await asyncio.Event().wait()
+        if task.template_id is not None and (refusal := self.refusals.get(task.template_id)) is not None:
+            self.writes.append('create')
+            raise refusal
+        stored = await super().create(task)
+        if task.template_id in self.lost:
+            self.lost.remove(task.template_id)
+            raise StoreError('the answer was lost')
+        return stored
+
+
+class RealActions(FakeActions):
+    """``TaskActions``, but for the barrier that ``World.settle`` waits on."""
+
+    def __init__(self, world: World):
+        super().__init__()
+        self._real = task_actions(world)
+
+    async def writes(self, action: Action, position: int, completion: Completion) -> Sequence[Write]:
+        if action.template_id == BARRIER:
+            return await super().writes(action, position, completion)
+        return await self._real.writes(action, position, completion)
+
+    def deletes(self, instance: Task) -> Sequence[Write]:
+        return self._real.deletes(instance)
+
+
+def task_actions(world: World, timezone: ZoneInfo = TIMEZONE) -> TaskActions:
+    return TaskActions(writer=world.state, reader=world.state, definitions=world.definitions, timezone=timezone)
+
+
+async def real_world(*templates: Template, checkpoint: datetime | None = NOON) -> tuple[World, RefusingStore]:
+    """A world whose reactor, once started, runs ``TaskActions``."""
+    store = RefusingStore()
+    world = await new_world(checkpoint, store)
+    world.definitions.household = HOUSEHOLD
+    for added in templates:
+        world.definitions.add(added)
+    world.actions = RealActions(world)
+    return world, store
+
+
+async def complete_bin(world: World, **fields: object):
+    """Add an instance of ``bins``, and complete it for the running reactor."""
+    _ = await world.add('bin', 'bins', **fields)
+    _ = await world.complete('bin')
+    await world.settle()
+
+
+def follow_ups(world: World, uid: TaskUid = 'bin') -> dict[TemplateId | None, Task]:
+    found = [task for task in world.state.tasks() if task.prev_uid == uid]
+    by_template = {task.template_id: task for task in found}
+    assert len(by_template) == len(found)
+    return by_template

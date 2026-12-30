@@ -311,8 +311,16 @@ const phasePlanned = await planAndRefute({
   ph: "Phase plan",
   exists: planExists(rel.phasePlan),
 });
-if (!phasePlanned.ok)
-  return { outcome: phasePlanned.reason === "design change" ? "stopped: design change" : "failed", ...phasePlanned };
+if (!phasePlanned.ok) {
+  if (phasePlanned.reason !== "design change") return { outcome: "failed", ...phasePlanned };
+  await ops(
+    `Send Dan a push notification (PushNotification via ToolSearch; skip if absent): "Calcify phase ${N}: the phase plan needs a design change before anything can be built." Then bd update ${phaseEpic} --append-notes with these findings and bd label add ${phaseEpic} human:\n${JSON.stringify(phasePlanned.designChanges, null, 2)}`,
+    `design change phase ${N}`,
+    undefined,
+    "Phase plan",
+  );
+  return { outcome: "stopped: design change", ...phasePlanned };
+}
 
 // The run order comes from each unit's "after": an unknown id would be skipped silently
 // and a cycle would never start, so both are caught before anything is committed.
@@ -500,7 +508,7 @@ const pushStory = (s, built, parentBranch) => {
   return ops(
     `Ship story ${s.id} from its worktree ${started.worktree} (branch ${started.branch}).
 - bd update ${s.id} --append-notes "Review: ${result.outcome}, ${(result.cycles || []).length} cycles."
-${deferred.length ? `- File each deferred finding as a bead: bd create --type=task --priority=3 --deps discovered-from:${s.id} --title=<title> --description=<observation, risk, reasoning, refs>:\n${JSON.stringify(deferred, null, 2)}` : ""}
+${deferred.length ? `- File each deferred finding as a bead: bd create --type=task --priority=3 --labels phase:${N} --deps discovered-from:${s.id} --title=<title> --description=<observation, risk, reasoning, refs>:\n${JSON.stringify(deferred, null, 2)}` : ""}
 - git push -u origin ${started.branch}.
 - If the branch already has an open PR (gh pr list --head ${started.branch}), use it. Otherwise gh pr create --base ${parentBranch || defaultBranch} --head ${started.branch}, titled with the story's title. Body: the bead id, the acceptance criteria, the review outcome, and "Stacked on ${parentBranch || defaultBranch}". Then add marchese29 as assignee (gh pr edit --add-assignee).
 Do not wait for checks. Return the PR number.`,
@@ -553,7 +561,8 @@ const mergeStory = async (s, built, shipped) => {
 - If the PR's base is not ${defaultBranch}, gh pr edit ${shipped.pr} --base ${defaultBranch}.
 - If origin/${defaultBranch} has commits the branch lacks, git merge --no-edit origin/${defaultBranch} in the worktree. A conflict you can resolve without changing behavior, resolve and commit; otherwise git merge --abort and report conflict. Push, and wait for checks again (gh pr checks --watch); report red with failures if they fail.
 - gh pr merge ${shipped.pr} --merge (a merge commit; never squash or rebase).
-- bd close ${s.id}; git worktree remove ${started.worktree} (if it refuses over leftover files, leave the worktree and say so in failures; the merge still counts).`,
+- bd close ${s.id} straight after the merge: a resumed run knows a merged story by its closed bead.
+Do not remove the worktree: a later step does.`,
     `merge ${s.id}`,
     MERGED,
   );
@@ -566,7 +575,7 @@ ${m.failures}`,
     );
     if (!fixed) break;
     m = await ops(
-      `In ${started.worktree}: git push, gh pr checks ${shipped.pr} --watch; if green, gh pr merge ${shipped.pr} --merge, then bd close ${s.id} and git worktree remove ${started.worktree}. Report red with failures otherwise.`,
+      `In ${started.worktree}: git push, gh pr checks ${shipped.pr} --watch; if green, gh pr merge ${shipped.pr} --merge, then bd close ${s.id}. Report red with failures otherwise. Do not remove the worktree.`,
       `merge ${s.id} ${round + 1}`,
       MERGED,
     );
@@ -575,6 +584,14 @@ ${m.failures}`,
     await escalate(s, `merge stopped: ${m ? m.state : "agent died"}`, (m && m.failures) || "");
     return { ok: false };
   }
+  // The worktree list belongs to the main checkout, so removing one takes its lock.
+  // The merge already counts: a tidy that fails leaves a stray worktree, not an unmerged story.
+  await inMain(() =>
+    ops(
+      `Story ${s.id} merged as PR ${shipped.pr}. Tidy up: git worktree remove ${started.worktree} (if it refuses over leftover files, leave the worktree and say so).`,
+      `tidy ${s.id}`,
+    ),
+  );
   return { ok: true };
 };
 

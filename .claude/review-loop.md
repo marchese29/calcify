@@ -20,6 +20,13 @@ End gates, run once before the implementer reports. These match `.github/workflo
 - `uv run pytest`
 - `uv run pytest phase_tests`
 
+CI runs only Radicale, so one more end gate applies when the change touches CalDAV: anything under `src/calcify/store/`, `src/calcify/sources/` or `src/calcify/codec/`, or any test that uses the `caldav_server` fixture (including `phase_tests/`). It needs Docker:
+
+- `uv run pytest --caldav-server=stalwart`
+- `uv run pytest phase_tests --caldav-server=stalwart`
+
+A test must not assume what only Radicale does, such as the account living at `/`. If Docker is not available, say so in the report and do not claim the gate passed.
+
 If a dependency changed, `uv lock` must have run and `uv.lock` must be in the same commit as `pyproject.toml`.
 
 ## Commits

@@ -324,7 +324,7 @@ household.
 A member is created the first time someone signs in, and is identified by the
 provider's `sub` claim, so renaming an account keeps the same member. Deciding
 who may sign in is the provider's job. The config file names the admin member,
-who can list, rename, deactivate and remove members.
+who can list, rename and remove members.
 
 The member record is what tasks are assigned to. Signing in to calcify is
 unrelated to the CalDAV account: members never see or need the CalDAV
@@ -384,6 +384,7 @@ soon as the server accepts them, with no wait for a sync.
 | `POST /lists/{list}/tasks` | Create a one-off task, with an optional assignee |
 | `PATCH /lists/{list}/tasks/{uid}` | Change fields. Sends the task's ETag as `If-Match`; a stale ETag returns `412` |
 | `POST /lists/{list}/tasks/{uid}/complete` | Complete a task. Its template's actions run immediately instead of waiting for the next poll |
+| `POST /lists/{list}/tasks/{uid}/reopen` | Set a completed task back to open. Takes `If-Match`. The task returns to the stream with `task.upserted`, and the un-completing rule in 6.7 runs immediately |
 | `POST /lists/{list}/tasks/{uid}/postpone` | Move a task to a new due date, optionally shifting its template's schedule |
 | `POST /lists/{list}/tasks/{uid}/skip` | Cancel a task and create its template's next instance |
 | `DELETE /lists/{list}/tasks/{uid}` | Delete a task. Also takes `If-Match` |

@@ -37,7 +37,7 @@ happen.
 | --- | --- | --- |
 | 0. Prove storage | Answer the untested risks in design section 11 against Stalwart and Apple Reminders | The exception: a check script against Stalwart, plus a written record of the checks done on a phone. It gates design changes, not code |
 | 1. Live read-only state | Calcify syncs every list into the local copy and streams it | A member signs in through the test identity provider and opens `/events`; the snapshot holds every open task. A task changed by a direct CalDAV write, standing in for Reminders, arrives on the stream within one poll |
-| 2. Shared to-do list | One-off tasks can be created, edited, completed, deleted, assigned and claimed through the API | Two members create, edit, assign, claim, complete and delete tasks. A stale `PATCH` after a direct CalDAV edit returns 412, and the CalDAV server ends up holding exactly the expected tasks |
+| 2. Shared to-do list | One-off tasks can be created, edited, completed, reopened, deleted, assigned and claimed through the API | Two members create, edit, assign, claim, complete, reopen and delete tasks. A stale `PATCH` after a direct CalDAV edit returns 412, and the CalDAV server ends up holding exactly the expected tasks |
 | 3. Chores | Templates, schedules, the completed trigger, Create and Update actions, rotation, and the un-complete and delete rules | Completing "Start dishwasher" by a direct CalDAV write creates both follow-ups with the right due dates and assignees. Rotation cycles. A restart mid-trigger or a repeated poll creates no duplicate. Un-completing removes untouched follow-ups |
 | 4. Overdue and history | Postpone, skip and history | Postpone with and without a schedule shift, skip, and a history that returns the whole chain across lists |
 | 5. Faster change notices | A JMAP push change source for Stalwart. Packaging and deployment are planned later | Against a Stalwart container, a CalDAV change reaches `/events` through JMAP push faster than the poll |
@@ -248,8 +248,8 @@ design doc.
 
 1. **Sign-in and members.** OIDC only for now; passwords may come later. A
    member is created on first sign-in and identified by the provider's `sub`
-   claim. The config file names the admin, who gets routes to list, rename,
-   deactivate and remove members.
+   claim. The config file names the admin, who gets routes to list, rename and
+   remove members.
 2. **Calendar schedules.** A template stores an RRULE-style string in the
    database, computed with an existing library. It is never written to CalDAV.
 3. **Rotation.** The next member is derived from the previous instance's
@@ -278,14 +278,15 @@ design doc.
 
 **E2.2 Task mutations** (Server)
 
-- `POST /lists/{list}/tasks`, `PATCH`, `/complete` and `DELETE` on one-off
-  tasks, with 412 on a stale ETag. Completing runs nothing yet. [7.2]
+- `POST /lists/{list}/tasks`, `PATCH`, `/complete`, `/reopen` and `DELETE` on
+  one-off tasks, with 412 on a stale ETag. Completing and reopening run nothing
+  yet. [7.2]
 
 **E2.3 Members** (Server)
 
-- Admin routes to list, rename, deactivate and remove members, and `member.*`
-  events. Members come into being by signing in, so there is no create route.
-  This needs a small design update (see open questions).
+- Admin routes to list, rename and remove members, and `member.*` events.
+  Members come into being by signing in, so there is no create route.
+- The epic adds these routes to the API tables in design section 7.
 
 **E2.4 Assignment and claiming** (Domain, Server)
 
@@ -333,7 +334,8 @@ design doc.
 **E3.6 Built-in rules** (Domain)
 
 - Un-completing deletes the follow-ups that completion created, each with the
-  ETag calcify wrote. [6.7]
+  ETag calcify wrote. Reopening through the API runs the rule at once. [6.7,
+  7.2]
 - Deleting or cancelling an open instance creates nothing; a template with no
   open instance shows as not running.
 

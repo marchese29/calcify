@@ -21,6 +21,15 @@ Epic `calcify-skx.3`. This file ranks below the design, the
   message that names the part, never with the message of Python's `int()`.
   Which texts are refused is unchanged. Whether the API shows the message of
   an `InvalidSchedule` is E3.8's to settle. (decided by triage, 2026-12-30)
+- `next_due` and `first_due` in `src/calcify/model/schedules.py` raise
+  `OverflowError` when the due date can't be expressed before the year 10000,
+  and their docstrings say so. That happens for a schedule with a `time` whose
+  point is 9999-12-31 and whose time falls in the year 10000 in UTC, and for
+  an after-completion interval that passes the year 9999. It is not turned
+  into `None`: the epic plan keeps `None` for a pattern with no point left,
+  and this point exists. It takes a date at the end of year 9999 set in
+  another client. A caller treats the error as it treats the one from
+  `offset_due`: a step that can't work. (decided by triage, 2026-12-30)
 
 ## Review-pass rules
 

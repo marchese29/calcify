@@ -2,6 +2,7 @@
 
 import re
 from datetime import date, datetime
+from datetime import time as TimeOfDay
 from itertools import islice
 
 from dateutil.rrule import rrulestr
@@ -33,6 +34,20 @@ def check_pattern(pattern: str, starts: date):
     moved = datetime(starts.year + _YEARS_AHEAD, starts.month, starts.day)
     if len(list(islice(rrulestr(pattern, dtstart=moved), 2))) < 2:
         raise ValueError(f'the pattern does not repeat: {pattern!r}')
+
+
+def first_point(pattern: str, starts: date, day: date, *, inclusive: bool) -> date | None:
+    """The first point of a checked ``pattern`` from ``starts`` that is after ``day``, or on it if ``inclusive``.
+
+    ``None`` if there is none up to the end of the year 9999.
+    """
+    rule = rrulestr(pattern, dtstart=datetime.combine(starts, TimeOfDay.min))
+    try:
+        point = rule.after(datetime.combine(day, TimeOfDay.min), inc=inclusive)
+    except ValueError:
+        # some patterns raise this at the end of the year 9999, where most just stop
+        return None
+    return None if point is None else point.date()
 
 
 def _check_text(pattern: str):

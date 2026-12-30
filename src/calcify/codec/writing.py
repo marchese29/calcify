@@ -48,6 +48,8 @@ class _Property:
 def update(ics: str, task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
     """``ics`` with the fields of ``task`` that differ from it rewritten, and every other line as it was.
 
+    The exception: a new status removes ``PERCENT-COMPLETE``.
+
     Raises ``UnreadableTask`` or ``UnwritableTask``.
     """
     reading = read(ics, list_id=task.list_id, etag=task.etag, timezone=timezone)
@@ -67,6 +69,8 @@ def update(ics: str, task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
         others['DURATION'] = None
         if 'DUE' not in todo:  # the due date came from the DURATION
             written.add('due')
+    if 'status' in changed:  # or a reopened task stays done in clients that go by the percentage
+        others['PERCENT-COMPLETE'] = None
     if 'completed' in changed and read_status(read_text(todo, 'STATUS'), task.completed) != task.status:
         written.add('status')
     stamp = write_utc(now)

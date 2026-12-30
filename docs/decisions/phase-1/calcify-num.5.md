@@ -32,6 +32,31 @@ the epic plan.
   second name for the same object suggests a difference that isn't there.
   (decided by triage, 2026-12-29)
 
+- A Stalwart startup error carries the container's log, read from both of
+  `docker logs`' streams, because Stalwart logs to stderr and the container is
+  removed straight afterwards. The wait stops as soon as the container is no
+  longer running, as Radicale's does when its process exits. A test with a
+  stand-in `docker` on `PATH` shows both, so the default suite still runs no
+  real Docker command. (decided by triage, 2026-12-29)
+- One test runs pytest itself with `--caldav-server=stalwart` and no `docker`
+  on `PATH`, on a single fixture-using test, and asserts an error that names
+  Docker with nothing passed or skipped. Calling `stalwart_server()` directly
+  proves the error but not that the option selects Stalwart, which is what
+  S3's criterion 5 protects. (decided by triage, 2026-12-29)
+- Each test server has its own module in `tests/support/`: `radicale.py` and
+  `stalwart.py`, with what they share in `caldav.py`. `caldav_server.py` holds
+  only the `--caldav-server` option and the fixtures, so the choice of server
+  is the first thing in it. (decided by triage, 2026-12-29)
+- An error from Stalwart's command line tool names the Stalwart command that
+  was refused (for example `update Calendar`), not Docker. A `docker run` exit
+  status of 125 is Docker's own failure and keeps the Docker heading.
+  (decided by triage, 2026-12-29)
+- `wait_until_answering` in `tests/support/caldav.py` takes `running` as a
+  required argument. Every test server can say whether it is still running,
+  and a default of "always running" lets a new server poll a dead process for
+  the whole startup timeout without the type checker noticing. (decided by
+  triage, 2026-12-29)
+
 ## Review-pass rules
 
 - `new_caldav_account` is part of the shared fixture contract. Whatever

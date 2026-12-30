@@ -19,6 +19,7 @@ uv run uvicorn calcify.app:app --reload                # dev server with reload,
 uv run calcify                                         # plain server, :8000
 curl localhost:8000/                                   # {"message":"Hello, world"}
 uv run pytest                                          # tests
+uv run pytest phase_tests                              # phase tests, expected to fail until their phase is done
 uv run ruff check && uv run ruff format --check        # lint
 uv run basedpyright                                    # type check
 ```
@@ -33,4 +34,4 @@ uv run pytest --caldav-server=stalwart
 uv run pytest phase_tests --caldav-server=stalwart --runxfail
 ```
 
-The second works once the phase-test story has added `phase_tests/`.
+The second fails until phase 1 is done.

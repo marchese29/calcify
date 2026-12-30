@@ -18,6 +18,7 @@ End gates, run once before the implementer reports. These match `.github/workflo
 - `uv run ruff format --check`
 - `uv run basedpyright`
 - `uv run pytest`
+- `uv run pytest phase_tests`
 
 If a dependency changed, `uv lock` must have run and `uv.lock` must be in the same commit as `pyproject.toml`.
 

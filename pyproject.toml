@@ -37,7 +37,7 @@ constraint-dependencies = ["authlib<1.10"]
 [tool.basedpyright]
 typeCheckingMode = "strict"
 pythonVersion = "3.15"
-include = ["src", "tests", "conftest.py"]
+include = ["src", "tests", "phase_tests", "conftest.py"]
 venvPath = "."
 venv = ".venv"
 reportUnusedImport = false  # ruff F401 covers this

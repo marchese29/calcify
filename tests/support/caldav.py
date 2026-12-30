@@ -7,7 +7,7 @@ from tests.support.process import answers
 
 
 class CalDavServerError(Exception):
-    """The test server could not be set up. A broken harness, never a failed assertion."""
+    """The test server could not be set up, or refused a test's request. A broken harness, never a failed assertion."""
 
 
 @dataclass(frozen=True)

@@ -159,9 +159,10 @@ def test_an_outage_keeps_the_tasks_and_logs_each_list(store: WatchedStore, caplo
 
             assert await pending(subscription) == []
             warnings = [record for record in caplog.records if record.levelno == logging.WARNING]
-            assert len(warnings) == 2
-            assert CHORES.id in warnings[0].getMessage()
-            assert ERRANDS.id in warnings[1].getMessage()
+            assert len(warnings) == 3
+            assert 'look up' in warnings[0].getMessage()
+            assert CHORES.id in warnings[1].getMessage()
+            assert ERRANDS.id in warnings[2].getMessage()
             async with state.subscribe() as during:
                 assert during.open_tasks == (held,)
 

@@ -1,0 +1,114 @@
+"""Task lists made and renamed on a real CalDAV server while the local copy is running."""
+
+import asyncio
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import asynccontextmanager
+
+import httpx2
+import pytest
+
+from calcify.model.changes import ListAdded, ListUpdated, TaskAdded
+from calcify.model.ports import NotFound, Subscription
+from calcify.model.tasks import TaskList
+from calcify.state import State, load_state
+from calcify.store import open_store
+from tests.state.helpers import pending, task
+from tests.support.account import TIMEZONE, account_config, put_task, warnings
+from tests.support.caldav import CalDavAccount
+from tests.support.caldav_client import dav_client, make_calendar, objects_by_uid, rename_calendar
+
+LIMIT = 60
+"""Seconds for a whole test. Generous, so that a slow server can't fail it."""
+
+
+@pytest.fixture
+def client(caldav_server: CalDavAccount) -> Iterator[httpx2.Client]:
+    """Another client of the test's account."""
+    with dav_client(caldav_server) as client:
+        yield client
+
+
+@asynccontextmanager
+async def _subscribed(
+    account: CalDavAccount, caplog: pytest.LogCaptureFixture
+) -> AsyncGenerator[tuple[State, Subscription]]:
+    """The local copy of the account, without the list `hidden`, and a subscriber to it.
+
+    What was logged while loading is cleared.
+    """
+    config = account_config(account, exclude=('hidden',))
+    async with asyncio.timeout(LIMIT), open_store(config, TIMEZONE) as store:
+        state = await load_state(store)
+        caplog.clear()
+        async with state.subscribe() as subscription:
+            yield state, subscription
+
+
+def test_a_list_made_by_another_client_is_published_and_can_be_written_to(
+    caldav_server: CalDavAccount, client: httpx2.Client, caplog: pytest.LogCaptureFixture
+):
+    async def run():
+        async with _subscribed(caldav_server, caplog) as (state, subscription):
+            garden = make_calendar(client, 'garden', name='Garden')
+            put_task(client, f'{garden}weed.ics', 'weed')
+            await state.sync()
+
+            listed, added = await pending(subscription)
+            assert listed == ListAdded(TaskList('garden', 'Garden'))
+            assert isinstance(added, TaskAdded)
+            assert (added.task.list_id, added.task.uid) == ('garden', 'weed')
+            assert warnings(caplog) == []
+
+            _ = await state.create(task('mow', 'garden'))
+            assert 'mow' in objects_by_uid(client, garden)
+
+    asyncio.run(run())
+
+
+def test_a_rename_by_another_client_is_published_alone(
+    caldav_server: CalDavAccount, client: httpx2.Client, caplog: pytest.LogCaptureFixture
+):
+    chores = make_calendar(client, 'chores', name='Chores')
+    put_task(client, f'{chores}held.ics', 'held')
+
+    async def run():
+        async with _subscribed(caldav_server, caplog) as (state, subscription):
+            rename_calendar(client, chores, 'House')
+            await state.sync()
+
+            assert await pending(subscription) == [
+                ListUpdated(TaskList('chores', 'Chores'), TaskList('chores', 'House'))
+            ]
+
+    asyncio.run(run())
+
+
+def test_an_excluded_list_and_a_calendar_of_events_are_not_published(
+    caldav_server: CalDavAccount, client: httpx2.Client, caplog: pytest.LogCaptureFixture
+):
+    async def run():
+        async with _subscribed(caldav_server, caplog) as (state, subscription):
+            _ = make_calendar(client, 'hidden')
+            _ = make_calendar(client, 'meetings', 'VEVENT')
+            await state.sync()
+
+            assert await pending(subscription) == []
+            assert warnings(caplog) == []
+            for list_id in ('hidden', 'meetings'):
+                with pytest.raises(NotFound):
+                    _ = await state.create(task('a', list_id))
+
+    asyncio.run(run())
+
+
+def test_syncs_do_not_warn_again_about_an_excluded_list_that_is_missing(
+    caldav_server: CalDavAccount, caplog: pytest.LogCaptureFixture
+):
+    async def run():
+        async with _subscribed(caldav_server, caplog) as (state, _):
+            for _round in range(3):
+                await state.sync()
+
+            assert warnings(caplog) == []
+
+    asyncio.run(run())

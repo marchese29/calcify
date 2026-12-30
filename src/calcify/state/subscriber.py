@@ -3,7 +3,7 @@
 import asyncio
 from typing import Self
 
-from calcify.model.changes import TaskChange
+from calcify.model.changes import Change
 
 MAX_PENDING_CHANGES = 1000
 
@@ -15,18 +15,18 @@ class Changes:
     """
 
     def __init__(self):
-        self._queue: asyncio.Queue[TaskChange] = asyncio.Queue(MAX_PENDING_CHANGES)
+        self._queue: asyncio.Queue[Change] = asyncio.Queue(MAX_PENDING_CHANGES)
 
     def __aiter__(self) -> Self:
         return self
 
-    async def __anext__(self) -> TaskChange:
+    async def __anext__(self) -> Change:
         try:
             return await self._queue.get()
         except asyncio.QueueShutDown:
             raise StopAsyncIteration from None
 
-    def put(self, change: TaskChange):
+    def put(self, change: Change):
         """Queue a change, unless the subscriber has been ended."""
         try:
             self._queue.put_nowait(change)

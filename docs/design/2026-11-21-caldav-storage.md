@@ -398,6 +398,9 @@ soon as the server accepts them, with no wait for a sync.
 | `GET /lists/{list}/tasks/{uid}/history` | Earlier instances in the task's chain, newest first |
 | `POST /auth/logout`, OIDC callback | Sign-in. Sets a session cookie |
 | `GET /me` | The signed-in member |
+| `GET /members` | Every member. Admin only |
+| `PATCH /members/{id}` | Rename a member; the id does not change. Admin only |
+| `DELETE /members/{id}` | Remove a member; tasks assigned to them keep the id. Admin only |
 
 ### 7.4 Auth and the client
 

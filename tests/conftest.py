@@ -10,7 +10,7 @@ import pytest
 from fastapi.testclient import TestClient
 from starlette.datastructures import State
 
-from calcify.api import Context, attach
+from calcify.api import Context, Membership, attach
 from calcify.app import app
 from calcify.db import Database
 from calcify.model.config import OidcConfig
@@ -37,7 +37,9 @@ def attached(tmp_path: Path, clock: Clock, public_url: str, monkeypatch: pytest.
     with closing(Database(tmp_path / 'calcify.db', clock=clock)) as database:
         # No provider listens there. A test that signs in attaches its own.
         oidc = OidcConfig('http://127.0.0.1:1', 'calcify', 'test-client-secret')
-        context = Context(database, public_url, oidc, asyncio.run(load_state(InMemoryTaskStore([]))))
+        context = Context(
+            database, public_url, oidc, asyncio.run(load_state(InMemoryTaskStore([]))), Membership(database)
+        )
         attach(app, context)
         yield context
 

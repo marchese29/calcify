@@ -19,6 +19,8 @@ MIGRATIONS: tuple[Migration, ...] = (
         )
         """,
     ),
+    # A removed member's row is kept, so their id is never given to someone else.
+    ('ALTER TABLE members ADD COLUMN removed INTEGER NOT NULL DEFAULT 0',),
 )
 """Only ever appended to: ``PRAGMA user_version`` counts the steps a database has had."""
 

@@ -47,6 +47,17 @@ Stories S1 to S5 of the [epic plan](../../plans/phase-2/calcify-84c.2.md)
   clause per row of the epic plan's table (section 3), and each clause names
   its status code. No exception type is listed twice in the module.
   (decided by triage, 2026-12-30)
+- `tests/test_api_tasks.py` has a test that moves the clock between the first
+  refused write of a completion and its reapplied write, through a
+  `WatchedStore.meanwhile` entry, and asserts the stored completion time is
+  the one the clock gave when the request arrived. It fails if
+  `complete_task` reads `context.clock()` inside the callable it hands to
+  `TaskWriter.change`. (decided by triage, 2026-12-30)
+- The completion-time assertions in `tests/test_api_tasks.py` compare with
+  literal times: `datetime(2027, 1, 15, 8, tzinfo=UTC)`, which is where
+  `Clock` starts (1_800_000_000), and that plus a `timedelta` for a later
+  completion. The test file has no helper that converts the clock's reading
+  with the handler's own expression. (decided by triage, 2026-12-30)
 
 ## Review-pass rules
 
@@ -58,3 +69,6 @@ Stories S1 to S5 of the [epic plan](../../plans/phase-2/calcify-84c.2.md)
   back writes uses `WatchedStore`, and extends it there if it lacks something.
   It does not subclass `InMemoryTaskStore` in the test file.
   (decided by triage, 2026-12-30)
+- A test states the value it expects as a literal, or derives it from a
+  literal. It does not compute the expectation with the expression the code
+  under test uses. (decided by triage, 2026-12-30)

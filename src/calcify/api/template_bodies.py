@@ -1,7 +1,7 @@
 """Template request bodies as model objects, with the ids they name checked. No I/O."""
 
 from collections.abc import Collection
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import assert_never
 
 from calcify.api import schemas
@@ -69,6 +69,36 @@ def new_template(template_id: TemplateId, body: schemas.TemplateCreate, known: K
         schedule=_schedule(body.schedule),
         on_completed=tuple(_action(action, template_id, known) for action in body.on_completed),
         apply_edits_to_open_instances=body.settings.apply_edits_to_open_instances,
+    )
+
+
+def patched_template(template: Template, patch: schemas.TemplatePatch, known: KnownIds) -> Template:
+    """``template`` with the fields ``patch`` names changed, and only the ids in those fields checked.
+
+    Raises ``UnknownId`` and ``InvalidSchedule``.
+    """
+    named = patch.model_fields_set
+    settings = patch.settings
+    return replace(
+        template,
+        summary=patch.summary if 'summary' in named else template.summary,
+        description=patch.description if 'description' in named else template.description,
+        priority=(patch.priority or 0) if 'priority' in named else template.priority,
+        categories=tuple(patch.categories or ()) if 'categories' in named else template.categories,
+        alarm=_alarm(patch.alarm) if 'alarm' in named else template.alarm,
+        list_id=known.check_list(patch.list_id) if 'list_id' in named else template.list_id,
+        schedule=_schedule(patch.schedule) if 'schedule' in named else template.schedule,
+        on_completed=(
+            tuple(_action(action, template.id, known) for action in patch.on_completed)
+            if 'on_completed' in named
+            else template.on_completed
+        ),
+        # Merged, not replaced: a setting that `settings` leaves out is kept.
+        apply_edits_to_open_instances=(
+            settings.apply_edits_to_open_instances
+            if 'apply_edits_to_open_instances' in settings.model_fields_set
+            else template.apply_edits_to_open_instances
+        ),
     )
 
 

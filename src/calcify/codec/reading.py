@@ -88,14 +88,24 @@ def decode(ics: str, *, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Task
 
     Raises ``UnreadableTask`` or its subclass ``NoTask``, and nothing else.
     """
-    return read(ics, list_id=list_id, etag=etag, timezone=timezone)[1]
+    return read(ics, list_id=list_id, etag=etag, timezone=timezone).task
 
 
-def read(ics: str, *, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> tuple[Component, Task, Mapping[int, Trigger]]:
-    """``decode``, along with the VTODO the task was read from and its triggers.
+@dataclass(frozen=True, slots=True)
+class Reading:
+    """A task, and what of its object writing it back needs."""
 
-    The triggers are those of the ``VALARM``s that notify at a time, each by its index among the VTODO's ``VALARM``s.
-    """
+    todo: Component
+    """The VTODO the task was read from."""
+    task: Task
+    triggers: Mapping[int, Trigger]
+    """Those of the ``VALARM``s that notify at a time, each by its index among the VTODO's ``VALARM``s."""
+    vtimezones: Mapping[str, Timezone]
+    """The object's, by TZID."""
+
+
+def read(ics: str, *, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
+    """``decode``, along with what of the object writing needs."""
     try:
         return _read(ics, list_id, etag, timezone)
     except NoTask:
@@ -120,7 +130,7 @@ def readable_alarms(
     }
 
 
-def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> tuple[Component, Task, Mapping[int, Trigger]]:
+def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
     components = _Parser(ics, ComponentFactory(), Component.types_factory).parse()
     if not components:
         raise ValueError('no iCalendar component')
@@ -174,7 +184,7 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> tuple[Co
         prev_uid=read_text(todo, 'X-CALCIFY-PREV') or None,
         assignee=read_text(todo, 'X-CALCIFY-ASSIGNEE') or None,
     )
-    return todo, task, triggers
+    return Reading(todo, task, triggers, vtimezones)
 
 
 def _trigger(valarm: Component, vtimezones: Mapping[str, Timezone], timezone: ZoneInfo) -> Trigger | None:

@@ -152,6 +152,10 @@ not depend on what was decoded before; S1 has a criterion for this.
   would not read back as the same instant, the time is written in UTC instead.
   That happens in the second pass through the hour repeated when daylight
   saving ends, in a named zone as well as the household one.
+- **`VTIMEZONE` range.** One that calcify writes covers 1970 to 2038, widened
+  to take in the years of the task's times in that zone. One already in the
+  object is kept if it puts each time being written at the right instant, and
+  is replaced otherwise.
 - **`COMPLETED`** is always written in UTC.
 - **`X-CALCIFY-*` values** are read and written exactly as they are, with no
   escaping.

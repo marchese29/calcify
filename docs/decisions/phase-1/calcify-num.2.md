@@ -47,18 +47,16 @@ Epic: `calcify-num.2`. This file ranks below the design, the phase plan and the
   shows one of these values yet; the samples captured from Reminders
   (`calcify-3xr.2`) are the evidence to decide on. (decided by triage,
   2026-12-29)
-- A `VTIMEZONE` that `update` or `create` adds covers 1970 to 2038, the default
-  range of `icalendar`'s `Timezone.from_tzinfo`. Checked with 7.3.3 by renaming
-  the TZID so that only the component decides the offset: a 2027 time in
-  Europe/Berlin reads correctly, and a July 2045 one reads an hour late.
-  Calcify resolves an IANA TZID by name, so only a third-party client that
-  trusts the component over the name is affected, for times after 2037. The
-  epic plan says a `VTIMEZONE` is added, not what range it covers; choosing one
-  (a later fixed end, or one that follows the time written) changes stored
-  data and needs a rule in the epic plan first. The same work adds a test that
-  reads a written `VTIMEZONE` under a TZID that is not an IANA name, because
-  the tests only count the components and never check their offsets. (decided
-  by triage, 2026-12-29)
+- A `VTIMEZONE` that calcify writes lists every clock change from 1970 to the
+  year of the task's latest time, with no upper limit. Checked with a
+  Europe/Berlin due date in July: year 2200 writes 8 KB, year 3000 writes
+  35 KB, and year 9999 writes 268 KB in 0.75 s and still does not cover the
+  time, because the range ends at 9999-01-01. Only a placeholder or mistyped
+  year gets there. A limit (refusing a year past some bound, or writing such a
+  time in UTC without a `VTIMEZONE`) changes what is stored or what an API
+  caller is refused, so it needs a rule in epic plan section 5 first. Nothing
+  calls `update` or `create` before E2.1 in phase 2, which is where the rule
+  is needed by. (decided by triage, 2026-12-29)
 - A time with a fraction of a second has no rule. Epic plan section 5 covers
   whole seconds only. `write_time` drops the fraction, then finds that the
   local time doesn't read back as the same instant and writes UTC: a due of

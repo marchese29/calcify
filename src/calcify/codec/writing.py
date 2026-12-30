@@ -1,16 +1,25 @@
 """Writing a task as a VTODO."""
 
 import re
-from collections.abc import Mapping, Sequence, Set
+from collections.abc import Iterable, Mapping, Sequence, Set
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
 from icalendar import Timezone, vDuration
 
-from calcify.codec.lines import CalendarText, edit, join, scan, split
+from calcify.codec.lines import edit, join, scan, split
 from calcify.codec.reading import Trigger, read, read_status, read_text, readable_alarms
-from calcify.codec.times import as_read, at_midnight, instant, write_time, write_utc
+from calcify.codec.times import (
+    ZonedTime,
+    as_read,
+    at_midnight,
+    covers,
+    instant,
+    make_vtimezone,
+    write_time,
+    write_utc,
+)
 from calcify.model.tasks import Alarm, DueDate, Task
 
 _PRODID = '-//calcify//calcify//EN'
@@ -30,8 +39,8 @@ class _Property:
     name: str
     value: str | None
     """Everything after the name, parameters included. ``None`` means no line."""
-    zone: ZoneInfo | None = None
-    """The zone ``value`` names, which needs a VTIMEZONE."""
+    zoned: ZonedTime | None = None
+    """The time ``value`` writes with a TZID, which needs a VTIMEZONE."""
 
     @property
     def line(self) -> str | None:
@@ -43,7 +52,8 @@ def update(ics: str, task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
 
     Raises ``UnreadableTask`` or ``UnwritableTask``.
     """
-    todo, old, triggers = read(ics, list_id=task.list_id, etag=task.etag, timezone=timezone)
+    reading = read(ics, list_id=task.list_id, etag=task.etag, timezone=timezone)
+    todo, old = reading.todo, reading.task
     if task.uid != old.uid:
         raise UnwritableTask(f"the uid {task.uid!r} is not the object's {old.uid!r}")
     properties = _properties(task, timezone)
@@ -64,10 +74,12 @@ def update(ics: str, task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
     stamp = write_utc(now)
     others |= {'DTSTAMP': f'DTSTAMP{stamp}', 'LAST-MODIFIED': f'LAST-MODIFIED{stamp}'}
 
-    alarms, new_alarm = _alarm_edits(old, task, triggers, changed, timezone)
+    alarms, new_alarm = _alarm_edits(old, task, reading.triggers, changed, timezone)
 
     rewritten = [value for field, value in properties.items() if field in written]
-    return _write(scan(ics), rewritten, others, alarms=alarms, new_alarm=new_alarm)
+    lines = others | {value.name: value.line for value in rewritten}
+    vtimezones = _vtimezones(rewritten, properties.values(), reading.vtimezones)
+    return edit(scan(ics), lines, vtimezones, alarms=alarms, new_alarm=new_alarm)
 
 
 def create(task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
@@ -84,9 +96,11 @@ def create(task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
         'END:VTODO',
         'END:VCALENDAR',
     ]
-    others: dict[str, str | None] = {'UID': f'UID:{_escape(task.uid)}', 'DTSTAMP': f'DTSTAMP{write_utc(now)}'}
+    lines = {'UID': f'UID:{_escape(task.uid)}', 'DTSTAMP': f'DTSTAMP{write_utc(now)}'}
+    lines |= {value.name: value.line for value in properties.values()}
     new_alarm = [] if task.alarm is None else _valarm(task.alarm)
-    return _write(scan(join(skeleton)), list(properties.values()), others, new_alarm=new_alarm)
+    vtimezones = _vtimezones(properties.values(), properties.values(), {})
+    return edit(scan(join(skeleton)), lines, vtimezones, alarms={}, new_alarm=new_alarm)
 
 
 def _alarm_edits(
@@ -120,24 +134,26 @@ def _valarm(alarm: Alarm) -> list[str]:
     return ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Reminder', _trigger_line(alarm), 'END:VALARM']
 
 
-def _write(
-    text: CalendarText,
-    properties: list[_Property],
-    others: dict[str, str | None],
-    *,
-    alarms: Mapping[int, str | None] | None = None,
-    new_alarm: Sequence[str] = (),
-) -> str:
-    lines = others | {written.name: written.line for written in properties}
-    zones = {written.zone.key: written.zone for written in properties if written.zone is not None}
-    vtimezones = [
-        line
-        for tzid, zone in zones.items()
-        if tzid not in text.tzids
-        # not `from_tzid`, which leaves a lookup cached for the whole process
-        for line in split(Timezone.from_tzinfo(zone, tzid).to_ical().decode())
-    ]
-    return edit(text, lines, vtimezones, alarms=alarms or {}, new_alarm=new_alarm)
+def _vtimezones(
+    written: Iterable[_Property], properties: Iterable[_Property], existing: Mapping[str, Timezone]
+) -> Mapping[str, Sequence[str]]:
+    """The lines of a VTIMEZONE for each zone that a time in ``written`` names and ``existing`` doesn't cover, by TZID.
+
+    Each takes in the times of all ``properties`` in its zone.
+    """
+    uncovered = dict.fromkeys(
+        value.zoned.zone
+        for value in written
+        if value.zoned is not None
+        and (value.zoned.zone.key not in existing or not covers(existing[value.zoned.zone.key], value.zoned))
+    )
+    times = [value.zoned for value in properties if value.zoned is not None]
+    return {
+        zone.key: split(
+            make_vtimezone(zone, [time.wall.year for time in times if time.zone == zone]).to_ical().decode()
+        )
+        for zone in uncovered
+    }
 
 
 def _properties(task: Task, timezone: ZoneInfo) -> dict[str, _Property]:

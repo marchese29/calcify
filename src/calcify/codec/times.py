@@ -5,8 +5,9 @@ raw value and ``TZID`` are resolved against the object's own ``VTIMEZONE`` compo
 """
 
 import re
-from collections.abc import Mapping
-from datetime import UTC, datetime, time, timedelta, tzinfo
+from collections.abc import Mapping, Sequence
+from dataclasses import dataclass
+from datetime import MAXYEAR, UTC, date, datetime, time, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 
 from icalendar import Timezone, vDate, vDatetime
@@ -17,6 +18,15 @@ from calcify.model.tasks import DueDate
 # `strptime` alone also takes fields with a digit missing
 _WRITTEN_FORM = re.compile(r'[0-9]{8}(T[0-9]{6}Z?)?')
 _UTC_KEYS = frozenset({'UTC', 'Etc/UTC'})
+
+
+@dataclass(frozen=True, slots=True)
+class ZonedTime:
+    """A time written with a TZID."""
+
+    zone: ZoneInfo
+    wall: datetime
+    """The local time, naive."""
 
 
 def read_time(value: str, tzid: str | None, vtimezones: Mapping[str, Timezone], timezone: ZoneInfo) -> DueDate:
@@ -47,8 +57,11 @@ def _custom_zone(vtimezone: Timezone) -> tzinfo:
     return vtimezone.to_tz(lookup_tzid=False)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
 
 
-def write_time(value: DueDate, timezone: ZoneInfo) -> tuple[str, ZoneInfo | None]:
-    """What follows a property name for ``value``, and the zone it names. ``timezone`` is the household's."""
+def write_time(value: DueDate, timezone: ZoneInfo) -> tuple[str, ZonedTime | None]:
+    """What follows a property name for ``value``, and the time in the zone it names, if it names one.
+
+    ``timezone`` is the household's.
+    """
     if not isinstance(value, datetime):
         return f';VALUE=DATE:{vDate(value).to_ical().decode()}', None
     zone = value.tzinfo if isinstance(value.tzinfo, ZoneInfo) else timezone
@@ -58,7 +71,7 @@ def write_time(value: DueDate, timezone: ZoneInfo) -> tuple[str, ZoneInfo | None
         local = _wall_time(value.astimezone(zone))
         # not so in the second pass through the hour repeated when daylight saving ends
         if instant(read_time(local, zone.key, {}, timezone)) == instant(value):
-            return f';TZID={zone.key}:{local}', zone
+            return f';TZID={zone.key}:{local}', ZonedTime(zone, value.astimezone(zone).replace(tzinfo=None))
     return write_utc(value), None
 
 
@@ -66,7 +79,25 @@ def as_read(value: DueDate | None, timezone: ZoneInfo) -> DueDate | None:
     """``value`` as it reads back once written, in the zone it is written in."""
     if not isinstance(value, datetime):
         return value
-    return value.astimezone(write_time(value, timezone)[1] or ZoneInfo('UTC'))
+    zoned = write_time(value, timezone)[1]
+    return value.astimezone(ZoneInfo('UTC') if zoned is None else zoned.zone)
+
+
+def covers(vtimezone: Timezone, written: ZonedTime) -> bool:
+    """Whether ``vtimezone`` puts ``written`` at the same instant as the zone it names."""
+    try:
+        defined = written.wall.replace(tzinfo=_custom_zone(vtimezone)).utcoffset()
+    except Exception:  # another client's VTIMEZONE can be broken in any way
+        return False
+    return defined == written.wall.replace(tzinfo=written.zone).utcoffset()
+
+
+def make_vtimezone(zone: ZoneInfo, years: Sequence[int]) -> Timezone:
+    """A VTIMEZONE for ``zone`` from 1970 to 2038, widened to take in ``years``."""
+    first = min(Timezone.DEFAULT_FIRST_DATE, date(min(years), 1, 1))
+    last = max(Timezone.DEFAULT_LAST_DATE, date(min(max(years) + 1, MAXYEAR), 1, 1))
+    # not `from_tzid`, which leaves a lookup cached for the whole process
+    return Timezone.from_tzinfo(zone, zone.key, first, last)
 
 
 def write_utc(value: datetime) -> str:

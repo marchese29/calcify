@@ -215,6 +215,55 @@ def test_a_named_zone_has_exactly_one_vtimezone(ics: str):
     assert lines(saved).index('BEGIN:VTIMEZONE') < lines(saved).index('BEGIN:VTODO')
 
 
+SUMMER_2027 = datetime(2027, 7, 1, 12, tzinfo=BERLIN)
+SUMMER_2045 = datetime(2045, 7, 1, 12, tzinfo=BERLIN)
+
+
+def by_its_vtimezone(ics: str) -> Task:
+    """``ics`` read by a client that doesn't know the TZID, so only the VTIMEZONE gives the offset."""
+    return read(ics.replace('Europe/Berlin', 'Custom/Zone'))
+
+
+@pytest.mark.parametrize('due', [SUMMER_2027, SUMMER_2045, datetime(1960, 7, 1, 12, tzinfo=BERLIN)])
+def test_a_written_vtimezone_covers_the_time(due: datetime):
+    saved = change(vtodo(), due=due)
+    created = new(Task(list_id='home', uid='abc', etag='"etag-1"', summary='x', due=due))
+
+    for ics in (saved, created):
+        assert instant(by_its_vtimezone(ics).due) == instant(due)
+
+
+def test_a_written_vtimezone_covers_every_time_in_its_zone():
+    task = by_its_vtimezone(change(vtodo(), start=SUMMER_2027, due=SUMMER_2045))
+
+    assert (instant(task.start), instant(task.due)) == (instant(SUMMER_2027), instant(SUMMER_2045))
+
+
+@pytest.mark.parametrize(
+    'ics',
+    [
+        pytest.param(change(vtodo(), due=SUMMER_2027), id='calcify wrote it'),
+        pytest.param(foreign(), id='another client wrote it'),
+    ],
+)
+def test_a_vtimezone_that_does_not_cover_the_time_is_replaced(ics: str):
+    saved = change(ics, due=SUMMER_2045)
+
+    assert named(saved, 'TZID') == ['TZID:Europe/Berlin']
+    assert instant(by_its_vtimezone(saved).due) == instant(SUMMER_2045)
+
+
+@pytest.mark.parametrize('due', [TIME, TIME.replace(year=2030)])
+def test_a_vtimezone_that_covers_the_time_is_kept(due: datetime):
+    ics = foreign()
+    vtimezone = lines(ics.replace('\n', '\r\n'))[3:11]
+
+    saved = change(ics, due=due)
+
+    assert instant(read(saved).due) == instant(due)
+    assert lines(saved)[3:11] == vtimezone
+
+
 def test_completed_is_written_in_utc():
     saved = change(vtodo(), completed=TIME)
 

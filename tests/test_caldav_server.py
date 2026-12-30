@@ -14,14 +14,13 @@ import pytest
 from tests.support.caldav import CalDavAccount, CalDavServerError
 from tests.support.caldav_client import (
     CALDAV,
-    DAV,
-    NAMESPACES,
     calendar_home,
+    calendars,
     dav_client,
     make_calendar,
-    multistatus,
     propfind,
     put_object,
+    sync,
 )
 from tests.support.process import free_port
 from tests.support.radicale import radicale_process, radicale_server
@@ -32,15 +31,6 @@ from tests.support.stalwart import StalwartServer, stalwart_server
 def client(caldav_server: CalDavAccount) -> Iterator[httpx2.Client]:
     with dav_client(caldav_server) as client:
         yield client
-
-
-def _calendars(client: httpx2.Client, home: str) -> list[str]:
-    found = propfind(client, home, '<d:resourcetype/>', depth=1)
-    return [
-        response.findtext(f'{DAV}href', '')
-        for response in found.iter(f'{DAV}response')
-        if response.find(f'.//{DAV}resourcetype/{CALDAV}calendar') is not None
-    ]
 
 
 def _put_task(client: httpx2.Client, url: str, uid: str, summary: str) -> None:
@@ -55,18 +45,8 @@ def _put_task(client: httpx2.Client, url: str, uid: str, summary: str) -> None:
     put_object(client, url, lines)
 
 
-def _sync(client: httpx2.Client, task_list: str, token: str) -> tuple[list[str], str]:
-    """The paths a `sync-collection` report names since `token`, and the next token."""
-    body = f"""<d:sync-collection {NAMESPACES}>
-        <d:sync-token>{token}</d:sync-token><d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop>
-    </d:sync-collection>"""
-    report = multistatus(client.request('REPORT', task_list, content=body))
-    hrefs = [response.findtext(f'{DAV}href', '') for response in report.findall(f'{DAV}response')]
-    return hrefs, report.findtext(f'{DAV}sync-token', '')
-
-
 def test_discovery_finds_an_empty_calendar_home(client: httpx2.Client) -> None:
-    assert _calendars(client, calendar_home(client)) == []
+    assert calendars(client) == {}
 
 
 def test_task_round_trips_with_its_custom_property(client: httpx2.Client) -> None:
@@ -90,13 +70,13 @@ def test_sync_names_what_changed_since_the_token(client: httpx2.Client) -> None:
     edited, deleted, untouched = (urljoin(task_list, f'{name}.ics') for name in ('edited', 'deleted', 'untouched'))
     for url in (edited, deleted, untouched):
         _put_task(client, url, uid=url.rsplit('/', 1)[-1], summary='Before')
-    _, token = _sync(client, task_list, token='')
+    _, token = sync(client, task_list, token='')
 
     response = client.put(edited, content=client.get(edited).text.replace('Before', 'After'))
     assert response.is_success, response.text
     assert client.delete(deleted).is_success
 
-    changed, _ = _sync(client, task_list, token)
+    changed, _ = sync(client, task_list, token)
 
     assert sorted(changed) == sorted(urlsplit(url).path for url in (edited, deleted))
 
@@ -115,12 +95,10 @@ def test_accounts_are_separate(new_caldav_account: Callable[[], CalDavAccount]) 
     assert first.username != second.username
     with dav_client(first) as first_client, dav_client(second) as second_client:
         task_list = make_calendar(first_client, 'chores')
-        first_home = calendar_home(first_client)
-        second_home = calendar_home(second_client)
 
-        assert _calendars(first_client, first_home) == [urlsplit(task_list).path]
-        assert second_home != first_home
-        assert _calendars(second_client, second_home) == []
+        assert list(calendars(first_client)) == [urlsplit(task_list).path]
+        assert calendar_home(second_client) != calendar_home(first_client)
+        assert calendars(second_client) == {}
         assert second_client.get(task_list).status_code in (403, 404)
 
 

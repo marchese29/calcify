@@ -21,11 +21,10 @@ from tests.support.account import (
     make_mixed_calendar,
     put_event,
     put_task,
-    vtodo,
     warnings,
 )
 from tests.support.caldav import CalDavAccount
-from tests.support.caldav_client import CALDAV, DAV, etag, make_calendar
+from tests.support.caldav_client import CALDAV, DAV, etag, make_calendar, vtodo
 from tests.support.stand_in import DROPPED, Replies, Reply, discovery, multistatus, response, stand_in
 
 

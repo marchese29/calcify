@@ -9,7 +9,7 @@ import pytest
 
 from calcify.model.config import CalDavConfig
 from tests.support.caldav import CalDavAccount, CalDavServerError
-from tests.support.caldav_client import NAMESPACES, calendar_home, put_object
+from tests.support.caldav_client import NAMESPACES, calendar_home, put_object, vtodo
 
 TIMEZONE = ZoneInfo('America/Los_Angeles')
 
@@ -33,10 +33,6 @@ def make_mixed_calendar(client: httpx2.Client, segment: str, name: str) -> str:
 
 UNREADABLE = ('DTSTART:99991231T200000', 'DURATION:PT1M')
 """Lines a server takes that calcify can't read: in ``TIMEZONE`` the due date they give is past the last year."""
-
-
-def vtodo(uid: str, *lines: str) -> list[str]:
-    return ['BEGIN:VTODO', f'UID:{uid}', 'DTSTAMP:20261201T000000Z', *lines, 'END:VTODO']
 
 
 def put_task(client: httpx2.Client, url: str, uid: str, *lines: str) -> None:

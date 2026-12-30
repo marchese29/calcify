@@ -1,4 +1,4 @@
-"""What the store tests share about the account on the test server."""
+"""What tests share about the account on the test server."""
 
 import logging
 from urllib.parse import urljoin

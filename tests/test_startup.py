@@ -26,12 +26,12 @@ import calcify.app
 from calcify.api.context import Context
 from calcify.db import Database, Identity
 from calcify.model.ports import StoreError
+from tests.support.account import put_task
 from tests.support.api import session_cookie
 from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import dav_client, make_calendar
 from tests.support.process import answers, free_port, running_process
-from tests.store.account import put_task
-from tests.store.stand_in import DROPPED, Proxy, Reply, serving
+from tests.support.stand_in import DROPPED, Proxy, Reply, serving
 
 CLIENT_SECRET = 'oidc-hunter2'
 LIMIT_SECONDS = 30

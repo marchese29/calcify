@@ -258,7 +258,7 @@ Tests of the store use the `caldav_server` fixture and pass unchanged with
 `uv run pytest tests/store --caldav-server=stalwart` and puts the result in the
 PR. Lists and tasks are written over plain HTTP with
 `tests/support/caldav_client.py`. Answers a real server won't give on request
-(marked *scripted*) come from a small HTTP stand-in in `tests/store/`, or a
+(marked *scripted*) come from a small HTTP stand-in in `tests/support/`, or a
 proxy there that changes one answer of the real server. Tests use `open_store`
 and the `TaskStore` methods only. The one exception is `REQUEST_TIMEOUT`
 (section 4), which a test may shorten.

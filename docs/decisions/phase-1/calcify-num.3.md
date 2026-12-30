@@ -37,11 +37,11 @@ the epic plan.
 - The test for a server that never answers runs under its own limit of 10
   seconds, so a lost timeout fails that test by name instead of hanging the
   run. (decided by triage, 2026-12-29)
-- Helpers in `tests/store/` that write to the test server raise
-  `CalDavServerError` when it refuses, as `tests/support/caldav_client.py`
-  does, and take the namespace declarations from its `NAMESPACES`. A refusal
-  by the server never shows up as a failed assertion. (decided by triage,
-  2026-12-29)
+- The helpers in `tests/support/account.py` that write to the test server
+  raise `CalDavServerError` when it refuses, as
+  `tests/support/caldav_client.py` does, and take the namespace declarations
+  from its `NAMESPACES`. A refusal by the server never shows up as a failed
+  assertion. (decided by triage, 2026-12-29)
 - An object's ETag and text from a multiget travel as a small frozen type with
   named fields, built where the answer is checked. The check request that asks
   for the ETag alone is its own narrow case and returns no such value. No

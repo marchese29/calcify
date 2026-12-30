@@ -14,7 +14,7 @@ from calcify.model.config import CalDavConfig
 from calcify.model.ports import DeltaSync, FullSync, StoreError, SyncToken, TaskStore
 from calcify.model.tasks import ListId
 from calcify.store import open_store
-from tests.store.account import (
+from tests.support.account import (
     TIMEZONE,
     UNREADABLE,
     account_config,
@@ -23,9 +23,9 @@ from tests.store.account import (
     put_task,
     warnings,
 )
-from tests.store.stand_in import Proxy, Reply, multistatus, response, serving
 from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import DAV, delete_object, etag, make_calendar
+from tests.support.stand_in import Proxy, Reply, multistatus, response, serving
 
 
 @dataclass(frozen=True)

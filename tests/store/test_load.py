@@ -14,7 +14,7 @@ from calcify.model.config import CalDavConfig
 from calcify.model.ports import FullSync, StoreError
 from calcify.model.tasks import ListId, Task, TaskStatus
 from calcify.store import open_store
-from tests.store.account import (
+from tests.support.account import (
     TIMEZONE,
     UNREADABLE,
     account_config,
@@ -24,9 +24,9 @@ from tests.store.account import (
     vtodo,
     warnings,
 )
-from tests.store.stand_in import DROPPED, Replies, Reply, discovery, multistatus, response, stand_in
 from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import CALDAV, DAV, etag, make_calendar
+from tests.support.stand_in import DROPPED, Replies, Reply, discovery, multistatus, response, stand_in
 
 
 def _load(config: CalDavConfig, list_id: ListId = 'chores') -> FullSync:

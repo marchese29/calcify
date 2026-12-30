@@ -13,11 +13,11 @@ from calcify.model.config import CalDavConfig
 from calcify.model.ports import StoreError
 from calcify.model.tasks import TaskList
 from calcify.store import open_store
-from tests.store.account import TIMEZONE, account_config, make_mixed_calendar
-from tests.store.stand_in import CALENDAR, Reply, discovery, multistatus, response, stand_in
+from tests.support.account import TIMEZONE, account_config, make_mixed_calendar
 from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import make_calendar
 from tests.support.process import free_port
+from tests.support.stand_in import CALENDAR, Reply, discovery, multistatus, response, stand_in
 
 PASSWORD = 'not-to-be-repeated'
 

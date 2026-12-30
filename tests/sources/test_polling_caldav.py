@@ -6,7 +6,7 @@ from calcify.model.changes import TaskAdded, TaskChange, TaskDeleted, TaskUpdate
 from calcify.sources import Polling
 from calcify.state import load_state
 from calcify.store import open_store
-from tests.store.account import TIMEZONE, account_config, put_task
+from tests.support.account import TIMEZONE, account_config, put_task
 from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import dav_client, delete_object, make_calendar
 

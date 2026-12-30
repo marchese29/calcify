@@ -24,7 +24,6 @@ class Case:
     """A concrete path for the request."""
     json: Any = None
     headers: dict[str, str] = field(default_factory=dict[str, str])
-    params: dict[str, str] = field(default_factory=dict[str, str])
 
     @property
     def id(self) -> str:
@@ -98,19 +97,22 @@ CASES = [
     ),
     Case('DELETE', TEMPLATE, '/templates/water-plants'),
     Case('POST', f'{TEMPLATE}/instances', '/templates/water-plants/instances', json={'assignee': 'dan'}),
-    # Auth
-    Case('GET', '/auth/login', '/auth/login'),
-    Case('GET', '/auth/oidc/callback', '/auth/oidc/callback', params={'code': 'c0de', 'state': 'st4te'}),
 ]
 
 # Routes that are implemented and so are not stubs.
-IMPLEMENTED = {('GET', '/'), ('GET', '/me'), ('POST', '/auth/logout')}
+IMPLEMENTED = {
+    ('GET', '/'),
+    ('GET', '/me'),
+    ('GET', '/auth/login'),
+    ('GET', '/auth/oidc/callback'),
+    ('POST', '/auth/logout'),
+}
 
 
 @pytest.mark.parametrize('case', CASES, ids=[c.id for c in CASES])
 def test_handler_is_not_implemented(signed_in: TestClient, case: Case):
     with pytest.raises(NotImplementedError):
-        signed_in.request(case.method, case.path, json=case.json, headers=case.headers, params=case.params)
+        signed_in.request(case.method, case.path, json=case.json, headers=case.headers)
 
 
 def test_every_route_has_a_case():

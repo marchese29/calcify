@@ -28,6 +28,11 @@ def require_member(request: Request, token: SessionToken) -> Member:
 type SignedInMember = Annotated[Member, Depends(require_member)]
 
 
+def is_https(public_url: str) -> bool:
+    """Whether cookies are ``Secure``."""
+    return urlsplit(public_url).scheme == 'https'
+
+
 def set_session_cookie(response: Response, token: str, public_url: str):
     _write_cookie(response, token, int(SESSION_LIFETIME.total_seconds()), public_url)
 
@@ -43,7 +48,7 @@ def _write_cookie(response: Response, value: str, max_age: int, public_url: str)
         value,
         max_age=max_age,
         path='/',
-        secure=urlsplit(public_url).scheme == 'https',
+        secure=is_https(public_url),
         httponly=True,
         samesite='strict',
     )

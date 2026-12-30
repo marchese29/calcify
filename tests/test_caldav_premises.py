@@ -1,4 +1,4 @@
-"""What the phase 2 tests need the CalDAV server to do. Section 2 of docs/plans/phase-2/README.md."""
+"""What the phase tests need the CalDAV server to do. Section 2 of the phase 2 and phase 3 plans in docs/plans/."""
 
 from collections.abc import Callable, Iterator
 from urllib.parse import urljoin, urlsplit
@@ -10,15 +10,19 @@ from tests.support.caldav import CalDavAccount, CalDavServerError
 from tests.support.caldav_client import (
     calendar_home,
     calendars,
+    complete_object,
     dav_client,
     delete_calendar,
     etag,
+    lines_by_uid,
     make_calendar,
     object_lines,
     objects_by_uid,
     put_object,
     rename_calendar,
+    rewrite_todo,
     sync,
+    todo_properties,
     vtodo,
 )
 
@@ -39,6 +43,35 @@ def test_unmodeled_properties_are_read_back(client: httpx2.Client) -> None:
 
     assert 'X-APPLE-SORT-ORDER:734000000' in lines
     assert location in lines
+
+
+def test_a_direct_completion_keeps_the_calcify_properties_and_the_alarm(client: httpx2.Client) -> None:
+    url = urljoin(make_calendar(client, 'home'), 'chore.ics')
+    kept = ['X-CALCIFY-TEMPLATE:empty-dishwasher', 'X-CALCIFY-PREV:started', 'X-CALCIFY-ASSIGNEE:dana']
+    alarm = ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Reminder', 'TRIGGER;RELATED=END:PT0S', 'END:VALARM']
+    put_object(client, url, vtodo('chore', 'DUE:20270105T170000Z', *kept, *alarm))
+
+    complete_object(client, url)
+
+    lines = object_lines(client, url)
+    assert {'STATUS:COMPLETED', *kept, *alarm} <= set(lines), lines
+    assert 'COMPLETED' in todo_properties(lines), lines
+
+
+def test_a_rewrite_changes_only_the_tasks_own_properties(client: httpx2.Client) -> None:
+    calendar = make_calendar(client, 'home')
+    url = urljoin(calendar, 'task.ics')
+    alarm = ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Reminder', 'TRIGGER;RELATED=END:PT0S', 'END:VALARM']
+    put_object(client, url, vtodo('task', 'DESCRIPTION:Before', 'DUE:20270105T170000Z', *alarm))
+
+    rewrite_todo(client, url, {'DESCRIPTION': None, 'SUMMARY': 'After'})
+
+    lines = lines_by_uid(client, calendar)['task']
+    properties = todo_properties(lines)
+    assert properties['SUMMARY'] == 'After'
+    assert properties['DUE'] == '20270105T170000Z'
+    assert 'DESCRIPTION' not in properties
+    assert set(alarm) <= set(lines), lines
 
 
 def test_etag_after_a_direct_write_is_stable_and_is_the_one_a_sync_gives(client: httpx2.Client) -> None:
@@ -103,7 +136,7 @@ def _rename(client: httpx2.Client, url: str) -> None:
     rename_calendar(client, url, 'House')
 
 
-@pytest.mark.parametrize('helper', [object_lines, objects_by_uid, _rename, delete_calendar])
+@pytest.mark.parametrize('helper', [object_lines, objects_by_uid, lines_by_uid, _rename, delete_calendar])
 def test_helper_raises_for_a_url_the_server_refuses(
     client: httpx2.Client, helper: Callable[[httpx2.Client, str], object]
 ) -> None:

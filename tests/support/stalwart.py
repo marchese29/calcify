@@ -124,7 +124,8 @@ def stalwart_server() -> Generator[StalwartServer]:
         # A default calendar accepts tasks and can't be deleted, so no account may get one.
         configure('Calendar', '--field=defaultHrefName=null')
         # Every test shares one address, and together they pass the limit on requests without credentials.
-        configure('Http', '--field=rateLimitAnonymous=null')
+        # A phase test polls the server with the same account as calcify, and together they pass the limit per account.
+        configure('Http', '--field=rateLimitAnonymous=null', '--field=rateLimitAuthenticated=null')
         domain_id = json.loads(_admin(container, password, 'query', 'Domain', '--json'))['id']
         yield StalwartServer(f'{origin}/dav/cal/', container, domain_id, password)
     finally:

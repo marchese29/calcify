@@ -55,5 +55,21 @@ the epic plan.
   does, and take the namespace declarations from its `NAMESPACES`. A refusal
   by the server never shows up as a failed assertion. (decided by triage,
   2026-12-29)
+- An object's ETag and text from a multiget travel as a small frozen type with
+  named fields, built where the answer is checked. The check request that asks
+  for the ETag alone is its own narrow case and returns no such value. No
+  result's meaning depends on the order of a list of property tags. `sync` and
+  the writes of E2.1 read the same answer, and add fields to that type.
+  (decided by triage, 2026-12-29)
+- An entry of a sync report with status 507 is the truncation marker whatever
+  its href, as epic plan section 4 defines it, and is never taken for an
+  object. The comparison of an entry's key with the list's key only drops the
+  list naming itself. (decided by triage, 2026-12-29)
+- `codec.decode` raises `NoTask` only when every top-level component of the
+  text is a `VCALENDAR` and none holds a VTODO. Text with any other top-level
+  component and no VTODO inside a `VCALENDAR`, such as a bare `VTODO`, is a
+  plain `UnreadableTask`, so the store logs it instead of dropping it in
+  silence. Text that decodes today still decodes. (decided by triage,
+  2026-12-29)
 
 ## Review-pass rules

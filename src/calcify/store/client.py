@@ -1,6 +1,6 @@
 """The HTTP client, and the one function that sends requests and checks and parses their answers."""
 
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
@@ -8,6 +8,7 @@ from xml.etree import ElementTree
 
 from caldav.aio import AsyncDAVClient
 from caldav.lib.error import DAVError
+from caldav.response import DAVResponse
 
 from calcify.model.config import CalDavConfig
 from calcify.model.ports import StoreError
@@ -74,6 +75,11 @@ def _status(line: str) -> int | None:
             return None
 
 
+def href_key(href: str) -> str:
+    """The key that two spellings of one href share."""
+    return unquote(urlsplit(href).path)
+
+
 def _entry(response: ElementTree.Element) -> Entry:
     href = response.findtext(f'{DAV}href', '')
     props = {
@@ -82,18 +88,32 @@ def _entry(response: ElementTree.Element) -> Entry:
         if _status(propstat.findtext(f'{DAV}status', '')) == 200
         for prop in propstat.findall(f'{DAV}prop/*')
     }
-    return Entry(href, unquote(urlsplit(href).path), _status(response.findtext(f'{DAV}status', '')), props)
+    return Entry(href, href_key(href), _status(response.findtext(f'{DAV}status', '')), props)
 
 
-async def request(client: AsyncDAVClient, url: str, body: str, depth: int) -> Answer:
-    """Send a PROPFIND. Anything but a well-formed multistatus with status 207 raises `StoreError`."""
+async def propfind(client: AsyncDAVClient, url: str, body: str, depth: int) -> Answer:
+    return await _request('PROPFIND', url, lambda: client.propfind(url, body=body, depth=depth))
+
+
+async def sync_collection(client: AsyncDAVClient, url: str, token: str) -> Answer:
+    """A sync report on the collection at `url`, without the objects' text. An empty token asks for everything."""
+    return await _request('sync-collection', url, lambda: client.sync_collection(url, token, props=['getetag']))
+
+
+async def report(client: AsyncDAVClient, url: str, body: str) -> Answer:
+    return await _request('REPORT', url, lambda: client.report(url, body=body, depth=None))
+
+
+async def _request(method: str, url: str, send: Callable[[], Awaitable[DAVResponse]]) -> Answer:
+    """Send one request. Anything but a well-formed multistatus with status 207 raises `StoreError`."""
     # Only the path goes in messages: a configured URL can carry a password.
-    what = f'PROPFIND {urlsplit(url).path}'
+    what = f'{method} {urlsplit(url).path}'
     try:
-        response = await client.propfind(url, body=body, depth=depth)
+        response = await send()
         if response.status != 207:
             raise AnswerError(f'{what} gave HTTP {response.status}', response.status)
         root = ElementTree.fromstring(response.raw)
+        entries = tuple(_entry(element) for element in root.findall(f'{DAV}response'))
     except StoreError:
         raise
     except SyntaxError as error:  # ElementTree's and lxml's parse errors both are
@@ -105,6 +125,6 @@ async def request(client: AsyncDAVClient, url: str, body: str, depth: int) -> An
         raise AnswerError(f'{what} gave something other than a multistatus', response.status)
     return Answer(
         url=str(response.redirected_to or url),
-        entries=tuple(_entry(element) for element in root.findall(f'{DAV}response')),
+        entries=entries,
         sync_token=root.findtext(f'{DAV}sync-token'),
     )

@@ -1,7 +1,7 @@
 """A small HTTP server that gives the answers a real CalDAV server won't give on request."""
 
 import threading
-from collections.abc import Generator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -26,10 +26,32 @@ def response(href: str, props: str) -> str:
     return f'<d:response><d:href>{href}</d:href>{propstat}</d:response>'
 
 
-class StandIn(ThreadingHTTPServer):
-    """Answers each PROPFIND with what `replies` has for its path. A path with None is never answered."""
+DROPPED = Reply(0, '')
+"""The connection is closed instead of answered."""
 
-    def __init__(self, replies: dict[str, Reply | None]):
+CALENDAR = '<d:resourcetype><d:collection/><c:calendar/></d:resourcetype>'
+
+type Replies = dict[str, Reply | Callable[[str], Reply] | None]
+
+
+def discovery() -> Replies:
+    """The three discovery answers, for an account with one list, `chores`."""
+    principal = '<d:current-user-principal><d:href>/principal/</d:href></d:current-user-principal>'
+    home = '<c:calendar-home-set><d:href>/home/</d:href></c:calendar-home-set>'
+    return {
+        '/': multistatus(response('/', principal)),
+        '/principal/': multistatus(response('/principal/', home)),
+        '/home/': multistatus(response('/home/chores/', CALENDAR)),
+    }
+
+
+class StandIn(ThreadingHTTPServer):
+    """Answers each request with what `replies` has for its path, which can depend on the request's body.
+
+    A path with None is never answered.
+    """
+
+    def __init__(self, replies: Replies):
         super().__init__(('127.0.0.1', 0), _Handler)
         self.replies = replies
         self.open_connections = 0
@@ -62,10 +84,13 @@ class _Handler(BaseHTTPRequestHandler):
             self.server.count_connection(-1)
 
     def do_PROPFIND(self):
-        _ = self.rfile.read(int(self.headers.get('Content-Length', 0)))
+        request = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode()
         reply = self.server.replies[self.path]
+        if callable(reply):
+            reply = reply(request)
         if reply is None:
             _ = self.server.stopping.wait()
+        if reply is None or reply is DROPPED:
             self.close_connection = True
             return
         body = reply.body.encode()
@@ -77,6 +102,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.end_headers()
         _ = self.wfile.write(body)
 
+    def do_REPORT(self):
+        self.do_PROPFIND()
+
     def do_GET(self):
         """python-caldav probes with a GET when a request fails before it has authenticated."""
         self.do_PROPFIND()
@@ -86,7 +114,7 @@ class _Handler(BaseHTTPRequestHandler):
 
 
 @contextmanager
-def stand_in(replies: dict[str, Reply | None]) -> Generator[StandIn]:
+def stand_in(replies: Replies) -> Generator[StandIn]:
     server = StandIn(replies)
     thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05})
     thread.start()

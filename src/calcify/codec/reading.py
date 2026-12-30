@@ -25,6 +25,10 @@ class UnreadableTask(ValueError):
     """The text holds no VTODO that can be read as a task."""
 
 
+class NoTask(UnreadableTask):
+    """The text is a VCALENDAR that holds no VTODO: an event, say."""
+
+
 @dataclass(frozen=True, slots=True)
 class Trigger:
     """When a ``VALARM`` that notifies goes off."""
@@ -82,7 +86,7 @@ class _Parser(ComponentIcalParser):
 def decode(ics: str, *, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Task:
     """The task in one CalDAV object. ``timezone`` is the household's.
 
-    Raises ``UnreadableTask``, and nothing else.
+    Raises ``UnreadableTask`` or its subclass ``NoTask``, and nothing else.
     """
     return read(ics, list_id=list_id, etag=etag, timezone=timezone)[1]
 
@@ -94,6 +98,8 @@ def read(ics: str, *, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> tuple[
     """
     try:
         return _read(ics, list_id, etag, timezone)
+    except NoTask:
+        raise
     except Exception as error:  # icalendar raises many types, and no bad object may fail its list
         raise UnreadableTask(f'cannot read the VTODO: {error}') from error
 
@@ -116,10 +122,14 @@ def readable_alarms(
 
 def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> tuple[Component, Task, Mapping[int, Trigger]]:
     components = _Parser(ics, ComponentFactory(), Component.types_factory).parse()
+    if not components:
+        raise ValueError('no iCalendar component')
     children = [child for calendar in components for child in calendar.subcomponents]
     todos = [child for child in children if child.name == 'VTODO']
     if not todos:
-        raise ValueError('no VTODO')
+        if all(component.name == 'VCALENDAR' for component in components):
+            raise NoTask('no VTODO')
+        raise ValueError('no VTODO in a VCALENDAR')
     todo = todos[task_vtodo(todos)]
     uid = read_text(todo, 'UID')
     if not uid:

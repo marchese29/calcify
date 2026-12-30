@@ -41,7 +41,7 @@ def _refused(failure: SignInError) -> JSONResponse:
 async def _start_session(context: Context, identity: Identity) -> Response:
     """The redirect into the app, or a 500 for a database fault, which is returned so it can carry cookies."""
     try:
-        token = await run_in_threadpool(context.database.sign_in, identity)
+        token = (await run_in_threadpool(context.database.sign_in, identity)).token
     except Exception:
         _log.exception('Sign-in failed at the database step')
         return PlainTextResponse('Internal Server Error', status.HTTP_500_INTERNAL_SERVER_ERROR)

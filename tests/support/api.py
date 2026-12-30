@@ -14,7 +14,7 @@ def operations() -> set[tuple[str, str]]:
 
 def sign_in(context: Context) -> str:
     """Signs the test member in and returns the session token."""
-    return context.database.sign_in(Identity('sub-1', 'Dan'))
+    return context.database.sign_in(Identity('sub-1', 'Dan')).token
 
 
 def session_cookie(token: str) -> dict[str, str]:

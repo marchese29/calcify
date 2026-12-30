@@ -333,7 +333,6 @@ async def _phase_2(
         assert 'STATUS:COMPLETED' not in lines, lines
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='phase 2 is not finished')
 def test_phase_2(caldav_server: CalDavAccount, identity_provider: IdentityProvider, tmp_path: Path):
     port = free_port()
     public_url = f'http://127.0.0.1:{port}'

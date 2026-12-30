@@ -17,7 +17,7 @@ from calcify.api.wire import TaskUpsertedEvent, change_event
 from calcify.app import app
 from calcify.db import Identity
 from calcify.model.assignment import UnknownMember
-from calcify.model.changes import TaskAdded, TaskUpdated
+from calcify.model.changes import TaskAdded, TaskDeleted, TaskUpdated
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import Conflict, NotFound, StoreError, UnwritableTask, WrongStatus
 from calcify.model.tasks import Alarm, Task, TaskStatus
@@ -815,6 +815,149 @@ def test_a_status_change_with_a_dead_session_is_refused(attached: Context, dead_
     headers = {'If-Match': '"1"', **session_cookie(dead_token)}
 
     response = TestClient(app).post(f'{TASKS}/a/{action}', headers=headers)
+
+    assert response.status_code == 401
+
+
+async def delete(calcify: Calcify, held: Task, etag: str | None = None) -> httpx2.Response:
+    """``DELETE`` of ``held``, at its own ETag unless given another."""
+    return await calcify.client.delete(f'{TASKS}/{held.uid}', headers={'If-Match': held.etag if etag is None else etag})
+
+
+def test_deleting_an_open_task_removes_it(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+        async with calcify.state.subscribe() as subscription:
+            response = await delete(calcify, held)
+
+            assert response.status_code == 204
+            assert response.content == b''
+            assert await calcify.held() == ()
+            assert await pending(subscription) == [TaskDeleted(held)]
+
+    run(test)
+
+
+def test_deleting_at_a_stale_etag_is_refused(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+
+        response = await delete(calcify, held, etag='"stale"')
+
+        assert response.status_code == 412
+        assert await calcify.held() == (held,)
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    'finished', [DONE, task('a', status=TaskStatus.CANCELLED)], ids=['completed task', 'cancelled task']
+)
+def test_a_finished_task_cannot_be_deleted(run: Callable[[Test], None], finished: Task):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, finished)
+
+        current = await delete(calcify, held)
+        stale = await delete(calcify, held, etag='"stale"')
+
+        assert (current.status_code, stale.status_code) == (409, 412)
+        assert await calcify.held() == (held,)
+
+    run(test)
+
+
+def test_deleting_without_if_match_is_refused_before_the_task_is_looked_up(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        response = await calcify.client.delete(f'{TASKS}/nothing')
+
+        assert response.status_code == 422
+
+    run(test)
+
+
+@pytest.mark.parametrize('path', [f'{NOWHERE}/a', f'{TASKS}/nothing'], ids=['unknown list', 'unknown uid'])
+def test_deleting_an_unknown_task_is_not_found(run: Callable[[Test], None], path: str):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+
+        response = await calcify.client.delete(path, headers={'If-Match': held.etag})
+
+        assert response.status_code == 404
+
+    run(test)
+
+
+def test_deleting_a_task_another_client_deleted_is_refused_once(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+        async with calcify.state.subscribe() as subscription:
+            calcify.store.remove(CHORES.id, held.uid)
+
+            first = await delete(calcify, held)
+            second = await delete(calcify, held)
+
+            assert (first.status_code, second.status_code) == (412, 404)
+            assert await pending(subscription) == [TaskDeleted(held)]
+
+    run(test)
+
+
+def test_a_delete_that_another_client_beat_is_refused(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+        async with calcify.state.subscribe() as subscription:
+            theirs = calcify.store.put(replace(held, summary='Theirs'))
+
+            response = await delete(calcify, held)
+
+            assert response.status_code == 412
+            assert await pending(subscription) == [TaskUpdated(held, theirs)]
+            assert await calcify.held() == (theirs,)
+
+    run(test)
+
+
+def test_deleting_an_instance_deletes_that_task_alone(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, replace(task('a'), template_id='water-plants'))
+        other = await holding(calcify, task('b'))
+
+        response = await delete(calcify, held)
+
+        assert response.status_code == 204
+        assert await calcify.held() == (other,)
+
+    run(test)
+
+
+def test_a_delete_the_store_fails_keeps_the_task(attached: Context):
+    async def main():
+        store = WatchedStore()
+        async with serving_tasks(attached, store) as (client, state):
+            held = await state.create(task('a'))
+            store.write_failure = StoreError('down')
+            async with state.subscribe() as subscription:
+                response = await client.delete(f'{TASKS}/{held.uid}', headers={'If-Match': held.etag})
+
+                assert response.status_code == 502
+                assert await pending(subscription) == []
+                assert store.writes == ['create', 'delete']
+            async with state.subscribe() as subscription:
+                assert subscription.open_tasks == (held,)
+
+    asyncio.run(main())
+
+
+def test_deleting_needs_a_session():
+    response = TestClient(app).delete(f'{TASKS}/a', headers={'If-Match': '"1"'})
+
+    assert response.status_code == 401
+
+
+def test_deleting_with_a_dead_session_is_refused(attached: Context, dead_token: str):
+    headers = {'If-Match': '"1"', **session_cookie(dead_token)}
+
+    response = TestClient(app).delete(f'{TASKS}/a', headers=headers)
 
     assert response.status_code == 401
 

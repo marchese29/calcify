@@ -11,7 +11,7 @@ Scoped checks, run between changes on the files touched (`<files>` is the change
 - `uv run basedpyright <files>`
 - `uv run pytest <tests>`
 
-End gates, run once before the implementer reports. These match `.github/workflows/lint.yml` and `test.yml`:
+End gates, run once before the implementer reports. These match `.github/workflows/lint.yml` and the Radicale job of `test.yml`:
 
 - `uv sync --locked`
 - `uv run ruff check`
@@ -20,7 +20,7 @@ End gates, run once before the implementer reports. These match `.github/workflo
 - `uv run pytest`
 - `uv run pytest phase_tests`
 
-CI runs only Radicale, so one more end gate applies when the change touches CalDAV: anything under `src/calcify/store/`, `src/calcify/sources/` or `src/calcify/codec/`, or any test that uses the `caldav_server` fixture (including `phase_tests/`). It needs Docker:
+CI also runs both suites on Stalwart, as the `stalwart` job of `test.yml`. Run them locally as one more end gate when the change touches CalDAV: anything under `src/calcify/store/`, `src/calcify/sources/` or `src/calcify/codec/`, or any test that uses the `caldav_server` fixture (including `phase_tests/`). It needs Docker:
 
 - `uv run pytest --caldav-server=stalwart`
 - `uv run pytest phase_tests --caldav-server=stalwart`

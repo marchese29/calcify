@@ -255,8 +255,9 @@ design doc.
 3. **Rotation.** The next member is derived from the previous instance's
    assignee, so nothing new is stored. A manual reassignment changes who is
    next.
-4. **CalDAV server in CI.** Radicale on every PR, plus a Stalwart run at each
-   phase gate.
+4. **CalDAV server in CI.** Radicale and Stalwart on every PR and every push
+   to main, as two jobs. Changed on 2026-12-29: a Stalwart run only at the
+   phase gate let a Stalwart-only failure reach main in phase 1.
 5. **Phase 0 timing.** It runs alongside phase 1.
 6. **Where the workflow runs.** On the home box, in the calcify checkout,
    pushing branches to GitHub.

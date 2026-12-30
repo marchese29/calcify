@@ -13,6 +13,7 @@ import pytest
 from calcify.api import Context, attach
 from calcify.app import app
 from calcify.db import Identity
+from calcify.model.changes import Change, ListAdded, ListRemoved, ListUpdated
 from calcify.model.ports import Subscription, TaskFeed
 from calcify.model.tasks import Task, TaskList, TaskStatus
 from calcify.state import MAX_PENDING_CHANGES, State, load_state
@@ -178,6 +179,36 @@ def test_each_change_to_the_open_tasks_arrives_as_an_event(run: Callable[..., No
         removed = {event.data['uid']: event.data['reason'] for event in events if event.name == 'task.removed'}
         assert removed == {'complete': 'completed', 'cancel': 'skipped', 'delete': 'deleted'}
         assert last['uid'] == 'last'
+
+    run(test)
+
+
+class ListChangeFeed:
+    """A feed whose changes are one of each list change. State publishes none yet."""
+
+    @asynccontextmanager
+    async def subscribe(self) -> AsyncGenerator[Subscription]:
+        async def changes() -> AsyncGenerator[Change]:
+            yield ListAdded(CHORES)
+            yield ListUpdated(CHORES, replace(CHORES, name='House'))
+            yield ListRemoved(ERRANDS)
+
+        yield Subscription(lists=(), open_tasks=(), changes=changes())
+
+
+def test_each_list_change_arrives_as_an_event(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        attach(app, replace(calcify.context, feed=ListChangeFeed()))
+
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            events = [await stream.event() for _ in range(3)]
+
+        assert [(event.name, event.data) for event in events] == [
+            ('list.upserted', {'id': 'chores', 'name': 'Chores'}),
+            ('list.upserted', {'id': 'chores', 'name': 'House'}),
+            ('list.removed', {'id': 'errands', 'name': 'Errands'}),
+        ]
 
     run(test)
 

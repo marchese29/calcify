@@ -1,17 +1,17 @@
 """Writing a task as a VTODO."""
 
 import re
-from collections.abc import Set
+from collections.abc import Mapping, Sequence, Set
 from dataclasses import dataclass
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from icalendar import Timezone
+from icalendar import Timezone, vDuration
 
 from calcify.codec.lines import CalendarText, edit, join, scan, split
-from calcify.codec.reading import read, read_status, read_text
-from calcify.codec.times import at_midnight, instant, write_time, write_utc
-from calcify.model.tasks import DueDate, Task
+from calcify.codec.reading import Trigger, read, read_status, read_text, readable_alarms
+from calcify.codec.times import as_read, at_midnight, instant, write_time, write_utc
+from calcify.model.tasks import Alarm, DueDate, Task
 
 _PRODID = '-//calcify//calcify//EN'
 
@@ -41,13 +41,14 @@ class _Property:
 def update(ics: str, task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
     """``ics`` with the fields of ``task`` that differ from it rewritten, and every other line as it was.
 
-    ``task.alarm`` is not written. Raises ``UnreadableTask`` or ``UnwritableTask``.
+    Raises ``UnreadableTask`` or ``UnwritableTask``.
     """
-    todo, old = read(ics, list_id=task.list_id, etag=task.etag, timezone=timezone)
+    todo, old, triggers = read(ics, list_id=task.list_id, etag=task.etag, timezone=timezone)
     if task.uid != old.uid:
         raise UnwritableTask(f"the uid {task.uid!r} is not the object's {old.uid!r}")
     properties = _properties(task, timezone)
-    changed = {field for field in properties if instant(getattr(old, field)) != instant(getattr(task, field))}
+    fields = (*properties, 'alarm')
+    changed = {field for field in fields if instant(getattr(old, field)) != instant(getattr(task, field))}
     if not changed:
         return join(split(ics))
     _check(task, changed, timezone)
@@ -63,15 +64,18 @@ def update(ics: str, task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
     stamp = write_utc(now)
     others |= {'DTSTAMP': f'DTSTAMP{stamp}', 'LAST-MODIFIED': f'LAST-MODIFIED{stamp}'}
 
-    return _write(scan(ics), [value for field, value in properties.items() if field in written], others)
+    alarms, new_alarm = _alarm_edits(old, task, triggers, changed, timezone)
+
+    rewritten = [value for field, value in properties.items() if field in written]
+    return _write(scan(ics), rewritten, others, alarms=alarms, new_alarm=new_alarm)
 
 
 def create(task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
-    """A new ``VCALENDAR`` holding ``task``, without its alarm. Raises ``UnwritableTask``."""
+    """A new ``VCALENDAR`` holding ``task``. Raises ``UnwritableTask``."""
     if not task.uid or _CONTROL.search(task.uid):
         raise UnwritableTask(f'not a uid: {task.uid!r}')
     properties = _properties(task, timezone)
-    _check(task, properties.keys(), timezone)
+    _check(task, {*properties, 'alarm'}, timezone)
     skeleton = [
         'BEGIN:VCALENDAR',
         'VERSION:2.0',
@@ -81,10 +85,49 @@ def create(task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
         'END:VCALENDAR',
     ]
     others: dict[str, str | None] = {'UID': f'UID:{_escape(task.uid)}', 'DTSTAMP': f'DTSTAMP{write_utc(now)}'}
-    return _write(scan(join(skeleton)), list(properties.values()), others)
+    new_alarm = [] if task.alarm is None else _valarm(task.alarm)
+    return _write(scan(join(skeleton)), list(properties.values()), others, new_alarm=new_alarm)
 
 
-def _write(text: CalendarText, properties: list[_Property], others: dict[str, str | None]) -> str:
+def _alarm_edits(
+    old: Task, task: Task, triggers: Mapping[int, Trigger], changed: Set[str], timezone: ZoneInfo
+) -> tuple[Mapping[int, str | None], Sequence[str]]:
+    """The edits to the ``VALARM``s there are, as ``lines.edit`` takes them, and the lines of one to add.
+
+    A ``VALARM`` that wasn't readable is left alone.
+    """
+    if not changed & {'alarm', 'due', 'start'}:
+        return {}, []
+    readable = readable_alarms(triggers, old.due, old.start, timezone)
+    if task.alarm is None:
+        return (dict.fromkeys(readable) if 'alarm' in changed else {}), []
+    first = next(iter(readable), None)
+    if first is None:
+        return {}, _valarm(task.alarm)
+    trigger = triggers[first]
+    # nominal days depend on the zone the start is in once written
+    start = as_read(task.start, timezone) if 'start' in changed else old.start
+    if 'alarm' not in changed and trigger.before_due(task.due, start, timezone) == task.alarm.before_due:
+        return {}, []
+    return {first: _trigger_line(task.alarm)}, []
+
+
+def _trigger_line(alarm: Alarm) -> str:
+    return f'TRIGGER;RELATED=END:{vDuration(-alarm.before_due).to_ical().decode()}'
+
+
+def _valarm(alarm: Alarm) -> list[str]:
+    return ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Reminder', _trigger_line(alarm), 'END:VALARM']
+
+
+def _write(
+    text: CalendarText,
+    properties: list[_Property],
+    others: dict[str, str | None],
+    *,
+    alarms: Mapping[int, str | None] | None = None,
+    new_alarm: Sequence[str] = (),
+) -> str:
     lines = others | {written.name: written.line for written in properties}
     zones = {written.zone.key: written.zone for written in properties if written.zone is not None}
     vtimezones = [
@@ -94,11 +137,11 @@ def _write(text: CalendarText, properties: list[_Property], others: dict[str, st
         # not `from_tzid`, which leaves a lookup cached for the whole process
         for line in split(Timezone.from_tzinfo(zone, tzid).to_ical().decode())
     ]
-    return edit(text, lines, vtimezones)
+    return edit(text, lines, vtimezones, alarms=alarms or {}, new_alarm=new_alarm)
 
 
 def _properties(task: Task, timezone: ZoneInfo) -> dict[str, _Property]:
-    """The property that holds each field of ``task``."""
+    """The property that holds each field of ``task``. The alarm has none: it is a ``VALARM``."""
 
     def time(name: str, value: DueDate | None) -> _Property:
         return _Property(name, None) if value is None else _Property(name, *write_time(value, timezone))
@@ -150,6 +193,11 @@ def _check(task: Task, fields: Set[str], timezone: ZoneInfo) -> None:
             raise UnwritableTask(f'a control character in {field}')
     if 'categories' in fields and '' in task.categories:
         raise UnwritableTask('an empty category')
+    if fields & {'alarm', 'due'} and task.alarm is not None:
+        if task.due is None:
+            raise UnwritableTask('an alarm on a task with no due date')
+        if task.alarm.before_due < timedelta(0):
+            raise UnwritableTask(f'an alarm after the due date: {task.alarm.before_due}')
     if 'priority' in fields and not 0 <= task.priority <= 9:
         raise UnwritableTask(f'priority {task.priority} is not between 0 and 9')
     if fields & {'due', 'start'} and task.due is not None and task.start is not None:

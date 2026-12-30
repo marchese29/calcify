@@ -28,6 +28,10 @@ Epic: `calcify-num.2`. This file ranks below the design, the phase plan and the
   `create` raise `UnicodeEncodeError` for one, not `UnwritableTask`. No such
   string reaches the codec through the API: Pydantic's JSON parsing rejects an
   unpaired surrogate escape. (decided by triage, 2026-12-29)
+- `lines.scan` keeps its loop state (the depth, the current component and the
+  open `VALARM`) in local variables. Holding the open `VALARM` on `_Todo`
+  instead leaves the same depth checks in place, so it reads no more linearly.
+  (decided by triage, 2026-12-29)
 
 ## Deferred
 
@@ -65,6 +69,24 @@ Epic: `calcify-num.2`. This file ranks below the design, the phase plan and the
   what an API caller sees, so it needs a rule in the epic plan. Nothing calls
   `update` or `create` before E2.1 in phase 2, which is where the rule is
   needed by. (decided by triage, 2026-12-29)
+- Whole days in a `TRIGGER` with `RELATED=END` have no rule. Epic plan section
+  6 says "the duration, negated", so the codec reads `-P1D` as 24 elapsed
+  hours and writes `before_due` through `vDuration`, which splits it into days
+  and hours. iCalendar counts a duration's days as calendar days, and the
+  codec already reads them that way in `DURATION` and in a start-relative
+  trigger. The two differ when the offset is a day or more and spans a clock
+  change. Checked: `DTSTART` and `DUE` at 2026-11-01 12:00 America/Chicago
+  with `TRIGGER:-P1D` read as 25 hours; clearing the start writes
+  `TRIGGER;RELATED=END:-P1DT1H`, which calcify reads back as 25 hours and a
+  client counting calendar days fires at 11:00 on 31 October, an hour early.
+  The round-trip tests can't show it, because calcify reads its own output
+  consistently. The choice is between `before_due` as elapsed time, written in
+  hours only (`-PT25H`), and as calendar days, with `RELATED=END` read the way
+  a start-relative trigger is. Either changes what is stored or shown, so it
+  needs a rule in epic plan section 6 before any code. Nothing calls `update`
+  or `create` before E2.1 in phase 2, which is where the rule is needed by;
+  the check that Reminders honors `RELATED=END` (E0.2, `calcify-3xr.2`) is the
+  evidence to decide on. (decided by triage, 2026-12-29)
 
 ## Rework agreed
 
@@ -91,6 +113,14 @@ Epic: `calcify-num.2`. This file ranks below the design, the phase plan and the
   one function in `reading.py`. `decode` and `lines.scan` both call it, so the
   VTODO that `update` edits is always the one it compared. (decided by triage,
   2026-12-29)
+- `reading.read` returns the triggers as a mapping from a `VALARM`'s index
+  among the VTODO's `VALARM`s to its `Trigger`, holding only the ones that
+  notify at a time. No `None` stands for the others, and `writing.py` needs no
+  assert to look up the trigger of a readable alarm. (decided by triage,
+  2026-12-29)
+- Helpers that more than one codec test module uses live in
+  `tests/codec/ics.py`. No test module imports from another test module.
+  (decided by triage, 2026-12-29)
 
 ## Review-pass rules
 
@@ -104,6 +134,9 @@ Epic: `calcify-num.2`. This file ranks below the design, the phase plan and the
 - A test that changes a field through `update` asserts that the saved text
   decodes to the given task, as well as any line it checks. (decided by triage,
   2026-12-29)
+- Where the saved text is not meant to decode to the given task (the exception
+  in epic plan section 6: a new due date makes a `VALARM` readable), the test
+  asserts the task it does decode to. (decided by triage, 2026-12-29)
 - Codec tests load a sample only through `sample()` in `tests/codec/ics.py`,
   which replaces the `{U+2028}` placeholder with the character. No test does
   the replacement itself. (decided by triage, 2026-12-29)

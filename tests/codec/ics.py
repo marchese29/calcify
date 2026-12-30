@@ -1,13 +1,17 @@
 """What the codec tests share: samples, small objects and decoding them."""
 
+from dataclasses import replace
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
 
-from calcify.codec import decode
+from calcify.codec import decode, update
 from calcify.model.tasks import Task
 
 HOUSEHOLD = ZoneInfo('America/Chicago')
 SAMPLES = Path(__file__).parent / 'samples'
+NOW = datetime(2026, 12, 29, 6, 30, tzinfo=timezone(timedelta(hours=-6)))
 
 
 def read(ics: str) -> Task:
@@ -24,3 +28,19 @@ def calendar(*lines: str) -> str:
 
 def vtodo(*lines: str) -> str:
     return calendar('BEGIN:VTODO', 'UID:abc', *lines, 'END:VTODO')
+
+
+def save(ics: str, task: Task) -> str:
+    return update(ics, task, now=NOW, timezone=HOUSEHOLD)
+
+
+def change(ics: str, **fields: Any) -> str:
+    return save(ics, replace(read(ics), **fields))
+
+
+def lines(ics: str) -> list[str]:
+    return ics.split('\r\n')
+
+
+def named(ics: str, name: str) -> list[str]:
+    return [line for line in lines(ics) if line.startswith((f'{name}:', f'{name};'))]

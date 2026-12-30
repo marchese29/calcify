@@ -37,6 +37,17 @@ Epic `calcify-skx.4`. This file ranks below the
   and, for a task change, the task's UID. It does not print the change's repr,
   which holds whole tasks with their titles, notes, tags and assignees.
   (decided by triage, 2026-12-30)
+- The reactor tests of catching up run with the fake clock well after both the
+  checkpoint and the completions: the start, an instance that is new to the
+  copy, the two restarts and falling behind. Completions made while calcify
+  was down lie between the checkpoint and the clock, so a reactor that starts
+  from its clock when a checkpoint is saved fails them.
+  (decided by triage, 2026-12-30)
+- A checkpoint save that fails at a `SyncFinished` is caught where it is made,
+  in the `SyncFinished` case of `Reactor._handle`, and logged with its
+  traceback as a checkpoint that could not be saved. The checkpoint in use
+  moves only after a save that worked. The save on the first start is not
+  caught and comes out of `run`. (decided by triage, 2026-12-30)
 
 ## Review-pass rules
 

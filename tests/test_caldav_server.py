@@ -9,13 +9,8 @@ from xml.etree import ElementTree
 import httpx2
 import pytest
 
-from tests.support.caldav_server import (
-    CalDavAccount,
-    CalDavServerError,
-    free_port,
-    radicale_process,
-    radicale_server,
-)
+from tests.support.caldav import CalDavAccount, CalDavServerError, free_port
+from tests.support.radicale import radicale_process, radicale_server
 
 DAV = '{DAV:}'
 CALDAV = '{urn:ietf:params:xml:ns:caldav}'

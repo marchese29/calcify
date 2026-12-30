@@ -24,15 +24,10 @@ build-backend = "uv_build"
 dev = [
     "basedpyright>=1.40.2",
     "httpx2>=2.18.4",
-    "oidc-provider-mock>=0.4.8",
     "pytest>=9.2.0",
     "radicale>=3.9.4",
     "ruff>=0.17.6",
 ]
-
-[tool.uv]
-# oidc-provider-mock 0.4.8 cannot issue an authorization code with Authlib 1.10
-constraint-dependencies = ["authlib<1.10"]
 
 [tool.basedpyright]
 typeCheckingMode = "strict"

@@ -1,7 +1,7 @@
 """A test OpenID Connect provider with one user, run as a subprocess of the test run."""
 
 import json
-import sys
+import subprocess
 from collections.abc import Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
@@ -11,6 +11,8 @@ import httpx2
 import pytest
 
 from tests.support.process import answers, free_port, running_process
+
+PROVIDER_SCRIPT = Path(__file__).with_name('oidc_provider.py')
 
 
 class IdentityProviderError(Exception):
@@ -33,12 +35,24 @@ class IdentityProvider:
         return response
 
 
+def _uv(*arguments: str) -> str:
+    """Run uv and give what it prints on stdout."""
+    result = subprocess.run(['uv', *arguments], capture_output=True, text=True)
+    if result.returncode != 0:
+        raise IdentityProviderError(f"the identity provider's environment could not be prepared:\n{result.stderr}")
+    return result.stdout.strip()
+
+
 @contextmanager
-def identity_provider_process(port: int, log: Path) -> Generator[IdentityProvider]:
+def identity_provider_process(port: int, log: Path, script: Path = PROVIDER_SCRIPT) -> Generator[IdentityProvider]:
     """Run the provider on `port` until the block ends."""
     provider = IdentityProvider(f'http://127.0.0.1:{port}', sub='sub-7f3a9c', name='Dana Tester')
     claims = json.dumps({'sub': provider.sub, 'name': provider.name})
-    command = [sys.executable, '-m', 'oidc_provider_mock', '--port', str(port), '--user-claims', claims]
+    # Done before the startup timeout begins, as the first run may have to download the packages.
+    _ = _uv('sync', '--locked', '--script', str(script))
+    # Not `uv run`: stopping the process must stop the provider itself, even if it takes a kill.
+    python = _uv('python', 'find', '--script', str(script))
+    command = [python, str(script), '--port', str(port), '--user-claims', claims]
     with running_process(command, log) as process:
         discovery = f'{provider.issuer}/.well-known/openid-configuration'
         if not answers(discovery, lambda: process.poll() is None):

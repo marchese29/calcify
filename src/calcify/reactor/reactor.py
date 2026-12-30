@@ -1,16 +1,16 @@
 """Follows the local copy, and runs a template's actions when an instance is completed."""
 
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
 from calcify.model.changes import Change, SyncFinished, TaskAdded, TaskDeleted, TaskUpdated
-from calcify.model.ports import Definitions, TaskFeed, TaskReader
-from calcify.model.tasks import TaskStatus
+from calcify.model.ports import Checkpoint, Definitions, TaskFeed, TaskReader
+from calcify.model.tasks import Task, TaskStatus
 from calcify.model.templates import Action
-from calcify.reactor.happened import Completed, what_happened
+from calcify.reactor.happened import Completed, completed_since, what_happened
 from calcify.reactor.steps import Completion, Step, Steps
 
 _log = logging.getLogger(__name__)
@@ -47,6 +47,11 @@ def _named(change: Change) -> str:
             return type(change).__name__
 
 
+def _whole_seconds(at: datetime) -> datetime:
+    """Rounded down, as completion times are whole seconds."""
+    return at.replace(microsecond=0)
+
+
 class Reactor:
     """Handles each change to its end before it reads the next."""
 
@@ -56,29 +61,58 @@ class Reactor:
         feed: TaskFeed,
         reader: TaskReader,
         definitions: Definitions,
+        checkpoint: Checkpoint,
         actions: Actions,
         now: Callable[[], datetime],
     ):
         self._feed = feed
         self._reader = reader
         self._definitions = definitions
+        self._checkpoint = checkpoint
         self._actions = actions
         self._now = now
         self._steps = Steps(self._still_completed)
+        self._handled_until: datetime
+        """The checkpoint as last loaded or saved. Set by ``run``."""
 
     async def run(self):
-        """Follow the changes until cancelled, or until the subscription ends for falling behind."""
-        async with self._feed.subscribe() as subscription:
-            async for change in subscription.changes:
-                try:
-                    await self._handle(change)
-                except Exception:
-                    _log.exception('could not handle %s', _named(change))
+        """Catch up from the checkpoint, then follow the changes until cancelled.
+
+        A subscription that ends for falling behind is replaced, and the reactor catches up again. Raises if the
+        checkpoint can't be loaded, or can't be saved on the first start.
+        """
+        saved = await self._checkpoint.load()
+        first_start = saved is None
+        self._handled_until = saved or _whole_seconds(self._now())
+        while True:
+            async with self._feed.subscribe() as subscription:
+                # No `await` since subscribing, so these and the changes are of one moment.
+                held = self._reader.tasks()
+                if first_start:
+                    await self._checkpoint.save(self._handled_until)
+                    first_start = False
+                else:
+                    await self._run_found(held)
+                async for change in subscription.changes:
+                    try:
+                        await self._handle(change)
+                    except Exception:
+                        _log.exception('could not handle %s', _named(change))
 
     async def _handle(self, change: Change):
         match change:
             case SyncFinished():
                 await self._steps.retry(complete=change.complete)
+                if change.complete and not self._steps.trigger_waits():
+                    began = _whole_seconds(change.began)
+                    try:
+                        await self._checkpoint.save(began)
+                    except Exception:
+                        _log.exception('could not save the checkpoint')
+                    else:
+                        self._handled_until = began
+            case TaskAdded(task=task):
+                await self._run_found((task,))
             case TaskUpdated():
                 # A reopening is left alone.
                 if isinstance(happened := what_happened(change), Completed):
@@ -86,12 +120,25 @@ class Reactor:
             case _:
                 pass
 
+    async def _run_found(self, tasks: Iterable[Task]):
+        """Run the triggers of the instances among ``tasks`` that were completed since the checkpoint."""
+        for found in completed_since(tasks, self._handled_until):
+            try:
+                # The retry of a step that waits does what is left of its trigger.
+                if not self._steps.waits_for(self._completion(found.instance)):
+                    await self._trigger(found)
+            except Exception:
+                _log.exception('could not run the trigger of task %r', found.instance.uid)
+
+    def _completion(self, instance: Task) -> Completion:
+        return Completion(instance, instance.completed or self._now())
+
     async def _trigger(self, completed: Completed):
         """Run the template's actions in order, as the template is now."""
         instance = completed.instance
         # Two completions can have the same time, so the check before a retry can't tell them apart.
         self._steps.drop(instance.uid)
-        completion = Completion(instance, instance.completed or self._now())
+        completion = self._completion(instance)
         template = await self._definitions.template(completed.template_id)
         if template is None:
             return

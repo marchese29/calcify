@@ -1,4 +1,4 @@
-"""The reactor runs a completed instance's actions, on a real local copy."""
+"""The reactor runs a completed instance's actions and catches up from its checkpoint, on a real local copy."""
 
 import asyncio
 import logging
@@ -11,18 +11,25 @@ from itertools import count
 import pytest
 
 from calcify.model.ports import StoreError, Subscription
-from calcify.model.tasks import Member, Task, TaskStatus, TemplateId
+from calcify.model.tasks import Member, Task, TaskList, TaskStatus, TaskUid, TemplateId
 from calcify.model.templates import Action, CreateAction, NoAssignee, NoSchedule, ScheduleDue, Template
-from calcify.reactor import Completion, Reactor, Write
-from calcify.state import State, load_state
+from calcify.reactor import MAX_TRIES, Completion, Reactor, Write
+from calcify.state import MAX_PENDING_CHANGES, State, load_state
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore
 
 NOON = datetime(2026, 12, 30, 12, tzinfo=UTC)
 EARLIER = NOON - timedelta(hours=1)
+LATER = NOON + timedelta(hours=1)
+A_DAY_LATER = NOON + timedelta(days=1)
+"""A clock well after the checkpoint and the completions that a reactor catches up on."""
+BEGAN = NOON + timedelta(hours=2, microseconds=750_000)
+"""When a sync pass begins, unless a test says otherwise."""
+SAVED = BEGAN.replace(microsecond=0)
 LIMIT = 10
 """Seconds to wait for something that should happen. Generous, so that a slow machine can't fail a test."""
 
 _BARRIER = 'barrier'
+_barriers = count()
 
 
 def action(name: str) -> CreateAction:
@@ -63,6 +70,25 @@ class FakeDefinitions:
         return ()
 
 
+class FakeCheckpoint:
+    def __init__(self, at: datetime | None):
+        self.at = at
+        self.saves: list[datetime] = []
+        self.unloadable = False
+        self.unsavable = False
+
+    async def load(self) -> datetime | None:
+        if self.unloadable:
+            raise RuntimeError('the database is broken')
+        return self.at
+
+    async def save(self, at: datetime):
+        if self.unsavable:
+            raise RuntimeError('the disk is full')
+        self.at = at
+        self.saves.append(at)
+
+
 class FakeActions:
     """Each action gives one write, named after it, unless ``gives`` says otherwise."""
 
@@ -82,11 +108,14 @@ class FakeActions:
         self.writing = asyncio.Event()
         """Set when a held write is called."""
         self.release = asyncio.Event()
+        self.barriers: set[TaskUid] = set()
+        """The barrier instances whose trigger ran."""
         self.barrier = asyncio.Event()
 
     async def writes(self, action: Action, position: int, completion: Completion) -> Sequence[Write]:
         name = action.template_id
         if name == _BARRIER:
+            self.barriers.add(completion.instance.uid)
             self.barrier.set()
             return ()
         self.asked.append((position, action, completion))
@@ -110,23 +139,44 @@ class FakeActions:
     def tries(self, name: str) -> int:
         return self.log.count(f'try {name}')
 
+    @property
+    def triggered(self) -> list[TaskUid]:
+        """The instance of each action asked, in order."""
+        return [completion.instance.uid for _, _, completion in self.asked]
+
 
 class World:
-    """A reactor running on a local copy, with another client's view of the server."""
+    """A local copy, another client's view of its server, and what a reactor on it is given."""
 
-    def __init__(self, store: WatchedStore, state: State):
+    def __init__(self, store: WatchedStore, state: State, checkpoint: datetime | None):
         self.store = store
         self.state = state
         self.definitions = FakeDefinitions()
+        self.checkpoint = FakeCheckpoint(checkpoint)
         self.actions = FakeActions()
         self.now = NOON
+        """The reactor's clock."""
+        self.began = BEGAN
+        """The local copy's clock."""
         self.subscription: Subscription | None = None
         self.subscribed = asyncio.Event()
-        self._barriers = count()
+
+    def start(self) -> asyncio.Task[None]:
         reactor = Reactor(
-            feed=self, reader=state, definitions=self.definitions, actions=self.actions, now=lambda: self.now
+            feed=self,
+            reader=self.state,
+            definitions=self.definitions,
+            checkpoint=self.checkpoint,
+            actions=self.actions,
+            now=lambda: self.now,
         )
+        self.subscribed.clear()
         self.running = asyncio.create_task(reactor.run())
+        return self.running
+
+    async def wait_until_subscribed(self):
+        async with asyncio.timeout(LIMIT):
+            _ = await self.subscribed.wait()
 
     @asynccontextmanager
     async def subscribe(self) -> AsyncGenerator[Subscription]:
@@ -152,30 +202,45 @@ class World:
 
     async def settle(self):
         """Wait until the reactor has handled every change published so far."""
-        uid = f'barrier-{next(self._barriers)}'
+        uid = f'barrier-{next(_barriers)}'
         _ = await self.add(uid, _BARRIER)
-        self.actions.barrier.clear()
         _ = await self.complete(uid)
         async with asyncio.timeout(LIMIT):
-            _ = await self.actions.barrier.wait()
+            while uid not in self.actions.barriers:
+                self.actions.barrier.clear()
+                _ = await self.actions.barrier.wait()
 
     async def sync(self):
         await self.state.sync()
         await self.settle()
 
 
-@asynccontextmanager
-async def running() -> AsyncGenerator[World]:
+async def new_world(checkpoint: datetime | None = None) -> World:
+    """A world with no reactor yet, so that a test can set up what it finds on start."""
     store = WatchedStore()
-    world = World(store, await load_state(store))
-    async with asyncio.timeout(LIMIT):
-        _ = await world.subscribed.wait()
+    world: World
+    state = await load_state(store, now=lambda: world.began)
+    world = World(store, state, checkpoint)
+    return world
+
+
+@asynccontextmanager
+async def started(world: World) -> AsyncGenerator[World]:
+    """Run a new reactor on the world, and cancel it at the end."""
+    running_reactor = world.start()
     try:
+        await world.wait_until_subscribed()
         yield world
     finally:
-        _ = world.running.cancel()
+        _ = running_reactor.cancel()
         with pytest.raises(asyncio.CancelledError):
-            await world.running
+            await running_reactor
+
+
+@asynccontextmanager
+async def running(checkpoint: datetime | None = None) -> AsyncGenerator[World]:
+    async with started(await new_world(checkpoint)) as world:
+        yield world
 
 
 def errors(caplog: pytest.LogCaptureFixture) -> list[logging.LogRecord]:
@@ -251,7 +316,7 @@ def test_other_changes_to_an_instance_ask_for_nothing():
             _ = await world.reopen('open')
             await world.state.delete(CHORES.id, 'open', if_match=world.held('open').etag)
 
-            done = await world.add('done', 'bins', status=TaskStatus.COMPLETED, completed=NOON)
+            done = await world.add('done', 'bins', status=TaskStatus.COMPLETED, completed=EARLIER)
             edited = await world.change('done', summary='edited')
             assert edited != done
             _ = world.store.put(replace(edited, description='from another client'))
@@ -465,5 +530,327 @@ def test_cancelling_during_a_write_ends_the_run_and_its_subscription():
                 assert world.subscription is not None
                 with pytest.raises(StopAsyncIteration):
                     _ = await anext(world.subscription.changes)
+
+    asyncio.run(run())
+
+
+def put_completed(world: World, uid: str, completed: datetime | None, list_id: str = CHORES.id):
+    """Another client's instance of ``bins``, completed before the copy ever holds it."""
+    task = Task(list_id, uid, '', uid, template_id='bins', status=TaskStatus.COMPLETED, completed=completed)
+    _ = world.store.put(task)
+
+
+async def add_completed(world: World, uid: str, completed: datetime | None = NOON):
+    _ = await world.add(uid, 'bins', status=TaskStatus.COMPLETED, completed=completed)
+
+
+def test_a_start_runs_what_was_completed_since_the_checkpoint_oldest_first():
+    async def run():
+        world = await new_world(NOON)
+        world.definitions.add(template('bins', 'next'))
+        await add_completed(world, 'after', LATER)
+        await add_completed(world, 'at', NOON)
+        await add_completed(world, 'before', NOON - timedelta(seconds=1))
+        _ = await world.add('open', 'bins')
+        _ = await world.add('cancelled', 'bins', status=TaskStatus.CANCELLED, completed=LATER)
+        _ = await world.add('one-off', None, status=TaskStatus.COMPLETED, completed=LATER)
+
+        world.now = A_DAY_LATER
+        async with started(world):
+            await world.settle()
+
+            assert world.actions.triggered == ['at', 'after']
+
+    asyncio.run(run())
+
+
+def test_the_first_start_runs_nothing_and_saves_the_time():
+    async def run():
+        world = await new_world()
+        world.now = NOON.replace(microsecond=700_000)
+        world.definitions.add(template('bins', 'next'))
+        await add_completed(world, 'before', EARLIER)
+        await add_completed(world, 'after', LATER)
+
+        async with started(world):
+            await world.settle()
+
+            assert world.actions.asked == []
+            assert world.checkpoint.saves == [NOON]
+
+    asyncio.run(run())
+
+
+def test_a_completion_without_a_time_runs_nothing_when_it_is_found_completed():
+    async def run():
+        world = await new_world(EARLIER)
+        world.definitions.add(template('bins', 'next'))
+        await add_completed(world, 'held', None)
+
+        async with started(world):
+            put_completed(world, 'new', None)
+            await world.sync()
+
+            assert world.actions.asked == []
+
+    asyncio.run(run())
+
+
+def test_a_completed_instance_new_to_the_copy_runs_if_completed_since_the_checkpoint():
+    async def run():
+        world = await new_world(NOON)
+        world.now = A_DAY_LATER
+        async with started(world):
+            world.definitions.add(template('bins', 'next'))
+
+            put_completed(world, 'before', NOON - timedelta(seconds=1))
+            put_completed(world, 'at', NOON)
+            put_completed(world, 'after', LATER)
+            await world.sync()
+
+            assert world.actions.triggered == ['at', 'after']
+
+    asyncio.run(run())
+
+
+def test_a_list_that_appears_with_old_completed_instances_runs_nothing():
+    async def run():
+        async with running(NOON) as world:
+            world.definitions.add(template('bins', 'next'))
+
+            world.store.add_list(TaskList('garden', 'Garden'))
+            put_completed(world, 'old', EARLIER, 'garden')
+            put_completed(world, 'older', EARLIER - timedelta(days=30), 'garden')
+            await world.sync()
+
+            assert world.actions.asked == []
+
+    asyncio.run(run())
+
+
+def test_a_new_instance_is_compared_with_the_checkpoint_as_last_saved():
+    async def run():
+        world = await new_world(EARLIER)
+        world.now = A_DAY_LATER
+        async with started(world):
+            world.definitions.add(template('bins', 'next'))
+            await world.sync()
+
+            put_completed(world, 'between', NOON)
+            await world.sync()
+
+            assert world.actions.asked == []
+
+    asyncio.run(run())
+
+
+def test_an_instance_completed_while_the_start_runs_triggers_is_handled_once():
+    async def run():
+        world = await new_world(NOON)
+        world.definitions.add(template('bins', 'next'))
+        world.actions.held = {'next'}
+        await add_completed(world, 'found')
+        _ = await world.add('during', 'bins')
+
+        async with started(world):
+            async with asyncio.timeout(LIMIT):
+                _ = await world.actions.writing.wait()
+            _ = await world.complete('during')
+            world.actions.release.set()
+            await world.settle()
+
+            assert world.actions.triggered == ['found', 'during']
+
+    asyncio.run(run())
+
+
+def test_a_complete_pass_saves_the_time_it_began_and_another_pass_saves_nothing():
+    async def run():
+        async with running(NOON) as world:
+            world.store.failures[ERRANDS.id] = StoreError('down')
+            await world.sync()
+            assert world.checkpoint.saves == []
+
+            world.store.failures.clear()
+            await world.sync()
+            assert world.checkpoint.saves == [SAVED]
+
+            world.began = BEGAN + timedelta(minutes=1)
+            await world.sync()
+            assert world.checkpoint.saves == [SAVED, SAVED + timedelta(minutes=1)]
+
+    asyncio.run(run())
+
+
+def test_the_checkpoint_is_saved_after_the_triggers_of_the_pass():
+    async def run():
+        async with running(NOON) as world:
+            world.definitions.add(template('bins', 'next'))
+            world.actions.held = {'next'}
+            added = await world.add('bin', 'bins')
+
+            _ = world.store.put(replace(added, status=TaskStatus.COMPLETED, completed=NOON))
+            await world.state.sync()
+            async with asyncio.timeout(LIMIT):
+                _ = await world.actions.writing.wait()
+            assert world.checkpoint.saves == []
+
+            world.actions.release.set()
+            await world.settle()
+            assert world.checkpoint.saves == [SAVED]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('succeeds', [True, False], ids=['until it succeeds', 'until it is given up'])
+def test_nothing_is_saved_while_a_write_of_a_trigger_waits(succeeds: bool):
+    async def run():
+        async with running(NOON) as world:
+            world.definitions.add(template('bins', 'next'))
+            world.actions.failing = {'next'}
+            _ = await world.add('bin', 'bins')
+            _ = await world.complete('bin')
+
+            for _ in range(MAX_TRIES - 1):
+                await world.sync()
+            assert world.checkpoint.saves == []
+
+            if succeeds:
+                world.actions.failing.clear()
+            await world.sync()
+            assert world.checkpoint.saves == [SAVED]
+
+    asyncio.run(run())
+
+
+def test_a_restart_after_a_complete_pass_asks_for_nothing():
+    async def run():
+        async with running(EARLIER) as world:
+            world.definitions.add(template('bins', 'next'))
+            _ = await world.add('bin', 'bins')
+            _ = await world.complete('bin')
+            await world.sync()
+
+        world.actions = FakeActions()
+        world.now = A_DAY_LATER
+        async with started(world):
+            await world.settle()
+
+            assert world.actions.asked == []
+
+    asyncio.run(run())
+
+
+def test_a_restart_after_a_cancel_between_two_writes_asks_for_both_again():
+    async def run():
+        async with running(EARLIER) as world:
+            world.definitions.add(template('bins', 'next'))
+            world.actions.gives['next'] = ('one', 'two')
+            world.actions.held = {'two'}
+            _ = await world.add('bin', 'bins')
+            _ = await world.complete('bin')
+            async with asyncio.timeout(LIMIT):
+                _ = await world.actions.writing.wait()
+
+        world.actions = FakeActions()
+        world.actions.gives['next'] = ('one', 'two')
+        world.now = A_DAY_LATER
+        async with started(world):
+            await world.settle()
+
+            assert world.actions.log == ['ask next', 'try one', 'try two']
+
+    asyncio.run(run())
+
+
+def test_after_falling_behind_the_reactor_catches_up():
+    async def run():
+        world = await new_world(EARLIER)
+        world.now = A_DAY_LATER
+        async with started(world):
+            world.definitions.add(template('bins', 'first', 'second'))
+            world.definitions.add(template('slow', 'held'))
+            world.definitions.add(template('plants', 'water'))
+            world.actions.failing = {'first'}
+            world.actions.held = {'held'}
+            _ = await world.add('bin', 'bins')
+            _ = await world.add('slow', 'slow')
+            _ = await world.add('plant', 'plants')
+            _ = await world.add('noise', None)
+            _ = await world.complete('bin')
+            _ = await world.complete('slow')
+            async with asyncio.timeout(LIMIT):
+                _ = await world.actions.writing.wait()
+
+            world.subscribed.clear()
+            _ = await world.complete('plant')
+            for number in range(MAX_PENDING_CHANGES):
+                _ = await world.change('noise', summary=str(number))
+            world.actions.release.set()
+            await world.wait_until_subscribed()
+            await world.settle()
+
+            assert world.actions.tries('water') == 1
+            assert (world.actions.tries('first'), world.actions.tries('second')) == (1, 1)
+
+            _ = await world.add('later', 'plants')
+            _ = await world.complete('later')
+            await world.sync()
+
+            assert world.actions.tries('water') == 2
+            assert (world.actions.tries('first'), world.actions.tries('second')) == (2, 1)
+
+    asyncio.run(run())
+
+
+def test_a_trigger_that_fails_on_start_does_not_stop_the_next(caplog: pytest.LogCaptureFixture):
+    async def run():
+        world = await new_world(NOON)
+        world.definitions.add(template('plants', 'water'))
+        world.definitions.unreadable = {'bins'}
+        await add_completed(world, 'bin', NOON)
+        _ = await world.add('plant', 'plants', status=TaskStatus.COMPLETED, completed=LATER)
+
+        async with started(world):
+            await world.settle()
+
+            assert world.actions.triggered == ['plant']
+
+    asyncio.run(run())
+    assert [record.exc_info is not None for record in errors(caplog)] == [True]
+
+
+def test_a_save_that_fails_is_logged_and_the_next_pass_saves(caplog: pytest.LogCaptureFixture):
+    async def run():
+        async with running(NOON) as world:
+            world.definitions.add(template('bins', 'next'))
+            world.checkpoint.unsavable = True
+            await world.sync()
+
+            # The old checkpoint stays in use.
+            put_completed(world, 'new', NOON)
+            await world.sync()
+            assert world.actions.triggered == ['new']
+
+            world.checkpoint.unsavable = False
+            await world.sync()
+            assert world.checkpoint.saves == [SAVED]
+
+    asyncio.run(run())
+    logged = errors(caplog)
+    assert [(record.exc_info is not None, 'checkpoint' in record.getMessage()) for record in logged] == 2 * [
+        (True, True)
+    ]
+
+
+@pytest.mark.parametrize('failure', ['unloadable', 'unsavable'], ids=['load', 'save on the first start'])
+def test_a_checkpoint_that_fails_on_start_ends_the_run(failure: str):
+    async def run():
+        world = await new_world()
+        setattr(world.checkpoint, failure, True)
+
+        async with asyncio.timeout(LIMIT):
+            with pytest.raises(RuntimeError):
+                await world.start()
 
     asyncio.run(run())

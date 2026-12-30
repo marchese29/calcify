@@ -1,7 +1,9 @@
-"""The app with a database attached, for tests of its routes."""
+"""The app with a database and an empty local copy attached, for tests of its routes."""
 
+import asyncio
 from collections.abc import Iterator
 from contextlib import closing
+from datetime import timedelta
 from pathlib import Path
 
 import pytest
@@ -12,8 +14,10 @@ from calcify.api import Context, attach
 from calcify.app import app
 from calcify.db import Database
 from calcify.model.config import OidcConfig
+from calcify.state import load_state
 from tests.support.api import session_cookie, sign_in
 from tests.support.clock import Clock
+from tests.support.task_store import InMemoryTaskStore
 
 
 @pytest.fixture
@@ -32,9 +36,22 @@ def attached(tmp_path: Path, clock: Clock, public_url: str, monkeypatch: pytest.
     monkeypatch.setattr(app, 'state', State())
     with closing(Database(tmp_path / 'calcify.db', clock=clock)) as database:
         # No provider listens there. A test that signs in attaches its own.
-        context = Context(database, public_url, OidcConfig('http://127.0.0.1:1', 'calcify', 'test-client-secret'))
+        oidc = OidcConfig('http://127.0.0.1:1', 'calcify', 'test-client-secret')
+        context = Context(database, public_url, oidc, asyncio.run(load_state(InMemoryTaskStore([]))))
         attach(app, context)
         yield context
+
+
+@pytest.fixture(params=['made-up', 'expired', 'ended'])
+def dead_token(request: pytest.FixtureRequest, attached: Context, clock: Clock) -> str:
+    token = sign_in(attached)
+    if request.param == 'made-up':
+        return 'made-up'
+    if request.param == 'expired':
+        clock.now += timedelta(days=90).total_seconds()
+    else:
+        attached.database.end_session(token)
+    return token
 
 
 @pytest.fixture

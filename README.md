@@ -7,10 +7,11 @@ those clients don't have.
 
 Status: scaffold. Every API route from the design doc exists with typed request
 and response bodies. All but `GET /auth/login` and the OIDC callback need a
-session. Sign-in through OpenID Connect, `GET /me` and `POST /auth/logout` are
-implemented; the other handlers raise `NotImplementedError`. Sign-in isn't
-started by `calcify.app` until E1.8, so the dev server can't sign anyone in yet.
-It shows the schema at `/docs`.
+session. Sign-in through OpenID Connect, `GET /me`, `POST /auth/logout` and the
+`GET /events` stream are implemented; the other handlers raise
+`NotImplementedError`. `calcify.app` attaches neither sign-in nor the local copy
+until E1.8, so the dev server can't sign anyone in yet and the stream gets no
+data from it. It shows the schema at `/docs`.
 
 ## Develop
 

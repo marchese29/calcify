@@ -34,7 +34,6 @@ TASK = '/lists/{list_id}/tasks/{uid}'
 TEMPLATE = '/templates/{template_id}'
 
 CASES = [
-    Case('GET', '/events', '/events'),
     # Tasks
     Case(
         'POST',
@@ -102,6 +101,7 @@ CASES = [
 # Routes that are implemented and so are not stubs.
 IMPLEMENTED = {
     ('GET', '/'),
+    ('GET', '/events'),
     ('GET', '/me'),
     ('GET', '/auth/login'),
     ('GET', '/auth/oidc/callback'),

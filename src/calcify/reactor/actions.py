@@ -1,18 +1,29 @@
 """What the actions of a completed trigger write (design doc sections 5.3 and 5.6)."""
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Collection, Sequence
+from contextlib import suppress
+from dataclasses import replace
 from datetime import UTC
 from functools import partial
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo
 
-from calcify.model.assignment import next_assignee
+from calcify.model.assignment import UnknownMember, assign, next_assignee
 from calcify.model.instances import new_instance
 from calcify.model.ports import Conflict, Definitions, NotFound, TaskReader, TaskWriter
 from calcify.model.schedules import next_due, offset_due
-from calcify.model.tasks import DueDate, TaskUid
-from calcify.model.templates import Action, CreateAction, OffsetDue, ScheduleDue, Template, UpdateAction
+from calcify.model.tasks import DueDate, Member, Task, TaskUid, TemplateId
+from calcify.model.templates import (
+    KEEP,
+    Action,
+    CreateAction,
+    InstanceChanges,
+    OffsetDue,
+    ScheduleDue,
+    Template,
+    UpdateAction,
+)
 from calcify.reactor.reactor import Write
 from calcify.reactor.steps import Completion
 
@@ -31,6 +42,28 @@ def _derived_uid(position: int, completion: Completion) -> TaskUid:
     return str(uuid5(_NAMESPACE, f'{position}:{time}:{instance.uid}'))
 
 
+def _is_open_instance(task: Task, template_id: TemplateId) -> bool:
+    return task.is_open and task.template_id == template_id
+
+
+def _updated(task: Task, changes: InstanceChanges, members: Collection[Member]) -> Task:
+    """``task`` with as much of ``changes`` as it can take."""
+    updated = replace(
+        task,
+        summary=task.summary if changes.summary is KEEP else changes.summary,
+        description=task.description if changes.description is KEEP else changes.description,
+        priority=task.priority if changes.priority is KEEP else changes.priority,
+        categories=task.categories if changes.categories is KEEP else changes.categories,
+        # an alarm is relative to the due date, and the codec refuses one without it
+        alarm=task.alarm if changes.alarm is KEEP or task.due is None else changes.alarm,
+    )
+    if changes.assignee is not KEEP:
+        # a member who is gone leaves the assignee as it is
+        with suppress(UnknownMember):
+            updated = assign(updated, changes.assignee, members)
+    return updated
+
+
 class TaskActions:
     """``Actions`` that writes tasks."""
 
@@ -47,7 +80,28 @@ class TaskActions:
                 name = f'the create of task {uid!r} after task {completion.instance.uid!r}'
                 return (Write(name, partial(self._create, action, uid, completion)),)
             case UpdateAction():
-                return ()
+                return await self._updates(action, completion)
+
+    async def _updates(self, action: UpdateAction, completion: Completion) -> Sequence[Write]:
+        """A write for each instance of the template that is open now."""
+        template_id = action.template_id
+        if await self._definitions.template(template_id) is None:
+            _log.warning('there is no template %r to update after task %r', template_id, completion.instance.uid)
+            return ()
+        members = await self._definitions.members()
+
+        def change(task: Task) -> Task:
+            # it may have been finished, or taken off the template, since the write was asked for
+            return _updated(task, action.changes, members) if _is_open_instance(task, template_id) else task
+
+        return tuple(
+            Write(
+                f'the update of task {task.uid!r} after task {completion.instance.uid!r}',
+                partial(self._writer.change, task.list_id, task.uid, change, if_match=None),
+            )
+            for task in self._reader.tasks()
+            if _is_open_instance(task, template_id)
+        )
 
     async def _create(self, action: CreateAction, uid: TaskUid, completion: Completion):
         """Create the follow-up, unless its UID is held. Everything is read again on each try."""

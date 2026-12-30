@@ -1,4 +1,4 @@
-"""What a completed instance's actions create, on a real local copy."""
+"""What a completed instance's actions create and update, on a real local copy."""
 
 import asyncio
 import logging
@@ -19,6 +19,7 @@ from calcify.model.templates import (
     CreateAction,
     DueRule,
     FixedAssignee,
+    InstanceChanges,
     NoAssignee,
     NoSchedule,
     OffsetDue,
@@ -26,6 +27,7 @@ from calcify.model.templates import (
     Schedule,
     ScheduleDue,
     Template,
+    UpdateAction,
 )
 from calcify.reactor import Completion, TaskActions, Write
 from tests.reactor.helpers import (
@@ -59,6 +61,8 @@ ONE_DAY = CalendarDuration(days=1)
 HOUSEHOLD = (Member('a', 'A'), Member('b', 'B'), Member('c', 'C'))
 ROTATION = RotationAssignee(('a', 'b', 'c'))
 
+RENAME = InstanceChanges(summary='New')
+
 
 def create(template_id: TemplateId, *, due: DueRule | None = None, list_id: str | None = None) -> CreateAction:
     return CreateAction(template_id, due or ScheduleDue(), list_id, NoAssignee())
@@ -75,7 +79,7 @@ def completed_bin(completed: datetime | None = NOON, **fields: object) -> Task:
 
 
 class RefusingStore(WatchedStore):
-    """Treats the create of an instance by what its template is."""
+    """Treats the create of an instance by what its template is, and its update by its UID."""
 
     def __init__(self):
         super().__init__()
@@ -89,6 +93,17 @@ class RefusingStore(WatchedStore):
         """Set when a stuck create is called."""
         self.creates: list[TemplateId | None] = []
         """The template of the task of every ``create`` call."""
+        self.down: set[TaskUid] = set()
+        """The update raises ``StoreError``, with nothing stored."""
+        self.updates: list[TaskUid] = []
+        """The task of every ``update`` call."""
+
+    async def update(self, task: Task) -> Task:
+        self.updates.append(task.uid)
+        if task.uid in self.down:
+            self.writes.append('update')
+            raise StoreError('down')
+        return await super().update(task)
 
     async def create(self, task: Task) -> Task:
         self.creates.append(task.template_id)
@@ -528,3 +543,215 @@ def test_log_lines_name_tasks_by_uid_and_hold_none_of_their_text(caplog: pytest.
     asyncio.run(run())
     assert BIN_FIRST in caplog.text
     assert [secret for secret in secrets if secret in caplog.text] == []
+
+
+async def update_bins(world: World, changes: InstanceChanges):
+    """Update the open instances of ``bins``, as after the completion of one."""
+    await run_action(world, UpdateAction('bins', changes), Completion(completed_bin(), NOON))
+
+
+@pytest.mark.parametrize(
+    ('changes', 'expected'),
+    [
+        pytest.param(RENAME, {'summary': 'New'}, id='title'),
+        pytest.param(InstanceChanges(description='New'), {'description': 'New'}, id='notes'),
+        pytest.param(InstanceChanges(description=None), {'description': None}, id='no notes'),
+        pytest.param(InstanceChanges(priority=5), {'priority': 5}, id='priority'),
+        pytest.param(InstanceChanges(priority=0), {'priority': 0}, id='no priority'),
+        pytest.param(InstanceChanges(categories=('inside',)), {'categories': ('inside',)}, id='tags'),
+        pytest.param(InstanceChanges(categories=()), {'categories': ()}, id='no tags'),
+        pytest.param(InstanceChanges(alarm=Alarm(ONE_DAY)), {'alarm': Alarm(ONE_DAY)}, id='alarm'),
+        pytest.param(InstanceChanges(alarm=None), {'alarm': None}, id='no alarm'),
+        pytest.param(InstanceChanges(assignee='b'), {'assignee': 'b'}, id='assignee'),
+        pytest.param(InstanceChanges(assignee=None), {'assignee': None}, id='nobody'),
+    ],
+)
+def test_an_update_changes_only_the_fields_it_sets(changes: InstanceChanges, expected: dict[str, object]):
+    async def run():
+        world, _ = await real_world(made_from('bins'))
+        before = await world.add(
+            'one',
+            'bins',
+            description='Note',
+            priority=1,
+            categories=('outside',),
+            alarm=ALARM,
+            assignee='a',
+            due=date(2027, 1, 19),
+            start=date(2027, 1, 18),
+            prev_uid='before',
+        )
+
+        await update_bins(world, changes)
+
+        assert replace(world.held('one'), etag='') == replace(replace(before, etag=''), **expected)
+
+    asyncio.run(run())
+
+
+def test_an_update_reaches_every_open_instance_of_its_template():
+    async def run():
+        world, _ = await real_world(made_from('other'), made_from('bins', UpdateAction('bins', RENAME)))
+        async with started(world):
+            _ = await world.add('here', 'bins')
+            _ = await world.state.create(Task(ERRANDS.id, 'there', '', 'there', template_id='bins'))
+            _ = await world.add('completed', 'bins', status=TaskStatus.COMPLETED)
+            _ = await world.add('cancelled', 'bins', status=TaskStatus.CANCELLED)
+            _ = await world.add('other', 'other')
+            _ = await world.add('one-off', None)
+
+            await complete_bin(world)
+
+            assert {task.uid for task in world.state.tasks() if task.summary == 'New'} == {'here', 'there'}
+
+    asyncio.run(run())
+
+
+def test_an_update_reaches_what_was_created_before_it():
+    async def run():
+        actions = (
+            create('other', list_id=CHORES.id),
+            UpdateAction('other', RENAME),
+            create('other', list_id=ERRANDS.id),
+        )
+        world, _ = await real_world(made_from('other'), made_from('bins', *actions))
+        async with started(world):
+            await complete_bin(world)
+
+            assert {task.list_id: task.summary for task in world.state.tasks() if task.prev_uid == 'bin'} == {
+                CHORES.id: 'New',
+                ERRANDS.id: 'other',
+            }
+
+    asyncio.run(run())
+
+
+def test_an_update_leaves_out_the_alarm_of_an_instance_that_is_not_due():
+    async def run():
+        world, _ = await real_world(made_from('bins'))
+        _ = await world.add('due', 'bins', due=date(2027, 1, 19))
+        _ = await world.add('not due', 'bins')
+
+        await update_bins(world, InstanceChanges(summary='New', alarm=ALARM))
+
+        assert [(world.held(uid).summary, world.held(uid).alarm) for uid in ('due', 'not due')] == [
+            ('New', ALARM),
+            ('New', None),
+        ]
+
+    asyncio.run(run())
+
+
+def test_an_instance_that_has_the_values_is_not_written():
+    async def run():
+        world, store = await real_world(made_from('bins'))
+        _ = await world.add('one', 'bins', summary='New')
+        store.writes.clear()
+
+        await update_bins(world, RENAME)
+
+        assert store.writes == []
+
+    asyncio.run(run())
+
+
+def test_an_update_keeps_what_another_client_changed_first():
+    async def run():
+        world, store = await real_world(made_from('bins'))
+        held = await world.add('one', 'bins')
+        _ = store.put(replace(held, description='Theirs'))
+
+        await update_bins(world, RENAME)
+
+        assert (world.held('one').summary, world.held('one').description) == ('New', 'Theirs')
+
+    asyncio.run(run())
+
+
+LEFT_ALONE = [
+    pytest.param({'status': TaskStatus.COMPLETED, 'completed': NOON}, id='completed'),
+    pytest.param({'status': TaskStatus.CANCELLED}, id='cancelled'),
+    pytest.param({'template_id': None}, id='off the template'),
+]
+
+
+@pytest.mark.parametrize('theirs', LEFT_ALONE)
+def test_an_instance_that_is_no_longer_open_or_of_the_template_is_not_updated(theirs: dict[str, object]):
+    async def run():
+        world, store = await real_world(made_from('bins'))
+        held = await world.add('one', 'bins')
+        writes = await task_actions(world).writes(UpdateAction('bins', RENAME), 0, Completion(completed_bin(), NOON))
+        changed = store.put(replace(held, **theirs))
+
+        for write in writes:
+            _ = await write.call()
+
+        assert world.held('one') == changed
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('theirs', LEFT_ALONE)
+def test_a_waiting_update_leaves_such_an_instance_and_stops_waiting(theirs: dict[str, object]):
+    async def run():
+        world, store = await real_world(made_from('other'), made_from('bins', UpdateAction('other', RENAME)))
+        async with started(world):
+            _ = await world.add('one', 'other')
+            store.down = {'one'}
+            await complete_bin(world)
+            changed = store.put(replace(world.held('one'), **theirs))
+            store.down.clear()
+            store.updates.clear()
+
+            await world.sync()
+
+            assert world.held('one') == changed
+            assert 'one' not in store.updates
+            assert world.checkpoint.saves == [SAVED]
+
+    asyncio.run(run())
+
+
+def test_only_the_refused_update_is_tried_again():
+    async def run():
+        world, store = await real_world(made_from('other'), made_from('bins', UpdateAction('other', RENAME)))
+        async with started(world):
+            _ = await world.add('one', 'other')
+            _ = await world.add('two', 'other')
+            store.down = {'one'}
+            await complete_bin(world)
+            store.down.clear()
+
+            await world.sync()
+            await world.sync()
+
+            assert [uid for uid in store.updates if uid in ('one', 'two')] == ['one', 'two', 'one']
+            assert [world.held(uid).summary for uid in ('one', 'two')] == ['New', 'New']
+
+    asyncio.run(run())
+
+
+def test_an_update_of_a_template_that_is_gone_writes_nothing(caplog: pytest.LogCaptureFixture):
+    async def run():
+        world, store = await real_world()
+        _ = await world.add('one', 'bins')
+        store.writes.clear()
+
+        await update_bins(world, RENAME)
+
+        assert store.writes == []
+
+    asyncio.run(run())
+    assert len(warnings(caplog)) == 1
+
+
+def test_an_assignee_who_is_gone_is_not_assigned():
+    async def run():
+        world, _ = await real_world(made_from('bins'))
+        _ = await world.add('one', 'bins', assignee='a')
+
+        await update_bins(world, InstanceChanges(summary='New', assignee='gone'))
+
+        assert (world.held('one').summary, world.held('one').assignee) == ('New', 'a')
+
+    asyncio.run(run())

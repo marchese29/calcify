@@ -4,11 +4,13 @@ These are wire shapes only. They mirror the design doc's data model (sections 4 
 own domain objects live in ``calcify.model`` and are converted at the API boundary.
 """
 
+import re
 from datetime import date, datetime
-from typing import Annotated, Literal
+from datetime import time as clock_time
+from typing import Annotated, Any, Literal
 
-from pydantic import AfterValidator, AwareDatetime, BaseModel, ConfigDict, Field
-from pydantic import PlainSerializer, PlainValidator, WithJsonSchema
+from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, model_serializer
+from pydantic import PlainSerializer, PlainValidator, SerializerFunctionWrapHandler, WithJsonSchema
 
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import ETag, ListId, MemberId, TaskRemovedReason, TaskStatus, TaskUid, TemplateId
@@ -41,6 +43,23 @@ type Duration = Annotated[
     WithJsonSchema({'type': 'string', 'format': 'duration'}),
 ]
 """An ISO 8601 duration string such as ``P1DT2H``: the days are calendar days and the time is exact."""
+
+_HH_MM = re.compile(r'([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?', re.ASCII)
+
+
+def _time_of_day(value: object) -> object:
+    match value:
+        case clock_time(tzinfo=None, microsecond=0):  # from a model object
+            return value
+        case str() if _HH_MM.fullmatch(value):
+            return value
+        case _:
+            raise ValueError('not a time as HH:MM or HH:MM:SS')
+
+
+# `format: time`, which Pydantic would publish, means a time with an offset.
+type TimeOfDay = Annotated[clock_time, BeforeValidator(_time_of_day), WithJsonSchema({'type': 'string'})]
+"""A time on the household's clock, so without an offset."""
 
 type Priority = Annotated[int, Field(ge=0, le=9)]
 """iCalendar ``PRIORITY``: 0 is undefined, 1 is highest, 9 is lowest."""
@@ -163,13 +182,38 @@ class WriteResult(Schema):
 
 # --- Templates ---------------------------------------------------------------------------------------------------
 
+# A template's values end up on tasks calcify creates later, so what the codec could never write is refused here.
+
+_TEXT_CONTROL = re.compile(r'[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]')
+
+
+def _without_controls(text: str) -> str:
+    if _TEXT_CONTROL.search(text):
+        raise ValueError('holds a control character')
+    return text
+
+
+def _before_due(alarm: Alarm) -> Alarm:
+    if alarm.before_due.is_negative:
+        raise ValueError('the alarm is after the due date')
+    return alarm
+
+
+type TemplateText = Annotated[str, AfterValidator(_without_controls)]
+TemplateSummary = Annotated[Summary, AfterValidator(_without_controls)]  # an assignment, as `Summary` is
+type Category = Annotated[TemplateText, Field(min_length=1)]
+type TemplateAlarm = Annotated[Alarm, AfterValidator(_before_due)]
+
 
 class CalendarSchedule(Schema):
     """Due at the next point of a repeating calendar pattern, e.g. bins out every Tuesday."""
 
     kind: Literal['calendar'] = 'calendar'
     pattern: str
-    """The repeating pattern. Its syntax is not decided yet."""
+    """The value of an RRULE, such as ``FREQ=WEEKLY;BYDAY=TU``."""
+    starts: date
+    """The first day the pattern may fall on."""
+    time: TimeOfDay | None = None
 
 
 class AfterCompletionSchedule(Schema):
@@ -177,6 +221,7 @@ class AfterCompletionSchedule(Schema):
 
     kind: Literal['after_completion'] = 'after_completion'
     interval: Duration
+    time: TimeOfDay | None = None
 
 
 class NoSchedule(Schema):
@@ -193,11 +238,17 @@ class FixedAssignee(Schema):
     member: MemberId
 
 
+def _distinct(members: list[MemberId]) -> list[MemberId]:
+    if len(set(members)) != len(members):
+        raise ValueError('a rotation names a member twice')
+    return members
+
+
 class RotationAssignee(Schema):
     """The next member after the previous instance's assignee, in this order."""
 
     kind: Literal['rotation'] = 'rotation'
-    members: Annotated[list[MemberId], Field(min_length=1)]
+    members: Annotated[list[MemberId], Field(min_length=1), AfterValidator(_distinct)]
 
 
 class NoAssignee(Schema):
@@ -215,11 +266,17 @@ class ScheduleDue(Schema):
     kind: Literal['schedule'] = 'schedule'
 
 
+def _not_negative(offset: CalendarDuration) -> CalendarDuration:
+    if offset.is_negative:
+        raise ValueError('the offset is negative')
+    return offset
+
+
 class OffsetDue(Schema):
     """Due a fixed offset after the trigger, e.g. 4 hours."""
 
     kind: Literal['offset'] = 'offset'
-    offset: Duration
+    offset: Annotated[Duration, AfterValidator(_not_negative)]
 
 
 type DueRule = Annotated[ScheduleDue | OffsetDue, Field(discriminator='kind')]
@@ -229,19 +286,42 @@ class CreateAction(Schema):
     """Creates an instance of a template, which can be the template that owns the action."""
 
     kind: Literal['create'] = 'create'
-    template_id: TemplateId
+    template_id: TemplateId | None = None
+    """In a request, ``None`` means the template that owns the action. A response always has the id."""
     due: DueRule = ScheduleDue()
     list_id: ListId | None = None
     """The list for the new instance. ``None`` means the created template's default list."""
     assignee: AssigneeRule = NoAssignee()
 
 
+class InstanceChanges(Schema):
+    """The fields an update action sets. Only the fields present are changed, and only they are written back.
+
+    ``null`` clears a field. ``summary`` can't be ``null``, empty or only whitespace.
+    """
+
+    summary: TemplateSummary = Field(default_factory=str)
+    """The default is never read: a field left out is kept."""
+    description: TemplateText | None = None
+    priority: Priority | None = None
+    categories: list[Category] | None = None
+    alarm: TemplateAlarm | None = None
+    assignee: MemberId | None = None
+
+    @model_serializer(mode='wrap')
+    def _leave_out_kept(self, handler: SerializerFunctionWrapHandler):  # noqa: ANN202
+        # A return annotation would replace the fields in the JSON schema of a response.
+        fields: dict[str, Any] = handler(self)
+        return {name: value for name, value in fields.items() if name in self.model_fields_set}
+
+
 class UpdateAction(Schema):
     """Changes fields on the open instances of a template, such as reassigning them."""
 
     kind: Literal['update'] = 'update'
-    template_id: TemplateId
-    changes: TaskPatch
+    template_id: TemplateId | None = None
+    """As for ``CreateAction``."""
+    changes: InstanceChanges
 
 
 type Action = Annotated[CreateAction | UpdateAction, Field(discriminator='kind')]
@@ -255,11 +335,11 @@ class TemplateSettings(Schema):
 class TemplateCreate(Schema):
     """Body of ``POST /templates``."""
 
-    summary: str
-    description: str | None = None
+    summary: TemplateSummary
+    description: TemplateText | None = None
     priority: Priority = 0
-    categories: list[str] = []
-    alarm: Alarm | None = None
+    categories: list[Category] = []
+    alarm: TemplateAlarm | None = None
     list_id: ListId
     """Default list for the template's instances."""
     schedule: Schedule = NoSchedule()
@@ -269,17 +349,22 @@ class TemplateCreate(Schema):
 
 
 class TemplatePatch(Schema):
-    """Body of ``PATCH /templates/{id}``. Only the fields present are changed."""
+    """Body of ``PATCH /templates/{id}``. Only the fields present are changed.
 
-    summary: str | None = None
-    description: str | None = None
+    ``null`` clears ``description`` and ``alarm``, makes ``priority`` 0 and ``categories`` empty, and is refused for
+    the other fields.
+    """
+
+    summary: TemplateSummary = Field(default_factory=str)
+    """The default is never read, nor are those of ``list_id``, ``schedule``, ``on_completed`` and ``settings``."""
+    description: TemplateText | None = None
     priority: Priority | None = None
-    categories: list[str] | None = None
-    alarm: Alarm | None = None
-    list_id: ListId | None = None
-    schedule: Schedule | None = None
-    on_completed: list[Action] | None = None
-    settings: TemplateSettings | None = None
+    categories: list[Category] | None = None
+    alarm: TemplateAlarm | None = None
+    list_id: ListId = Field(default_factory=str)
+    schedule: Schedule = Field(default_factory=NoSchedule)
+    on_completed: list[Action] = Field(default_factory=list)
+    settings: TemplateSettings = Field(default_factory=TemplateSettings)
 
 
 class Template(TemplateCreate):

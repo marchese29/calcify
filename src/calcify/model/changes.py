@@ -1,8 +1,13 @@
-"""What the local copy publishes. Changes describe every task, open or not, and the task lists."""
+"""What the local copy and the template database publish.
+
+The local copy's changes describe every task, open or not, and the task lists, and say when a sync pass has ended.
+"""
 
 from dataclasses import dataclass
+from datetime import datetime
 
 from calcify.model.tasks import Task, TaskList
+from calcify.model.templates import Template
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,4 +52,34 @@ class ListRemoved:
 
 type ListChange = ListAdded | ListUpdated | ListRemoved
 
-type Change = TaskChange | ListChange
+
+@dataclass(frozen=True, slots=True)
+class SyncFinished:
+    """A sync pass has ended. It follows every change of that pass."""
+
+    began: datetime
+    complete: bool
+    """The lists were looked up and every one of them was synced."""
+
+
+type Change = TaskChange | ListChange | SyncFinished
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateAdded:
+    template: Template
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateUpdated:
+    before: Template
+    after: Template
+
+
+@dataclass(frozen=True, slots=True)
+class TemplateDeleted:
+    template: Template
+    """The template as last seen."""
+
+
+type TemplateChange = TemplateAdded | TemplateUpdated | TemplateDeleted

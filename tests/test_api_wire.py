@@ -3,8 +3,12 @@
 import json
 from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
+from datetime import time as clock_time
+from typing import Any
 
 import pytest
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
 
 from calcify.api import schemas
 from calcify.api.wire import (
@@ -15,18 +19,22 @@ from calcify.api.wire import (
     MemberUpsertedEvent,
     TaskRemovedEvent,
     TaskUpsertedEvent,
+    TemplateRemovedEvent,
+    TemplateUpsertedEvent,
     change_event,
     encode,
     snapshot_event,
     wire_list,
     wire_member,
     wire_task,
+    wire_template,
 )
 from calcify.model.changes import (
     ListAdded,
     ListChange,
     ListRemoved,
     ListUpdated,
+    SyncFinished,
     TaskAdded,
     TaskChange,
     TaskDeleted,
@@ -34,6 +42,22 @@ from calcify.model.changes import (
 )
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import Alarm, Member, Task, TaskList, TaskRemovedReason, TaskStatus
+from calcify.model.templates import (
+    Action,
+    AfterCompletionSchedule,
+    CalendarSchedule,
+    CreateAction,
+    FixedAssignee,
+    InstanceChanges,
+    NoAssignee,
+    NoSchedule,
+    OffsetDue,
+    RotationAssignee,
+    Schedule,
+    ScheduleDue,
+    Template,
+    UpdateAction,
+)
 
 UTC_MINUS_5 = timezone(timedelta(hours=-5))
 
@@ -57,7 +81,7 @@ FULL = Task(
 )
 
 
-def _data(event: Event) -> dict[str, object]:
+def _data(event: Event) -> dict[str, Any]:
     """The JSON a client reads from the event's bytes."""
     return json.loads(encode(event).decode().split('\n')[1].removeprefix('data: '))
 
@@ -212,6 +236,129 @@ def test_a_member_or_list_event_has_its_name_and_data(event: Event, name: str, d
 )
 def test_each_list_change_gives_its_event(change: ListChange, event: Event):
     assert change_event(change) == event
+
+
+def test_the_end_of_a_sync_pass_gives_no_event():
+    assert change_event(SyncFinished(datetime(2027, 1, 6, tzinfo=UTC_MINUS_5), complete=True)) is None
+
+
+def _template(*actions: Action, schedule: Schedule | None = None) -> Template:
+    return Template(
+        id='bins',
+        summary='Take out the bins',
+        description=None,
+        priority=0,
+        categories=('outside',),
+        alarm=Alarm(CalendarDuration(seconds=3600)),
+        list_id='home',
+        schedule=NoSchedule() if schedule is None else schedule,
+        on_completed=actions,
+        apply_edits_to_open_instances=False,
+    )
+
+
+@pytest.mark.parametrize(
+    ('event', 'name'),
+    [(TemplateUpsertedEvent, 'template.upserted'), (TemplateRemovedEvent, 'template.removed')],
+)
+def test_a_template_event_holds_the_whole_template(
+    event: type[TemplateUpsertedEvent | TemplateRemovedEvent], name: str
+):
+    template = _template(
+        CreateAction('bins', ScheduleDue(), None, NoAssignee()),
+        CreateAction('wash', OffsetDue(CalendarDuration(seconds=4 * 3600)), 'yard', FixedAssignee('dan')),
+        CreateAction('wash', ScheduleDue(), None, RotationAssignee(('dan', 'sam'))),
+        schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5), clock_time(19, 30)),
+    )
+
+    made = event(wire_template(template))
+
+    assert encode(made).startswith(f'event: {name}\n'.encode())
+    assert _data(made) == {
+        'id': 'bins',
+        'summary': 'Take out the bins',
+        'description': None,
+        'priority': 0,
+        'categories': ['outside'],
+        'alarm': {'before_due': 'PT1H'},
+        'list_id': 'home',
+        'schedule': {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY;BYDAY=TU', 'starts': '2027-01-05', 'time': '19:30:00'},
+        'on_completed': [
+            {
+                'kind': 'create',
+                'template_id': 'bins',
+                'due': {'kind': 'schedule'},
+                'list_id': None,
+                'assignee': {'kind': 'nobody'},
+            },
+            {
+                'kind': 'create',
+                'template_id': 'wash',
+                'due': {'kind': 'offset', 'offset': 'PT4H'},
+                'list_id': 'yard',
+                'assignee': {'kind': 'fixed', 'member': 'dan'},
+            },
+            {
+                'kind': 'create',
+                'template_id': 'wash',
+                'due': {'kind': 'schedule'},
+                'list_id': None,
+                'assignee': {'kind': 'rotation', 'members': ['dan', 'sam']},
+            },
+        ],
+        'settings': {'apply_edits_to_open_instances': False},
+    }
+
+
+@pytest.mark.parametrize(
+    ('schedule', 'shown'),
+    [
+        (NoSchedule(), {'kind': 'none'}),
+        (
+            AfterCompletionSchedule(CalendarDuration(days=4)),
+            {'kind': 'after_completion', 'interval': 'P4D', 'time': None},
+        ),
+    ],
+    ids=['none', 'after completion'],
+)
+def test_a_schedule_goes_on_the_wire_with_its_kind(schedule: Schedule, shown: dict[str, object]):
+    assert _data(TemplateUpsertedEvent(wire_template(_template(schedule=schedule))))['schedule'] == shown
+
+
+@pytest.mark.parametrize(
+    ('changes', 'shown'),
+    [
+        (InstanceChanges(), {}),
+        (InstanceChanges(assignee='sam'), {'assignee': 'sam'}),
+        (InstanceChanges(assignee=None, description=None), {'assignee': None, 'description': None}),
+        (
+            InstanceChanges(summary='Bins', priority=0, categories=(), alarm=Alarm(CalendarDuration())),
+            {'summary': 'Bins', 'priority': 0, 'categories': [], 'alarm': {'before_due': 'PT0S'}},
+        ),
+    ],
+    ids=['nothing', 'the assignee', 'cleared', 'the rest'],
+)
+def test_a_kept_field_is_left_out_wherever_a_template_is_encoded(changes: InstanceChanges, shown: dict[str, object]):
+    template = wire_template(_template(UpdateAction('wash', changes)))
+    app = FastAPI()
+
+    @app.get('/template')
+    def get_template() -> schemas.Template:
+        return template
+
+    snapshot = snapshot_event([], [], [])
+    snapshot.data.templates = [template]
+    encoded = [
+        _data(TemplateUpsertedEvent(template)),
+        _data(snapshot)['templates'][0],
+        TestClient(app).get('/template').json(),
+    ]
+
+    for data in encoded:
+        (action,) = data['on_completed']
+        assert action == {'kind': 'update', 'template_id': 'wash', 'changes': shown}
+        read_back = schemas.InstanceChanges.model_validate(action['changes'])
+        assert read_back.model_fields_set == set(shown)
 
 
 def test_line_breaks_in_text_stay_inside_the_one_data_line():

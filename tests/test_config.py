@@ -1,0 +1,220 @@
+"""Loading the config file."""
+
+import traceback
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from calcify.config import ConfigError, load_config
+from calcify.model.config import CalDavConfig, Config, OidcConfig
+
+PASSWORD = 'caldav-hunter2'
+CLIENT_SECRET = 'oidc-hunter2'
+
+TOP = {
+    'database': '"/var/lib/calcify/calcify.db"',
+    'public_url': '"https://calcify.example"',
+    'timezone': '"America/Los_Angeles"',
+}
+CALDAV = {
+    'url': '"https://dav.example/"',
+    'username': '"household"',
+    'password': f'"{PASSWORD}"',
+    'exclude_lists': '["work", "old"]',
+    'poll_interval_seconds': '30',
+}
+OIDC = {
+    'issuer': '"https://id.example/"',
+    'client_id': '"calcify"',
+    'client_secret': f'"{CLIENT_SECRET}"',
+}
+TABLES = {'': TOP, 'caldav': CALDAV, 'oidc': OIDC}
+
+Tables = dict[str, dict[str, str]]
+
+
+def toml(tables: Tables) -> str:
+    """The top-level table is the one named ``''``, and has to come first."""
+    return ''.join(
+        (f'[{name}]\n' if name else '') + ''.join(f'{key} = {value}\n' for key, value in keys.items())
+        for name, keys in tables.items()
+    )
+
+
+def changed(key: str, value: str) -> Tables:
+    """Every key, with ``key`` (written like ``caldav.url``) set to the TOML ``value``."""
+    table, _, name = key.rpartition('.')
+    return TABLES | {table: TABLES[table] | {name: value}}
+
+
+def without(key: str) -> Tables:
+    table, _, name = key.rpartition('.')
+    return TABLES | {table: {other: value for other, value in TABLES[table].items() if other != name}}
+
+
+@pytest.fixture
+def path(tmp_path: Path) -> Path:
+    return tmp_path / 'calcify.toml'
+
+
+def load(path: Path, tables: Tables) -> Config:
+    _ = path.write_text(toml(tables))
+    return load_config(path)
+
+
+def refusal(path: Path) -> ConfigError:
+    with pytest.raises(ConfigError) as caught:
+        _ = load_config(path)
+    assert str(path) in str(caught.value)
+    return caught.value
+
+
+def refusal_of(path: Path, tables: Tables) -> str:
+    _ = path.write_text(toml(tables))
+    return str(refusal(path))
+
+
+def test_a_file_with_every_key(path: Path):
+    assert load(path, TABLES) == Config(
+        database=Path('/var/lib/calcify/calcify.db'),
+        public_url='https://calcify.example',
+        timezone=ZoneInfo('America/Los_Angeles'),
+        caldav=CalDavConfig('https://dav.example/', 'household', PASSWORD, ('work', 'old'), 30),
+        oidc=OidcConfig('https://id.example/', 'calcify', CLIENT_SECRET),
+    )
+
+
+def test_defaults(path: Path):
+    tables = without('caldav.exclude_lists')
+    del tables['caldav']['poll_interval_seconds']
+
+    caldav = load(path, tables).caldav
+
+    assert (caldav.exclude_lists, caldav.poll_interval_seconds) == ((), 45)
+
+
+@pytest.mark.parametrize(
+    'key',
+    [
+        'database',
+        'public_url',
+        'timezone',
+        'caldav.url',
+        'caldav.username',
+        'caldav.password',
+        'oidc.issuer',
+        'oidc.client_id',
+        'oidc.client_secret',
+    ],
+)
+def test_a_missing_key(path: Path, key: str):
+    assert f'{key}: Field required' in refusal_of(path, without(key))
+
+
+@pytest.mark.parametrize('section', ['caldav', 'oidc'])
+def test_a_missing_section(path: Path, section: str):
+    tables = {name: keys for name, keys in TABLES.items() if name != section}
+
+    assert f'{section}: Field required' in refusal_of(path, tables)
+
+
+@pytest.mark.parametrize('key', ['colour', 'caldav.colour', 'oidc.colour'])
+def test_an_unknown_key(path: Path, key: str):
+    assert f'{key}: Extra inputs' in refusal_of(path, changed(key, '"red"'))
+
+
+def test_an_unknown_section(path: Path):
+    assert 'smtp: Extra inputs' in refusal_of(path, TABLES | {'smtp': {'host': '"mail.example"'}})
+
+
+def test_a_poll_interval_of_one_second(path: Path):
+    assert load(path, changed('caldav.poll_interval_seconds', '1')).caldav.poll_interval_seconds == 1
+
+
+@pytest.mark.parametrize(
+    ('key', 'value'),
+    [
+        ('caldav.poll_interval_seconds', '0'),
+        ('caldav.poll_interval_seconds', '1.5'),
+        ('caldav.poll_interval_seconds', '45.0'),
+        ('caldav.poll_interval_seconds', '"45"'),
+        ('caldav.poll_interval_seconds', 'true'),
+        ('caldav.password', '12345'),
+        ('caldav.exclude_lists', '"work"'),
+        ('timezone', '"Mars/Olympus_Mons"'),
+        ('timezone', '""'),
+    ],
+)
+def test_a_refused_value(path: Path, key: str, value: str):
+    assert f'{key}: ' in refusal_of(path, changed(key, value))
+
+
+@pytest.mark.parametrize('key', ['public_url', 'caldav.url', 'oidc.issuer'])
+@pytest.mark.parametrize('url', ['', 'https://', 'https://:443/', 'dav.example', 'ftp://dav.example/', 'https://['])
+def test_a_refused_url(path: Path, key: str, url: str):
+    assert f'{key}: ' in refusal_of(path, changed(key, f'"{url}"'))
+
+
+def test_only_the_public_url_loses_its_trailing_slash(path: Path):
+    tables = changed('public_url', '"https://calcify.example/"')
+
+    config = load(path, tables)
+
+    assert config.public_url == 'https://calcify.example'
+    assert config.caldav.url == 'https://dav.example/'
+    assert config.oidc.issuer == 'https://id.example/'
+
+
+def test_a_missing_file(path: Path):
+    _ = refusal(path)
+
+
+def test_a_directory(tmp_path: Path):
+    _ = refusal(tmp_path)
+
+
+@pytest.mark.parametrize('content', [b'database = ', b'database = "\xff"'], ids=['not TOML', 'not UTF-8'])
+def test_a_file_that_cannot_be_parsed(path: Path, content: bytes):
+    _ = path.write_bytes(content)
+
+    _ = refusal(path)
+
+
+@pytest.mark.parametrize(
+    'content',
+    [
+        toml(changed('caldav.password', f'["{PASSWORD}"]')),
+        toml(changed('oidc.client_secret', f'["{CLIENT_SECRET}"]')),
+        toml(changed('timezone', '"nowhere"')),
+        toml(without('caldav.username')),
+        toml(TABLES) + 'broken',
+        toml(TABLES) + '# \udcff',
+        toml(changed('caldav.url', f'"https://user:{PASSWORD}@["')),
+    ],
+    ids=[
+        'password of the wrong type',
+        'client secret of the wrong type',
+        'another value refused',
+        'a key missing beside the password',
+        'not TOML',
+        'not UTF-8',
+        'password inside a bad URL',
+    ],
+)
+def test_no_secret_is_in_the_traceback(path: Path, content: str):
+    _ = path.write_bytes(content.encode(errors='surrogateescape'))
+
+    printed = ''.join(traceback.format_exception(refusal(path)))
+
+    assert PASSWORD not in printed
+    assert CLIENT_SECRET not in printed
+
+
+def test_the_database_is_not_created(path: Path, tmp_path: Path):
+    database = tmp_path / 'calcify.db'
+
+    config = load(path, changed('database', f'"{database}"'))
+
+    assert config.database == database
+    assert not database.exists()

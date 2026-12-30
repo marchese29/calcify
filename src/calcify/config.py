@@ -1,0 +1,100 @@
+"""Loading the TOML config file."""
+
+import tomllib
+from pathlib import Path
+from typing import Annotated
+from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo, available_timezones
+
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+
+from calcify.model.config import CalDavConfig, Config, OidcConfig
+
+
+class ConfigError(Exception):
+    """The config file can't be used. Never holds or chains anything that could quote a secret."""
+
+
+def _http_url(url: str) -> str:
+    try:
+        parts = urlsplit(url)
+        valid = parts.scheme in ('http', 'https') and bool(parts.hostname)
+    except ValueError:  # its message can quote a password written into the URL
+        valid = False
+    if not valid:
+        raise ValueError('not an http or https URL with a host')
+    return url
+
+
+def _known_zone(name: str) -> str:
+    if name not in available_timezones():
+        raise ValueError('unknown timezone')
+    return name
+
+
+type _HttpUrl = Annotated[str, AfterValidator(_http_url)]
+
+
+class _Table(BaseModel):
+    """A table in the file. Types are exact and unknown keys are refused."""
+
+    model_config = ConfigDict(strict=True, extra='forbid')
+
+
+class _CalDavTable(_Table):
+    url: _HttpUrl
+    username: str
+    password: str
+    exclude_lists: list[str] = []
+    poll_interval_seconds: int = Field(default=45, ge=1)
+
+
+class _OidcTable(_Table):
+    issuer: _HttpUrl
+    client_id: str
+    client_secret: str
+
+
+class _ConfigFile(_Table):
+    database: str
+    public_url: Annotated[_HttpUrl, AfterValidator(lambda url: url.rstrip('/'))]
+    timezone: Annotated[str, AfterValidator(_known_zone)]
+    caldav: _CalDavTable
+    oidc: _OidcTable
+
+    def to_config(self) -> Config:
+        return Config(
+            database=Path(self.database),
+            public_url=self.public_url,
+            timezone=ZoneInfo(self.timezone),
+            caldav=CalDavConfig(
+                url=self.caldav.url,
+                username=self.caldav.username,
+                password=self.caldav.password,
+                exclude_lists=tuple(self.caldav.exclude_lists),
+                poll_interval_seconds=self.caldav.poll_interval_seconds,
+            ),
+            oidc=OidcConfig(
+                issuer=self.oidc.issuer,
+                client_id=self.oidc.client_id,
+                client_secret=self.oidc.client_secret,
+            ),
+        )
+
+
+def load_config(path: Path) -> Config:
+    """Raises ``ConfigError`` for every problem with the file."""
+    try:
+        file = _ConfigFile.model_validate(tomllib.loads(path.read_bytes().decode()))
+    except OSError as error:
+        problem = f'cannot be read: {error.strerror}'
+    except UnicodeDecodeError:
+        problem = 'is not UTF-8'
+    except tomllib.TOMLDecodeError as error:
+        problem = f'is not TOML: {error}'
+    except ValidationError as error:
+        problem = '; '.join(f'{".".join(map(str, each["loc"]))}: {each["msg"]}' for each in error.errors())
+    else:
+        return file.to_config()
+    # Raised out here so that nothing is chained: the errors above hold the file's contents, secrets included.
+    raise ConfigError(f'{path}: {problem}')

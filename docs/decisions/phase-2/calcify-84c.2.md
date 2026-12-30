@@ -8,7 +8,29 @@ Stories S1 to S5 of the [epic plan](../../plans/phase-2/calcify-84c.2.md)
 
 ## Deferred
 
+- Whether an empty summary is allowed is not settled. `POST` and `PATCH` both
+  accept `"summary": ""`, and the codec then writes no `SUMMARY` line
+  (`text('SUMMARY', task.summary or None)` in `src/calcify/codec/writing.py`),
+  so an empty string on `PATCH` removes the line that `null` is refused to
+  protect. The model already holds `''` for a task another client stored
+  without a `SUMMARY`. The phase plan settles only `null`. A minimum length
+  would change what both routes accept and touches `TaskCreate`, which is
+  outside S3's files, so it is a follow-up for both routes together and no
+  rule is recorded here. (decided by triage, 2026-12-30)
+
 ## Rework agreed
+
+- `TaskPatch.summary` is typed `str`, not `str | None`, with a default that is
+  never read and is not published. Pydantic refuses `null` itself, the
+  published schema says string only, and `TaskPatch` has no validator for it.
+  `_edited` in `src/calcify/api/tasks.py` takes the summary by
+  `'summary' in named`, as it does every other field. The `TaskPatch`
+  docstring claims only that `null` is refused for `summary`.
+  (decided by triage, 2026-12-30)
+- In `tests/test_api_tasks_caldav.py` the `PATCH` cases on the real store are
+  two tests that share one seeding helper: one for the edit the server cannot
+  hold (422, object untouched), one for the summary edit (200, the server's
+  ETag, the unmodeled line kept). (decided by triage, 2026-12-30)
 
 - The "every field set" request body lives once, as `EVERY_FIELD` in
   `tests/support/api.py`, beside `every_field_task`, which gives the model

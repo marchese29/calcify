@@ -18,6 +18,26 @@ def test_a_fraction_of_a_second_is_truncated_from_a_time():
     assert patch.due == patch.start == datetime(2026, 12, 31, 9, tzinfo=UTC)
 
 
+def test_a_patch_cannot_clear_the_summary():
+    with pytest.raises(ValidationError):
+        schemas.TaskPatch.model_validate({'summary': None})
+
+
+@pytest.mark.parametrize('body', [{}, {'summary': 'x'}], ids=['no summary', 'a summary'])
+def test_a_patch_may_leave_the_summary_out_or_replace_it(body: dict[str, str]):
+    patch = schemas.TaskPatch.model_validate(body)
+
+    assert patch.model_dump(exclude_unset=True) == body
+
+
+def test_the_patch_schema_publishes_the_summary_as_a_string_only():
+    summary = schemas.TaskPatch.model_json_schema()['properties']['summary']
+
+    assert summary['type'] == 'string'
+    assert 'anyOf' not in summary
+    assert 'default' not in summary
+
+
 @pytest.mark.parametrize(
     'body',
     [{'before_due': 'P1DT2H'}, {'before_due': CalendarDuration(days=1, seconds=7200)}],

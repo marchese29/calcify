@@ -117,9 +117,13 @@ class TaskCreate(Schema):
 
 
 class TaskPatch(Schema):
-    """Body of ``PATCH /lists/{list}/tasks/{uid}``. Only the fields present are changed; ``null`` clears a field."""
+    """Body of ``PATCH /lists/{list}/tasks/{uid}``. Only the fields present are changed.
 
-    summary: str | None = None
+    ``null`` clears a field. ``summary`` can't be ``null``.
+    """
+
+    summary: str = Field(default_factory=str)
+    """The default is never read: the handler takes the summary only when the body names it."""
     description: str | None = None
     due: DueDate | None = None
     start: DueDate | None = None

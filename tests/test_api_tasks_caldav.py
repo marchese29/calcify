@@ -13,7 +13,15 @@ from calcify.store import open_store
 from tests.support.account import TIMEZONE, account_config
 from tests.support.api import EVERY_FIELD, every_field_task, serving_tasks
 from tests.support.caldav import CalDavAccount
-from tests.support.caldav_client import dav_client, etag, make_calendar, object_lines, objects_by_uid
+from tests.support.caldav_client import (
+    dav_client,
+    etag,
+    make_calendar,
+    object_lines,
+    objects_by_uid,
+    put_object,
+    vtodo,
+)
 
 LIMIT = 60
 """Seconds for a whole test. Generous, so that a slow server can't fail it."""
@@ -66,6 +74,52 @@ def test_the_etag_returned_is_the_servers(
             assert response.status_code == 201
             url = objects_by_uid(client, chores)[response.json()['uid']]
             assert response.json()['etag'] == etag(client, url)
+
+    asyncio.run(run())
+
+
+def _seed_water(client: httpx2.Client, chores: str) -> str:
+    """The URL of the task `water`, which has an alarm and a line calcify doesn't model."""
+    url = f'{chores}water.ics'
+    alarm = ('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Due', 'TRIGGER;RELATED=END:-PT5M', 'END:VALARM')
+    put_object(client, url, vtodo('water', 'SUMMARY:Water', 'DUE:20270105T090000Z', 'X-OTHER:kept', *alarm))
+    return url
+
+
+def test_an_edit_the_server_cannot_hold_leaves_the_object(
+    attached: Context, caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    url = _seed_water(client, chores)
+    before = object_lines(client, url)
+
+    async def run():
+        async with _serving(attached, caldav_server) as (calcify, _):
+            headers = {'If-Match': etag(client, url)}
+
+            refused = await calcify.patch(f'{TASKS}/water', json={'due': None}, headers=headers)
+
+            assert refused.status_code == 422
+            assert object_lines(client, url) == before
+
+    asyncio.run(run())
+
+
+def test_a_summary_edit_keeps_the_unmodeled_line_and_returns_the_servers_etag(
+    attached: Context, caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    url = _seed_water(client, chores)
+
+    async def run():
+        async with _serving(attached, caldav_server) as (calcify, _):
+            headers = {'If-Match': etag(client, url)}
+
+            edited = await calcify.patch(f'{TASKS}/water', json={'summary': 'Water the ferns'}, headers=headers)
+
+            assert edited.status_code == 200
+            assert edited.json()['etag'] == etag(client, url)
+            lines = object_lines(client, url)
+            assert 'SUMMARY:Water the ferns' in lines
+            assert 'X-OTHER:kept' in lines
 
     asyncio.run(run())
 

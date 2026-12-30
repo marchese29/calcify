@@ -51,6 +51,37 @@ the epic plan.
   fixture and the session tests both call it, and a test that only needs a
   client with a live session takes `signed_in`. (decided by triage,
   2026-12-29)
+- `fetch_identity` returns only an identity the database can store. Its last
+  step, named `claims` in the log, refuses a `sub` that is blank or not a
+  string, and refuses a `sub`, `name` or `preferred_username` that does not
+  encode as UTF-8 (an unpaired surrogate from a JSON escape). Both are answers
+  the protocol does not promise, so they are 400 like the provider's other
+  faults, and the sign-in fails instead of minting a permanent member from a
+  half-read identity. `sub` is a member's permanent key, and a provider that
+  sent a blank one for everybody would put the household into one account.
+  (decided by triage, 2026-12-29)
+- The `error` value in the sign-in log is written only when it has the shape
+  of an OAuth error code, `[a-z_]{1,64}`. Any other value is logged as
+  `unrecognised`. The epic plan asks for the code and forbids the provider's
+  own text, and a provider can put prose, or the authorization code, in
+  `error`; the shape check is how both rules hold. It covers the callback's
+  `error` query parameter and an `OAuthError` from Authlib alike, and lives in
+  `SignInError`. (decided by triage, 2026-12-29)
+- `SignInError` takes an error code directly, so `calcify.api.auth` does not
+  import Authlib and builds no exception that is never raised. Authlib stays
+  inside `calcify.api.provider`. (decided by triage, 2026-12-29)
+- `PendingSignIn.parse` refuses a cookie with an empty part. An empty nonce
+  would make Authlib skip the nonce check. (decided by triage, 2026-12-29)
+- A database fault after a matching `state` answers 500 and still clears
+  `calcify_sign_in`, because the epic plan has a matching `state` use the
+  cookie up whether or not sign-in succeeds. The callback catches the fault
+  once, logs it with its traceback and builds the 500 itself, since an
+  exception that leaves the handler cannot carry a `Set-Cookie`. (decided by
+  triage, 2026-12-29)
+- The secrecy check in `tests/test_api_sign_in.py` looks for each part of the
+  sign-in cookie (state, nonce and PKCE verifier) as well as the whole value,
+  and for every access token the stub hands out, including the one in the
+  answer with no ID token. (decided by triage, 2026-12-29)
 
 ## Review-pass rules
 

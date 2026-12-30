@@ -10,7 +10,7 @@ from typing import Any
 
 from fastapi import FastAPI
 
-from calcify.api import Context, Membership, attach
+from calcify.api import Context, Membership, TemplateCatalog, attach
 from calcify.api import router as api_router
 from calcify.config import ConfigError, load_config
 from calcify.db import Database
@@ -92,8 +92,17 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
             async with open_store(config.caldav, config.timezone) as store:
                 state = await _unless_stopped(load_state(store), stopping)
                 membership = Membership(database)
+                templates = TemplateCatalog(database)
                 context = Context(
-                    database, config.public_url, config.oidc, state, state, membership, config.admin, stopping=stopping
+                    database,
+                    config.public_url,
+                    config.oidc,
+                    state,
+                    state,
+                    membership,
+                    templates,
+                    config.admin,
+                    stopping=stopping,
                 )
                 attach(app, context)
                 polling = asyncio.create_task(Polling(config.caldav.poll_interval_seconds).run(state.sync))

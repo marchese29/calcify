@@ -1,7 +1,6 @@
 """``GET /events``, served by uvicorn with a local copy of an in-memory store behind it."""
 
 import asyncio
-import threading
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
@@ -12,17 +11,19 @@ from urllib.parse import urlsplit
 import httpx2
 import pytest
 
-from calcify.api import Context, Membership, attach
+from calcify.api import Context, Membership, TemplateCatalog, attach
 from calcify.api.session import SESSION_COOKIE
 from calcify.api.sign_in_cookie import SIGN_IN_COOKIE
+from calcify.api.wire import wire_template
 from calcify.app import app
-from calcify.db import Database, Identity, NoSuchMember
+from calcify.db import Identity, NoSuchMember
 from calcify.model.changes import Change, ListAdded, ListRemoved, ListUpdated
 from calcify.model.config import OidcConfig
 from calcify.model.ports import Subscription, TaskFeed
 from calcify.model.tasks import Task, TaskList, TaskStatus
+from calcify.model.templates import Template
 from calcify.state import MAX_PENDING_CHANGES, State, load_state
-from tests.support.api import session_cookie, sign_in
+from tests.support.api import SETTLE_SECONDS, a_template, hold, session_cookie, sign_in
 from tests.support.clock import Clock
 from tests.support.event_stream import LIMIT_SECONDS, EventStream, is_comment, parse_event, serving, until
 from tests.support.identity_provider import DANA, SAM, IdentityProvider, Person
@@ -449,9 +450,6 @@ def test_a_stream_opened_while_stopping_ends_by_itself(run: Callable[..., None])
     run(test, keep_alive_seconds=LIMIT_SECONDS * 6)
 
 
-SETTLE_SECONDS = 0.5
-"""How long the other side of a held database call is given to finish. Under a lock it can't, and the test goes on."""
-
 JOINED_SAM = {'id': SAM.preferred_username, 'name': SAM.name}
 MARKER = {'id': 'dan', 'name': 'Marker'}
 
@@ -506,21 +504,6 @@ async def assert_told_once(calcify: Calcify, response: httpx2.Response):
 
     in_snapshot = JOINED_SAM in snapshot.data['members']
     assert (in_snapshot, told) in [(True, []), (False, [('member.upserted', JOINED_SAM)])]
-
-
-def hold(monkeypatch: pytest.MonkeyPatch, database: Database, method: str) -> tuple[threading.Event, threading.Event]:
-    """Holds the database method once it has done its work, before it returns. Gives ``reached`` and ``release``."""
-    real = getattr(database, method)
-    reached, release = threading.Event(), threading.Event()
-
-    def held(*args: object) -> object:
-        result = real(*args)
-        reached.set()
-        _ = release.wait(LIMIT_SECONDS)
-        return result
-
-    monkeypatch.setattr(database, method, held)
-    return reached, release
 
 
 def test_a_first_sign_in_reaches_the_open_streams(run: Callable[..., None], identity_provider: IdentityProvider):
@@ -741,3 +724,148 @@ def test_a_failure_to_read_the_members_is_a_500(run: Callable[..., None], monkey
         assert calcify.feed.taken == calcify.feed.left
 
     run(test)
+
+
+def shown(template: Template) -> Any:
+    """The template as a client reads it."""
+    return wire_template(template).model_dump(mode='json')
+
+
+def test_a_snapshot_has_every_stored_template(run: Callable[..., None], attached: Context):
+    water, bins = a_template('water', 'Water the plants'), a_template('bins')
+    attached.database.add_template(water)
+    attached.database.add_template(bins)
+
+    async def test(calcify: Calcify):
+        async with calcify.events() as stream:
+            snapshot = await stream.event()
+
+        assert snapshot.data['templates'] == [shown(bins), shown(water)]
+
+    run(test)
+
+
+def test_each_template_change_reaches_every_stream_once(run: Callable[..., None]):
+    added = a_template()
+    renamed = replace(added, summary='Bins')
+
+    async def test(calcify: Calcify):
+        catalog = calcify.context.templates
+        async with calcify.events() as one, calcify.events() as other:
+            for stream in (one, other):
+                _ = await stream.event()
+            await catalog.add(added)
+            _ = await catalog.change(added.id, lambda held: replace(held, summary=renamed.summary))
+            await catalog.remove(added.id)
+            # Whatever follows the removal, so that nothing was sent twice.
+            await catalog.add(added)
+
+            for stream in (one, other):
+                events = [await stream.event() for _ in range(4)]
+                assert [(event.name, event.data) for event in events] == [
+                    ('template.upserted', shown(added)),
+                    ('template.upserted', shown(renamed)),
+                    ('template.removed', shown(renamed)),
+                    ('template.upserted', shown(added)),
+                ]
+
+    run(test)
+
+
+def test_a_template_added_while_the_snapshot_is_read_follows_it(
+    run: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+):
+    async def test(calcify: Calcify):
+        reached, release = hold(monkeypatch, calcify.context.database, 'templates')
+        request = calcify.client.build_request('GET', '/events', headers=session_cookie(calcify.token))
+
+        opening = asyncio.create_task(calcify.client.send(request, stream=True))
+        await until(reached.is_set)
+        adding = asyncio.create_task(calcify.context.templates.add(a_template()))
+        _ = await asyncio.wait((adding,), timeout=SETTLE_SECONDS)
+        release.set()
+        await adding
+        response = await opening
+        try:
+            stream = EventStream(response)
+            snapshot = await stream.event()
+            added = await stream.event()
+        finally:
+            await response.aclose()
+
+        assert snapshot.data['templates'] == []
+        assert (added.name, added.data) == ('template.upserted', shown(a_template()))
+
+    run(test)
+
+
+def test_a_template_being_added_as_a_stream_opens_is_only_in_the_snapshot(
+    run: Callable[..., None], monkeypatch: pytest.MonkeyPatch
+):
+    async def test(calcify: Calcify):
+        reached, release = hold(monkeypatch, calcify.context.database, 'add_template')
+        request = calcify.client.build_request('GET', '/events', headers=session_cookie(calcify.token))
+
+        adding = asyncio.create_task(calcify.context.templates.add(a_template()))
+        await until(reached.is_set)
+        opening = asyncio.create_task(calcify.client.send(request, stream=True))
+        _ = await asyncio.wait((opening,), timeout=SETTLE_SECONDS)
+        release.set()
+        await adding
+        response = await opening
+        try:
+            stream = EventStream(response)
+            snapshot = await stream.event()
+            await calcify.context.templates.remove('bins')
+            following = await stream.event()
+        finally:
+            await response.aclose()
+
+        assert snapshot.data['templates'] == [shown(a_template())]
+        assert following.name == 'template.removed'
+
+    run(test)
+
+
+def test_leaving_a_stream_releases_its_template_subscription(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            assert calcify.context.templates.subscriber_count == 1
+
+        await until(lambda: calcify.context.templates.subscriber_count == 0)
+
+    run(test, keep_alive_seconds=LIMIT_SECONDS * 6)
+
+
+def test_without_a_live_session_no_templates_are_subscribed(
+    run: Callable[..., None], dead_token: str, monkeypatch: pytest.MonkeyPatch
+):
+    async def test(calcify: Calcify):
+        def fail() -> None:
+            raise AssertionError('subscribing reads the templates')
+
+        monkeypatch.setattr(calcify.context.database, 'templates', fail)
+
+        for headers in ({}, session_cookie(dead_token)):
+            response = await calcify.client.get('/events', headers=headers)
+
+            assert response.status_code == 401
+
+    run(test)
+
+
+def test_the_response_ends_when_the_template_changes_do(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        # The first change is already too many.
+        catalog = TemplateCatalog(calcify.context.database, max_pending=0)
+        attach(app, replace(calcify.context, templates=catalog))
+
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            await catalog.add(a_template())
+
+            assert await stream.rest() == []
+        await until(lambda: calcify.feed.left == 1)
+
+    run(test, keep_alive_seconds=LIMIT_SECONDS * 6)

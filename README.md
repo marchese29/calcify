@@ -10,12 +10,12 @@ exists with typed request and response bodies. All but `GET /auth/login` and the
 session. Sign-in through OpenID Connect, `GET /me`, `POST /auth/logout`, the
 `GET /events` stream, the member routes, `POST /lists/{list}/tasks`,
 `PATCH` and `DELETE /lists/{list}/tasks/{uid}`, `POST .../complete` and
-`POST .../reopen` on a task, `POST /templates`, and `PATCH` and
-`DELETE /templates/{id}` are implemented. Postponing and skipping a task, its
-history, and starting a template are still stubs that raise
-`NotImplementedError`. At startup calcify loads every task list before it
-listens, then polls the CalDAV server for changes. The server shows the schema at
-`/docs`.
+`POST .../reopen` on a task, `POST /templates`, `PATCH` and
+`DELETE /templates/{id}`, and starting a template with
+`POST /templates/{id}/instances` are implemented. Postponing and skipping a task,
+and its history, are still stubs that raise `NotImplementedError`. At startup
+calcify loads every task list before it listens, then polls the CalDAV server for
+changes. The server shows the schema at `/docs`.
 
 ## Configure
 

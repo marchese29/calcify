@@ -1,0 +1,314 @@
+"""Starting a template, over a local copy of an in-memory store."""
+
+import asyncio
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass, replace
+from datetime import UTC, date, datetime, time
+from typing import Any
+from uuid import UUID
+
+import httpx2
+import pytest
+from fastapi.testclient import TestClient
+
+from calcify.api import Context
+from calcify.app import app
+from calcify.db import Identity
+from calcify.model.changes import TaskAdded, TemplateAdded
+from calcify.model.duration import CalendarDuration
+from calcify.model.ports import StoreError, UnwritableTask
+from calcify.model.tasks import Alarm, DueDate, Task
+from calcify.model.templates import AfterCompletionSchedule, CalendarSchedule, NoSchedule, Schedule, Template
+from calcify.state import State
+from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending
+from tests.support.account import TIMEZONE
+from tests.support.api import a_template, serving_tasks, session_cookie
+from tests.support.clock import Clock
+
+ALARM = Alarm(CalendarDuration.parse('PT15M'))
+P4D = AfterCompletionSchedule(CalendarDuration.parse('P4D'))
+TUESDAYS = CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5))
+
+BINS = a_template()
+"""In ``CHORES``, with no schedule."""
+FULL = replace(
+    BINS,
+    id='full',
+    description='Both of them',
+    priority=3,
+    categories=('home', 'outside'),
+    alarm=ALARM,
+    schedule=P4D,
+)
+"""Sets every field that an instance takes from its template."""
+HOMELESS = replace(BINS, id='homeless', list_id='nowhere')
+"""Its own list is gone."""
+
+# The clock starts at midnight of Friday 2027-01-15 in the household's timezone.
+TODAY = date(2027, 1, 15)
+
+
+@dataclass
+class Calcify:
+    """The app, and the other ends of its local copy."""
+
+    context: Context
+    client: httpx2.AsyncClient
+    state: State
+    store: WatchedStore
+
+    async def held(self) -> tuple[Task, ...]:
+        """What the store holds, in either list."""
+        return (*(await self.store.load(CHORES.id)).tasks, *(await self.store.load(ERRANDS.id)).tasks)
+
+    async def post(self, template: Template, body: dict[str, Any]) -> httpx2.Response:
+        if self.context.database.template(template.id) is None:
+            self.context.database.add_template(template)
+        return await self.client.post(f'/templates/{template.id}/instances', json=body)
+
+    async def start(self, template: Template, body: dict[str, Any] | None = None) -> Task:
+        """Starts the template, and gives the task as stored, which the answer must name."""
+        response = await self.post(template, body or {})
+
+        assert response.status_code == 201, response.text
+        written = response.json()
+        (stored,) = [held for held in await self.held() if held.uid == written['uid']]
+        assert written == {'list_id': stored.list_id, 'uid': stored.uid, 'etag': stored.etag}
+        return stored
+
+    async def refused(self, template: Template, body: dict[str, Any], status: int):
+        """The request gets ``status``, and nothing is stored or published."""
+        async with self.state.subscribe() as subscription:
+            response = await self.post(template, body)
+
+            assert response.status_code == status, response.text
+            assert await pending(subscription) == []
+        assert await self.held() == ()
+
+
+type Test = Callable[[Calcify], Awaitable[None]]
+
+
+@pytest.fixture
+def run(attached: Context, clock: Clock) -> Callable[[Test], None]:
+    """Runs a test on one event loop. The members are ``dan``, who is signed in, ``sam`` and the removed ``gone``."""
+
+    def run(test: Test):
+        async def main():
+            context = replace(attached, clock=clock)
+            _ = context.database.sign_in(Identity('sub-2', 'Sam'))
+            _ = context.database.remove_member(context.database.sign_in(Identity('sub-3', 'Gone')).member.id)
+            store = WatchedStore()
+            async with serving_tasks(context, store) as (client, state):
+                await test(Calcify(context, client, state, store))
+
+        asyncio.run(main())
+
+    return run
+
+
+def test_an_instance_takes_its_fields_from_the_template(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        stored = await calcify.start(FULL)
+
+        assert UUID(stored.uid).version == 4
+        assert stored == Task(
+            list_id=CHORES.id,
+            uid=stored.uid,
+            etag=stored.etag,
+            summary=FULL.summary,
+            description='Both of them',
+            due=TODAY,
+            priority=3,
+            categories=('home', 'outside'),
+            alarm=ALARM,
+            template_id=FULL.id,
+        )
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('body', 'list_id', 'due', 'assignee'),
+    [
+        pytest.param({'list_id': None, 'due': None, 'assignee': None}, CHORES.id, TODAY, None, id='null'),
+        pytest.param({'list_id': ERRANDS.id}, ERRANDS.id, TODAY, None, id='list'),
+        pytest.param({'due': '2027-03-01'}, CHORES.id, date(2027, 3, 1), None, id='day'),
+        pytest.param(
+            {'due': '2027-03-01T09:30:00Z'}, CHORES.id, datetime(2027, 3, 1, 9, 30, tzinfo=UTC), None, id='time'
+        ),
+        pytest.param({'assignee': 'sam'}, CHORES.id, TODAY, 'sam', id='assignee'),
+        pytest.param(
+            {'list_id': ERRANDS.id, 'due': '2027-01-02', 'assignee': 'sam'},
+            ERRANDS.id,
+            date(2027, 1, 2),
+            'sam',
+            id='all, due in the past',
+        ),
+    ],
+)
+def test_what_the_body_names_is_used(
+    run: Callable[[Test], None], body: dict[str, Any], list_id: str, due: DueDate, assignee: str | None
+):
+    async def test(calcify: Calcify):
+        stored = await calcify.start(FULL, body)
+
+        assert (stored.list_id, stored.due, stored.assignee) == (list_id, due, assignee)
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('schedule', 'today', 'due'),
+    [
+        pytest.param(NoSchedule(), TODAY, None, id='no schedule'),
+        pytest.param(P4D, TODAY, TODAY, id='after completion'),
+        pytest.param(
+            replace(P4D, time=time(19, 30)),
+            TODAY,
+            datetime(2027, 1, 15, 19, 30, tzinfo=TIMEZONE),
+            id='after completion, at a time',
+        ),
+        pytest.param(TUESDAYS, date(2027, 1, 19), date(2027, 1, 19), id='on a day of the pattern'),
+        pytest.param(TUESDAYS, TODAY, date(2027, 1, 19), id='on another day'),
+        pytest.param(replace(TUESDAYS, starts=date(2027, 2, 1)), TODAY, date(2027, 2, 2), id='not started yet'),
+    ],
+)
+def test_the_schedule_gives_the_due_date(
+    run: Callable[[Test], None], clock: Clock, schedule: Schedule, today: date, due: DueDate | None
+):
+    async def test(calcify: Calcify):
+        clock.now = datetime.combine(today, time(12), TIMEZONE).timestamp()
+
+        assert (await calcify.start(replace(BINS, schedule=schedule))).due == due
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('now', 'due'),
+    [('2027-01-15T07:59:59Z', date(2027, 1, 14)), ('2027-01-15T08:00:00Z', date(2027, 1, 15))],
+)
+def test_today_is_the_households_day(run: Callable[[Test], None], clock: Clock, now: str, due: date):
+    async def test(calcify: Calcify):
+        clock.now = datetime.fromisoformat(now).timestamp()
+
+        assert (await calcify.start(replace(BINS, schedule=P4D))).due == due
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('body', 'alarm'),
+    [pytest.param({'due': '2027-01-20'}, ALARM, id='due date from the body'), pytest.param({}, None, id='no due date')],
+)
+def test_the_alarm_follows_the_due_date(run: Callable[[Test], None], body: dict[str, Any], alarm: Alarm | None):
+    async def test(calcify: Calcify):
+        assert (await calcify.start(replace(BINS, alarm=ALARM), body)).alarm == alarm
+
+    run(test)
+
+
+def test_starting_twice_gives_two_open_instances(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        first, second = await calcify.start(BINS), await calcify.start(BINS)
+
+        assert first.uid != second.uid
+        assert len(await calcify.held()) == 2
+        assert first.is_open and second.is_open
+
+    run(test)
+
+
+def test_only_the_new_task_is_published(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        calcify.context.database.add_template(FULL)
+        async with calcify.state.subscribe() as tasks, calcify.context.templates.subscribe() as templates:
+            stored = await calcify.start(FULL)
+
+            assert await pending(tasks) == [TaskAdded(stored)]
+            # The next template change is one made now, so none came before it.
+            marker = a_template('marker')
+            await calcify.context.templates.add(marker)
+            assert await anext(templates.changes) == TemplateAdded(marker)
+        assert calcify.context.database.template(FULL.id) == FULL
+
+    run(test)
+
+
+@pytest.mark.parametrize('body', [{}, {'list_id': 'nowhere'}, {'assignee': 'nobody'}])
+@pytest.mark.parametrize('deleted', [False, True], ids=['unknown', 'deleted'])
+def test_a_template_that_is_not_there_is_not_found(run: Callable[[Test], None], body: dict[str, Any], deleted: bool):
+    async def test(calcify: Calcify):
+        if deleted:
+            calcify.context.database.add_template(BINS)
+            await calcify.context.templates.remove(BINS.id)
+
+        response = await calcify.client.post(f'/templates/{BINS.id}/instances', json=body)
+
+        assert response.status_code == 404
+        assert await calcify.held() == ()
+
+    run(test)
+
+
+@pytest.mark.parametrize('body', [{'colour': 'red'}, {'due': '2027-01-02T09:30:00'}])
+def test_a_wrong_shape_is_refused_before_the_template_is_looked_for(run: Callable[[Test], None], body: dict[str, Any]):
+    async def test(calcify: Calcify):
+        response = await calcify.client.post('/templates/nothing/instances', json=body)
+
+        assert response.status_code == 422
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('template', 'body'),
+    [
+        pytest.param(BINS, {'list_id': 'nowhere'}, id='unknown list'),
+        pytest.param(BINS, {'assignee': 'nobody'}, id='unknown assignee'),
+        pytest.param(BINS, {'assignee': 'gone'}, id='removed member'),
+        pytest.param(HOMELESS, {}, id='list of the template is gone'),
+    ],
+)
+def test_an_id_that_names_nothing_is_refused(run: Callable[[Test], None], template: Template, body: dict[str, Any]):
+    async def test(calcify: Calcify):
+        await calcify.refused(template, body, 422)
+
+    run(test)
+
+
+def test_a_template_whose_list_is_gone_starts_in_another(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        assert (await calcify.start(HOMELESS, {'list_id': ERRANDS.id})).list_id == ERRANDS.id
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('failure', 'status'), [(UnwritableTask('no'), 422), (StoreError('down'), 502)], ids=['unwritable', 'store']
+)
+def test_a_write_that_fails(run: Callable[[Test], None], failure: Exception, status: int):
+    async def test(calcify: Calcify):
+        calcify.store.write_failure = failure
+
+        await calcify.refused(BINS, {}, status)
+
+    run(test)
+
+
+BODIES = [pytest.param({}, id='valid'), pytest.param({'colour': 'red'}, id='wrong shape')]
+
+
+@pytest.mark.parametrize('body', BODIES)
+def test_starting_needs_a_session(attached: Context, body: dict[str, Any]):
+    response = TestClient(app).post(f'/templates/{BINS.id}/instances', json=body)
+
+    assert response.status_code == 401
+
+
+@pytest.mark.parametrize('body', BODIES)
+def test_starting_needs_a_live_session(attached: Context, dead_token: str, body: dict[str, Any]):
+    client = TestClient(app, headers=session_cookie(dead_token))
+
+    assert client.post(f'/templates/{BINS.id}/instances', json=body).status_code == 401

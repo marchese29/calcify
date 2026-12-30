@@ -42,8 +42,6 @@ CASES = [
     ),
     Case('POST', f'{TASK}/skip', '/lists/home/tasks/abc-123/skip'),
     Case('GET', f'{TASK}/history', '/lists/home/tasks/abc-123/history'),
-    # Templates
-    Case('POST', f'{TEMPLATE}/instances', '/templates/water-plants/instances', json={'assignee': 'dan'}),
 ]
 
 # Routes that are implemented and so are not stubs.
@@ -65,6 +63,7 @@ IMPLEMENTED = {
     ('POST', '/templates'),
     ('PATCH', TEMPLATE),
     ('DELETE', TEMPLATE),
+    ('POST', f'{TEMPLATE}/instances'),
 }
 
 

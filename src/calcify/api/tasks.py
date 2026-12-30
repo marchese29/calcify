@@ -12,6 +12,7 @@ from calcify.api import schemas
 from calcify.api.context import AttachedContext
 from calcify.api.refusals import answering_refusals
 from calcify.api.schemas import ETag, ListId, PostponeRequest, TaskCreate, TaskPatch, TaskUid, WriteResult
+from calcify.api.wire import wire_write_result
 from calcify.model.assignment import UnknownMember, assign
 from calcify.model.ports import NotFound, TaskFeed, WrongStatus
 from calcify.model.tasks import Alarm, Member, Task, TaskStatus
@@ -74,10 +75,6 @@ def _reopened(task: Task) -> Task:
     return replace(task, status=TaskStatus.NEEDS_ACTION, completed=None)
 
 
-def _written(task: Task) -> WriteResult:
-    return WriteResult(list_id=task.list_id, uid=task.uid, etag=task.etag)
-
-
 async def _holds_list(feed: TaskFeed, list_id: ListId) -> bool:
     async with feed.subscribe() as subscription:
         return any(task_list.id == list_id for task_list in subscription.lists)
@@ -94,7 +91,7 @@ async def create_task(list_id: ListId, body: TaskCreate, context: AttachedContex
             if not await _holds_list(context.feed, list_id):
                 raise NotFound(f'there is no task list {list_id!r}') from None
             raise
-        return _written(await context.writer.create(task))
+        return wire_write_result(await context.writer.create(task))
 
 
 @router.patch('/{uid}')
@@ -105,7 +102,7 @@ async def update_task(
     members = context.database.members()
     with answering_refusals(takes_if_match=True):
         task = await context.writer.change(list_id, uid, lambda held: _edited(held, body, members), if_match=if_match)
-        return _written(task)
+        return wire_write_result(task)
 
 
 @router.delete('/{uid}', status_code=status.HTTP_204_NO_CONTENT)
@@ -121,14 +118,15 @@ async def complete_task(list_id: ListId, uid: TaskUid, context: AttachedContext)
     # Read once, so that a change that is reapplied keeps the time the member asked.
     at = datetime.fromtimestamp(int(context.clock()), UTC)
     with answering_refusals(takes_if_match=False):
-        return _written(await context.writer.change(list_id, uid, lambda held: _completed(held, at), if_match=None))
+        task = await context.writer.change(list_id, uid, lambda held: _completed(held, at), if_match=None)
+        return wire_write_result(task)
 
 
 @router.post('/{uid}/reopen')
 async def reopen_task(list_id: ListId, uid: TaskUid, if_match: IfMatch, context: AttachedContext) -> WriteResult:
     """Set a completed task back to open. A stale ``If-Match`` returns 412."""
     with answering_refusals(takes_if_match=True):
-        return _written(await context.writer.change(list_id, uid, _reopened, if_match=if_match))
+        return wire_write_result(await context.writer.change(list_id, uid, _reopened, if_match=if_match))
 
 
 @router.post('/{uid}/postpone')

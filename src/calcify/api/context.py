@@ -5,6 +5,7 @@ import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from typing import Annotated
+from zoneinfo import ZoneInfo
 
 from fastapi import Depends, FastAPI, Request
 
@@ -30,6 +31,8 @@ class Context:
     """Changes the members of ``database``."""
     templates: TemplateCatalog
     """Changes the templates of ``database``."""
+    timezone: ZoneInfo
+    """The household's, which says what day it is."""
     admin: MemberId | None = None
     """The member who may manage members. ``None`` means nobody."""
     keep_alive_seconds: float = 20

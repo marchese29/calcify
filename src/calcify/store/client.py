@@ -1,13 +1,13 @@
 """The HTTP client, and the one function that sends requests and checks and parses their answers."""
 
-from collections.abc import AsyncGenerator, Awaitable, Callable
+from collections.abc import AsyncGenerator, Awaitable, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from urllib.parse import unquote, urlsplit
 from xml.etree import ElementTree
 
 from caldav.aio import AsyncDAVClient
-from caldav.lib.error import DAVError
+from caldav.lib.error import DAVError, parse_preconditions
 from caldav.response import DAVResponse
 
 from calcify.model.config import CalDavConfig
@@ -21,11 +21,15 @@ CALDAV = '{urn:ietf:params:xml:ns:caldav}'
 
 
 class AnswerError(StoreError):
-    """A request that gave no usable answer. `status` is None when the server didn't answer with one."""
+    """A request that gave no usable answer. `status` is None when the server didn't answer with one.
 
-    def __init__(self, message: str, status: int | None):
+    `preconditions` holds the tags in the `DAV:error` body, if it sent one.
+    """
+
+    def __init__(self, message: str, status: int | None, preconditions: Sequence[str] = ()):
         super().__init__(message)
         self.status = status
+        self.preconditions = tuple(preconditions)
 
 
 class GarbledAnswer(StoreError):
@@ -111,7 +115,7 @@ async def _request(method: str, url: str, send: Callable[[], Awaitable[DAVRespon
     try:
         response = await send()
         if response.status != 207:
-            raise AnswerError(f'{what} gave HTTP {response.status}', response.status)
+            raise AnswerError(f'{what} gave HTTP {response.status}', response.status, parse_preconditions(response.raw))
         root = ElementTree.fromstring(response.raw)
         entries = tuple(_entry(element) for element in root.findall(f'{DAV}response'))
     except StoreError:
@@ -119,8 +123,8 @@ async def _request(method: str, url: str, send: Callable[[], Awaitable[DAVRespon
     except SyntaxError as error:  # ElementTree's and lxml's parse errors both are
         raise GarbledAnswer(f'{what} gave malformed XML') from error
     except Exception as error:  # python-caldav lets unrelated types through
-        status = error.status if isinstance(error, DAVError) else None
-        raise AnswerError(f'{what} failed: {type(error).__name__}', status) from error
+        status, preconditions = (error.status, error.preconditions) if isinstance(error, DAVError) else (None, [])
+        raise AnswerError(f'{what} failed: {type(error).__name__}', status, preconditions) from error
     if root.tag != f'{DAV}multistatus':
         raise AnswerError(f'{what} gave something other than a multistatus', response.status)
     return Answer(

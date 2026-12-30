@@ -1,10 +1,13 @@
 """A small HTTP server that gives the answers a real CalDAV server won't give on request."""
 
 import threading
-from collections.abc import Callable, Generator
-from contextlib import contextmanager
+from collections.abc import Callable, Generator, Mapping
+from contextlib import AbstractContextManager, contextmanager
 from dataclasses import dataclass
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urljoin
+
+import httpx2
 
 from tests.support.caldav_client import NAMESPACES
 
@@ -15,6 +18,8 @@ class Reply:
     body: str
     content_type: str = 'application/xml; charset=utf-8'
     location: str | None = None
+    authenticate: str | None = None
+    """The `WWW-Authenticate` header."""
 
 
 def multistatus(*responses: str) -> Reply:
@@ -62,6 +67,10 @@ class StandIn(ThreadingHTTPServer):
     def url(self) -> str:
         return f'http://127.0.0.1:{self.server_port}/'
 
+    def reply(self, method: str, path: str, headers: Mapping[str, str], body: str) -> Reply | None:
+        reply = self.replies[path]
+        return reply(body) if callable(reply) else reply
+
     def count_connection(self, change: int):
         with self.changed:
             self.open_connections += change
@@ -85,9 +94,7 @@ class _Handler(BaseHTTPRequestHandler):
 
     def do_PROPFIND(self):
         request = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode()
-        reply = self.server.replies[self.path]
-        if callable(reply):
-            reply = reply(request)
+        reply = self.server.reply(self.command, self.path, dict(self.headers), request)
         if reply is None:
             _ = self.server.stopping.wait()
         if reply is None or reply is DROPPED:
@@ -98,6 +105,8 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Type', reply.content_type)
         if reply.location is not None:
             self.send_header('Location', reply.location)
+        if reply.authenticate is not None:
+            self.send_header('WWW-Authenticate', reply.authenticate)
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         _ = self.wfile.write(body)
@@ -113,9 +122,41 @@ class _Handler(BaseHTTPRequestHandler):
         pass
 
 
+class Proxy(StandIn):
+    """Passes each request on to a real server through `upstream`, and keeps its body.
+
+    Where `intercept` gives a reply for a body, that is the answer and the real server isn't asked.
+    """
+
+    def __init__(self, upstream: httpx2.Client):
+        super().__init__({})
+        self.upstream = upstream
+        self.bodies: list[str] = []
+        self.intercept: Callable[[str], Reply | None] = lambda _: None
+
+    def reply(self, method: str, path: str, headers: Mapping[str, str], body: str) -> Reply:
+        self.bodies.append(body)
+        if (scripted := self.intercept(body)) is not None:
+            return scripted
+        passed = {name: headers[name] for name in ('Authorization', 'Content-Type', 'Depth') if name in headers}
+        url = urljoin(str(self.upstream.base_url), path)
+        answer = self.upstream.request(method, url, content=body, headers=passed)
+        return Reply(
+            answer.status_code,
+            answer.text,
+            answer.headers.get('Content-Type', 'text/plain'),
+            answer.headers.get('Location'),
+            answer.headers.get('WWW-Authenticate'),
+        )
+
+
+def stand_in(replies: Replies) -> AbstractContextManager[StandIn]:
+    return serving(StandIn(replies))
+
+
 @contextmanager
-def stand_in(replies: Replies) -> Generator[StandIn]:
-    server = StandIn(replies)
+def serving[Server: StandIn](server: Server) -> Generator[Server]:
+    """Run `server` until the block ends."""
     thread = threading.Thread(target=server.serve_forever, kwargs={'poll_interval': 0.05})
     thread.start()
     try:

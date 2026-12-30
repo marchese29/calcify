@@ -71,5 +71,12 @@ the epic plan.
   plain `UnreadableTask`, so the store logs it instead of dropping it in
   silence. Text that decodes today still decodes. (decided by triage,
   2026-12-29)
+- A scripted test answers a `sync` report in two pages, with a deletion on
+  the first and a change on the second, and checks both `removed` and
+  `upserted`. `load` ignores the deletions a report names and `sync` depends
+  on them, so the paged tests of `load` don't cover them, and the test servers
+  don't page a report this small. A deletion lost between pages is never named
+  again by the server, so the task would stay in the local copy until a full
+  load. (decided by triage, 2026-12-29)
 
 ## Review-pass rules

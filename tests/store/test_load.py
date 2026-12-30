@@ -1,7 +1,6 @@
 """Loading every task in a list."""
 
 import asyncio
-import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -15,10 +14,18 @@ from calcify.model.config import CalDavConfig
 from calcify.model.ports import FullSync, StoreError
 from calcify.model.tasks import ListId, Task, TaskStatus
 from calcify.store import open_store
-from tests.store.account import TIMEZONE, account_config, make_mixed_calendar
+from tests.store.account import (
+    TIMEZONE,
+    account_config,
+    make_mixed_calendar,
+    put_event,
+    put_task,
+    vtodo,
+    warnings,
+)
 from tests.store.stand_in import DROPPED, Replies, Reply, discovery, multistatus, response, stand_in
 from tests.support.caldav import CalDavAccount
-from tests.support.caldav_client import CALDAV, DAV, etag, make_calendar, put_object
+from tests.support.caldav_client import CALDAV, DAV, etag, make_calendar
 
 
 def _load(config: CalDavConfig, list_id: ListId = 'chores') -> FullSync:
@@ -33,28 +40,10 @@ def _summaries(result: FullSync) -> list[str]:
     return sorted(task.summary for task in result.tasks)
 
 
-def _warnings(caplog: pytest.LogCaptureFixture) -> list[str]:
-    return [
-        record.getMessage()
-        for record in caplog.records
-        if record.name.startswith('calcify.') and record.levelno >= logging.WARNING
-    ]
-
-
-def _vtodo(uid: str, *lines: str) -> list[str]:
-    return ['BEGIN:VTODO', f'UID:{uid}', 'DTSTAMP:20261201T000000Z', *lines, 'END:VTODO']
-
-
-def _put_task(client: httpx2.Client, url: str, uid: str, *lines: str) -> None:
-    """Store a task whose summary is its UID, unless `lines` give another."""
-    summary = [] if any(line.startswith('SUMMARY') for line in lines) else [f'SUMMARY:{uid}']
-    put_object(client, url, _vtodo(uid, *summary, *lines))
-
-
 def test_gives_every_task_in_the_list_with_its_fields_and_etag(caldav_server: CalDavAccount, client: httpx2.Client):
     chores = make_calendar(client, 'chores')
     errands = make_calendar(client, 'errands')
-    _put_task(
+    put_task(
         client,
         f'{chores}open.ics',
         'open',
@@ -65,9 +54,9 @@ def test_gives_every_task_in_the_list_with_its_fields_and_etag(caldav_server: Ca
         'X-CALCIFY-PREV:earlier',
         'X-CALCIFY-ASSIGNEE:dan',
     )
-    _put_task(client, f'{chores}done.ics', 'done', 'STATUS:COMPLETED', 'COMPLETED:20261201T120000Z')
-    _put_task(client, f'{chores}skipped.ics', 'skipped', 'STATUS:CANCELLED', 'DUE;VALUE=DATE:20261202')
-    _put_task(client, f'{errands}elsewhere.ics', 'elsewhere')
+    put_task(client, f'{chores}done.ics', 'done', 'STATUS:COMPLETED', 'COMPLETED:20261201T120000Z')
+    put_task(client, f'{chores}skipped.ics', 'skipped', 'STATUS:CANCELLED', 'DUE;VALUE=DATE:20261202')
+    put_task(client, f'{errands}elsewhere.ics', 'elsewhere')
 
     result = _load(account_config(caldav_server))
 
@@ -118,7 +107,7 @@ def test_loads_tasks_under_file_names_that_need_encoding(caldav_server: CalDavAc
     chores = make_calendar(client, 'chores')
     names = ['a%20b', '100%25', 'a&b', 'a@b', '%C3%A9']
     for number, name in enumerate(names):
-        _put_task(client, f'{chores}{name}.ics', f'task-{number}')
+        put_task(client, f'{chores}{name}.ics', f'task-{number}')
 
     assert _summaries(_load(account_config(caldav_server))) == [f'task-{number}' for number in range(len(names))]
 
@@ -131,7 +120,7 @@ def test_loads_from_a_list_whose_url_needs_encoding(
     caldav_server: CalDavAccount, client: httpx2.Client, segment: str, list_id: str
 ):
     url = make_calendar(client, segment)
-    _put_task(client, f'{url}one.ics', 'one')
+    put_task(client, f'{url}one.ics', 'one')
 
     assert _summaries(_load(account_config(caldav_server), list_id)) == ['one']
 
@@ -140,11 +129,11 @@ def test_a_percent_encoded_name_is_not_taken_for_the_name_it_spells(
     caldav_server: CalDavAccount, client: httpx2.Client
 ):
     chores = make_calendar(client, 'chores')
-    _put_task(client, f'{chores}bob%2540home.ics', 'percent')
+    put_task(client, f'{chores}bob%2540home.ics', 'percent')
 
     assert _summaries(_load(account_config(caldav_server))) == ['percent']
 
-    _put_task(client, f'{chores}bob@home.ics', 'at')
+    put_task(client, f'{chores}bob@home.ics', 'at')
 
     assert _summaries(_load(account_config(caldav_server))) == ['at', 'percent']
 
@@ -152,7 +141,7 @@ def test_a_percent_encoded_name_is_not_taken_for_the_name_it_spells(
 def test_loads_a_list_of_150_tasks(caldav_server: CalDavAccount, client: httpx2.Client):
     chores = make_calendar(client, 'chores')
     for number in range(150):
-        _put_task(client, f'{chores}{number}.ics', f'{number:03}')
+        put_task(client, f'{chores}{number}.ics', f'{number:03}')
 
     assert _summaries(_load(account_config(caldav_server))) == [f'{number:03}' for number in range(150)]
 
@@ -161,11 +150,11 @@ def test_unreadable_task_is_left_out_with_a_warning(
     caldav_server: CalDavAccount, client: httpx2.Client, caplog: pytest.LogCaptureFixture
 ):
     chores = make_calendar(client, 'chores')
-    _put_task(client, f'{chores}good.ics', 'good')
-    _put_task(client, f'{chores}bad.ics', 'bad', 'PRIORITY:high')
+    put_task(client, f'{chores}good.ics', 'good')
+    put_task(client, f'{chores}bad.ics', 'bad', 'PRIORITY:high')
 
     assert _summaries(_load(account_config(caldav_server))) == ['good']
-    [warning] = _warnings(caplog)
+    [warning] = warnings(caplog)
     assert "'chores'" in warning
     assert 'bad.ics' in warning
 
@@ -174,15 +163,11 @@ def test_event_is_left_out_without_a_warning(
     caldav_server: CalDavAccount, client: httpx2.Client, caplog: pytest.LogCaptureFixture
 ):
     mixed = make_mixed_calendar(client, 'mixed', name='Both')
-    _put_task(client, f'{mixed}task.ics', 'task')
-    put_object(
-        client,
-        f'{mixed}event.ics',
-        ['BEGIN:VEVENT', 'UID:event', 'DTSTAMP:20261201T000000Z', 'DTSTART:20261201T090000Z', 'END:VEVENT'],
-    )
+    put_task(client, f'{mixed}task.ics', 'task')
+    put_event(client, f'{mixed}event.ics', 'event')
 
     assert _summaries(_load(account_config(caldav_server), 'mixed')) == ['task']
-    assert _warnings(caplog) == []
+    assert warnings(caplog) == []
 
 
 def test_tasks_with_text_that_xml_does_not_allow_are_left_out(
@@ -190,19 +175,19 @@ def test_tasks_with_text_that_xml_does_not_allow_are_left_out(
 ):
     chores = make_calendar(client, 'chores')
     for name in ['a', 'b', 'c']:
-        _put_task(client, f'{chores}{name}.ics', name)
+        put_task(client, f'{chores}{name}.ics', name)
     for name in ['bad-1', 'bad-2']:
-        _put_task(client, f'{chores}{name}.ics', name, 'SUMMARY:\uffff')
+        put_task(client, f'{chores}{name}.ics', name, 'SUMMARY:\uffff')
 
     assert _summaries(_load(account_config(caldav_server))) == ['a', 'b', 'c']
-    first, second = sorted(_warnings(caplog))
+    first, second = sorted(warnings(caplog))
     assert "'chores'" in first and 'bad-1.ics' in first
     assert "'chores'" in second and 'bad-2.ics' in second
 
 
 def test_list_with_only_a_garbling_task_is_empty(caldav_server: CalDavAccount, client: httpx2.Client):
     chores = make_calendar(client, 'chores')
-    _put_task(client, f'{chores}bad.ics', 'bad', 'SUMMARY:\uffff')
+    put_task(client, f'{chores}bad.ics', 'bad', 'SUMMARY:\uffff')
 
     assert _load(account_config(caldav_server)).tasks == ()
 
@@ -257,7 +242,7 @@ class _Multiget:
 
     def stored(self, href: str) -> str:
         """The answer for an object that is there, with its href as its UID and summary."""
-        ics = '\n'.join(['BEGIN:VCALENDAR', *_vtodo(href, f'SUMMARY:{href}'), 'END:VCALENDAR'])
+        ics = '\n'.join(['BEGIN:VCALENDAR', *vtodo(href, f'SUMMARY:{href}'), 'END:VCALENDAR'])
         text = f'<c:calendar-data>{ics}</c:calendar-data>' if self.wants_text else ''
         return response(href, f'<d:getetag>"1"</d:getetag>{text}')
 
@@ -344,7 +329,7 @@ def test_object_deleted_before_the_multiget_is_left_out(caplog: pytest.LogCaptur
     chores = _ChoresList({'': _page(_href('a'), _href('b'))}, b_is_gone)
 
     assert _summaries(_load_from(chores)) == [_href('a')]
-    assert _warnings(caplog) == []
+    assert warnings(caplog) == []
 
 
 def test_asks_for_at_most_100_objects_at_a_time():
@@ -447,4 +432,4 @@ def test_object_deleted_before_the_check_is_left_out_without_a_warning(caplog: p
     chores = _ChoresList({'': _page(_href('a'))}, garbled_then_gone)
 
     assert _load_from(chores).tasks == ()
-    assert _warnings(caplog) == []
+    assert warnings(caplog) == []

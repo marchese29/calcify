@@ -24,6 +24,7 @@ from calcify.api.wire import (
     change_event,
     encode,
     snapshot_event,
+    template_change_event,
     wire_list,
     wire_member,
     wire_task,
@@ -39,6 +40,10 @@ from calcify.model.changes import (
     TaskChange,
     TaskDeleted,
     TaskUpdated,
+    TemplateAdded,
+    TemplateChange,
+    TemplateDeleted,
+    TemplateUpdated,
 )
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import Alarm, Member, Task, TaskList, TaskRemovedReason, TaskStatus
@@ -185,20 +190,51 @@ def test_each_change_gives_its_event_or_none(change: TaskChange, event: Event | 
     assert change_event(change) == event
 
 
-def test_a_snapshot_holds_the_members_lists_and_tasks():
-    event = snapshot_event([Member('dan', 'Dan')], [TaskList('home', 'Home')], [BARE])
+def _template(*actions: Action, schedule: Schedule | None = None) -> Template:
+    return Template(
+        id='bins',
+        summary='Take out the bins',
+        description=None,
+        priority=0,
+        categories=('outside',),
+        alarm=Alarm(CalendarDuration(seconds=3600)),
+        list_id='home',
+        schedule=NoSchedule() if schedule is None else schedule,
+        on_completed=actions,
+        apply_edits_to_open_instances=False,
+    )
+
+
+def test_a_snapshot_holds_the_members_lists_templates_and_tasks():
+    event = snapshot_event([Member('dan', 'Dan')], [TaskList('home', 'Home')], [_template()], [BARE])
 
     assert encode(event).startswith(b'event: snapshot\n')
     assert _data(event) == {
         'members': [{'id': 'dan', 'name': 'Dan'}],
         'lists': [{'id': 'home', 'name': 'Home'}],
-        'templates': [],
+        'templates': [_data(TemplateUpsertedEvent(wire_template(_template())))],
         'tasks': [_data(TaskUpsertedEvent(wire_task(BARE)))],
     }
 
 
 def test_an_empty_snapshot_has_every_key():
-    assert _data(snapshot_event([], [], [])) == {'members': [], 'lists': [], 'templates': [], 'tasks': []}
+    assert _data(snapshot_event([], [], [], [])) == {'members': [], 'lists': [], 'templates': [], 'tasks': []}
+
+
+@pytest.mark.parametrize(
+    ('change', 'event'),
+    [
+        (TemplateAdded(_template()), TemplateUpsertedEvent(wire_template(_template()))),
+        (
+            TemplateUpdated(_template(), _template(schedule=AfterCompletionSchedule(CalendarDuration(days=4)))),
+            TemplateUpsertedEvent(wire_template(_template(schedule=AfterCompletionSchedule(CalendarDuration(days=4))))),
+        ),
+        (TemplateDeleted(_template()), TemplateRemovedEvent(wire_template(_template()))),
+    ],
+    ids=['added', 'updated', 'deleted'],
+)
+def test_each_template_change_gives_its_event(change: TemplateChange, event: Event):
+    assert template_change_event(change) == event
 
 
 @pytest.mark.parametrize(
@@ -240,21 +276,6 @@ def test_each_list_change_gives_its_event(change: ListChange, event: Event):
 
 def test_the_end_of_a_sync_pass_gives_no_event():
     assert change_event(SyncFinished(datetime(2027, 1, 6, tzinfo=UTC_MINUS_5), complete=True)) is None
-
-
-def _template(*actions: Action, schedule: Schedule | None = None) -> Template:
-    return Template(
-        id='bins',
-        summary='Take out the bins',
-        description=None,
-        priority=0,
-        categories=('outside',),
-        alarm=Alarm(CalendarDuration(seconds=3600)),
-        list_id='home',
-        schedule=NoSchedule() if schedule is None else schedule,
-        on_completed=actions,
-        apply_edits_to_open_instances=False,
-    )
 
 
 @pytest.mark.parametrize(
@@ -339,18 +360,17 @@ def test_a_schedule_goes_on_the_wire_with_its_kind(schedule: Schedule, shown: di
     ids=['nothing', 'the assignee', 'cleared', 'the rest'],
 )
 def test_a_kept_field_is_left_out_wherever_a_template_is_encoded(changes: InstanceChanges, shown: dict[str, object]):
-    template = wire_template(_template(UpdateAction('wash', changes)))
+    stored = _template(UpdateAction('wash', changes))
+    template = wire_template(stored)
     app = FastAPI()
 
     @app.get('/template')
     def get_template() -> schemas.Template:
         return template
 
-    snapshot = snapshot_event([], [], [])
-    snapshot.data.templates = [template]
     encoded = [
         _data(TemplateUpsertedEvent(template)),
-        _data(snapshot)['templates'][0],
+        _data(snapshot_event([], [], [stored], []))['templates'][0],
         TestClient(app).get('/template').json(),
     ]
 

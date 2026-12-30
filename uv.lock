@@ -71,6 +71,7 @@ dependencies = [
     { name = "fastapi" },
     { name = "httpx2" },
     { name = "icalendar" },
+    { name = "python-dateutil" },
     { name = "uvicorn", extra = ["standard"] },
 ]
 
@@ -90,6 +91,7 @@ requires-dist = [
     { name = "fastapi", specifier = ">=0.165.0" },
     { name = "httpx2", specifier = ">=2.18.4" },
     { name = "icalendar", specifier = ">=7.3.3,<8" },
+    { name = "python-dateutil", specifier = ">=4.0.0,<5" },
     { name = "uvicorn", extras = ["standard"], specifier = ">=0.54.0" },
 ]
 

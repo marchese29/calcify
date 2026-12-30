@@ -70,3 +70,7 @@ Stories S1 to S6 of the [epic plan](../../plans/phase-2/calcify-84c.1.md)
   before the server goes away. (decided by triage, 2026-12-30)
 - A write method of `CalDavStore` gets its list's URL from the helper for
   writes, so an unmanaged list is `NotFound`. (decided by triage, 2026-12-30)
+- A caller in `State` that syncs one list picks the helper by what a failed
+  sync must do there: `_sync_list` where the `StoreError` is the answer,
+  `_sync_list_or_log` where the caller carries on without the sync.
+  (decided by triage, 2026-12-30)

@@ -4,7 +4,7 @@ The inputs are valid so that FastAPI's validation passes and the request reaches
 implemented, move their cases out of this file into real tests.
 """
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass
 from typing import Any
 
 import pytest
@@ -12,8 +12,6 @@ from fastapi.testclient import TestClient
 
 from calcify.app import app
 from tests.support.api import operations
-
-ETAG = '"etag-1"'
 
 
 @dataclass(frozen=True)
@@ -24,7 +22,6 @@ class Case:
     path: str
     """A concrete path for the request."""
     json: Any = None
-    headers: dict[str, str] = field(default_factory=dict[str, str])
 
     @property
     def id(self) -> str:
@@ -37,7 +34,6 @@ MEMBER = '/members/{member_id}'
 
 CASES = [
     # Tasks
-    Case('DELETE', TASK, '/lists/home/tasks/abc-123', headers={'If-Match': ETAG}),
     Case(
         'POST',
         f'{TASK}/postpone',
@@ -99,6 +95,7 @@ IMPLEMENTED = {
     ('DELETE', MEMBER),
     ('POST', '/lists/{list_id}/tasks'),
     ('PATCH', TASK),
+    ('DELETE', TASK),
     ('POST', f'{TASK}/complete'),
     ('POST', f'{TASK}/reopen'),
 }
@@ -107,7 +104,7 @@ IMPLEMENTED = {
 @pytest.mark.parametrize('case', CASES, ids=[c.id for c in CASES])
 def test_handler_is_not_implemented(signed_in: TestClient, case: Case):
     with pytest.raises(NotImplementedError):
-        signed_in.request(case.method, case.path, json=case.json, headers=case.headers)
+        signed_in.request(case.method, case.path, json=case.json)
 
 
 def test_every_route_has_a_case():
@@ -117,7 +114,7 @@ def test_every_route_has_a_case():
 
 @pytest.mark.parametrize('case', CASES, ids=[c.id for c in CASES])
 def test_a_stub_needs_a_session(case: Case):
-    response = TestClient(app).request(case.method, case.path, json=case.json, headers=case.headers)
+    response = TestClient(app).request(case.method, case.path, json=case.json)
 
     assert response.status_code == 401
 

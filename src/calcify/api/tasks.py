@@ -109,9 +109,10 @@ async def update_task(
 
 
 @router.delete('/{uid}', status_code=status.HTTP_204_NO_CONTENT)
-async def delete_task(list_id: ListId, uid: TaskUid, if_match: IfMatch) -> None:
-    """Delete a task. Deleting an open instance stops its chore (design doc 6.7)."""
-    raise NotImplementedError
+async def delete_task(list_id: ListId, uid: TaskUid, if_match: IfMatch, context: AttachedContext) -> None:
+    """Delete an open task. A stale ``If-Match`` returns 412."""
+    with answering_refusals(takes_if_match=True):
+        await context.writer.delete(list_id, uid, if_match=if_match)
 
 
 @router.post('/{uid}/complete')

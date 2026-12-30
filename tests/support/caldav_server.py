@@ -1,118 +1,39 @@
-"""A real CalDAV server for tests: Radicale, run as a subprocess."""
+"""The `--caldav-server` option and the fixtures that give tests an account on that server."""
 
-import secrets
-import socket
-import subprocess
-import sys
-import time
-from collections.abc import Callable, Generator, Iterator
-from contextlib import contextmanager
-from dataclasses import dataclass, field
-from pathlib import Path
+from collections.abc import Callable, Iterator
 
-import httpx2
 import pytest
 
-STARTUP_TIMEOUT_SECONDS = 30
-STOP_TIMEOUT_SECONDS = 10
+from tests.support.caldav import CalDavAccount
+from tests.support.radicale import RadicaleServer, radicale_server
+from tests.support.stalwart import StalwartServer, stalwart_server
 
 
-class CalDavServerError(Exception):
-    """The test server could not be set up. A broken harness, never a failed assertion."""
-
-
-@dataclass(frozen=True)
-class CalDavAccount:
-    url: str  # where discovery starts, not the calendar home
-    username: str
-    password: str = field(repr=False)
-
-
-@dataclass(frozen=True)
-class RadicaleServer:
-    url: str
-    users: Path
-    process: subprocess.Popen[bytes]
-
-    def add_account(self) -> CalDavAccount:
-        account = CalDavAccount(self.url, f'user-{secrets.token_hex(4)}', secrets.token_hex(16))
-        with self.users.open('a') as users:
-            _ = users.write(f'{account.username}:{account.password}\n')
-        return account
-
-
-def free_port() -> int:
-    with socket.socket() as sock:
-        sock.bind(('127.0.0.1', 0))
-        return sock.getsockname()[1]
-
-
-def _wait_until_answering(process: subprocess.Popen[bytes], url: str, log: Path) -> None:
-    deadline = time.monotonic() + STARTUP_TIMEOUT_SECONDS
-    while process.poll() is None and time.monotonic() < deadline:
-        try:
-            _ = httpx2.get(url, trust_env=False)
-            return
-        except httpx2.TransportError:
-            time.sleep(0.05)
-    raise CalDavServerError(f'Radicale did not answer at {url}. Its output:\n{log.read_text(errors="replace")}')
-
-
-@contextmanager
-def radicale_process(config: Path, url: str) -> Generator[subprocess.Popen[bytes]]:
-    """Run Radicale with `config` until the block ends. `url` is where the config says it listens."""
-    log = config.with_name('radicale.log')
-    with log.open('wb') as output:
-        process = subprocess.Popen(
-            [sys.executable, '-m', 'radicale', '--config', str(config)], stdout=output, stderr=subprocess.STDOUT
-        )
-        try:
-            _wait_until_answering(process, url, log)
-            yield process
-        finally:
-            process.terminate()
-            try:
-                _ = process.wait(STOP_TIMEOUT_SECONDS)
-            except subprocess.TimeoutExpired:
-                process.kill()
-                _ = process.wait()
-
-
-@contextmanager
-def radicale_server(directory: Path) -> Generator[RadicaleServer]:
-    """Run Radicale on a free local port, keeping its config, users and data in `directory`."""
-    port = free_port()
-    url = f'http://127.0.0.1:{port}/'
-    users = directory / 'users'
-    users.touch()
-    config = directory / 'config'
-    _ = config.write_text(f"""\
-[server]
-hosts = 127.0.0.1:{port}
-
-[auth]
-type = htpasswd
-htpasswd_filename = {users}
-htpasswd_encryption = plain
-delay = 0
-
-[storage]
-filesystem_folder = {directory / 'data'}
-""")
-    with radicale_process(config, url) as process:
-        yield RadicaleServer(url, users, process)
+def pytest_addoption(parser: pytest.Parser):
+    parser.addoption(
+        '--caldav-server',
+        choices=('radicale', 'stalwart'),
+        default='radicale',
+        help='the CalDAV server that tests run against (stalwart needs Docker)',
+    )
 
 
 @pytest.fixture(scope='session')
-def _radicale(tmp_path_factory: pytest.TempPathFactory) -> Iterator[RadicaleServer]:
-    with radicale_server(tmp_path_factory.mktemp('radicale')) as server:
+def _server(
+    request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory
+) -> Iterator[RadicaleServer | StalwartServer]:
+    if request.config.getoption('--caldav-server') == 'stalwart':
+        running = stalwart_server()
+    else:
+        running = radicale_server(tmp_path_factory.mktemp('radicale'))
+    with running as server:
         yield server
 
 
 @pytest.fixture(scope='session')
-def new_caldav_account(_radicale: RadicaleServer) -> Callable[[], CalDavAccount]:
+def new_caldav_account(_server: RadicaleServer | StalwartServer) -> Callable[[], CalDavAccount]:
     """For a test that needs more than one account."""
-    return _radicale.add_account
+    return _server.add_account
 
 
 @pytest.fixture

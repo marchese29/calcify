@@ -22,3 +22,15 @@ uv run pytest                                          # tests
 uv run ruff check && uv run ruff format --check        # lint
 uv run basedpyright                                    # type check
 ```
+
+## Phase gate
+
+Tests use a Radicale server, on pull requests too. At a phase gate they also run
+against Stalwart. Both commands need Docker:
+
+```bash
+uv run pytest --caldav-server=stalwart
+uv run pytest phase_tests --caldav-server=stalwart --runxfail
+```
+
+The second works once the phase-test story has added `phase_tests/`.

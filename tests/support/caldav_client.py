@@ -4,7 +4,9 @@ A request the server refuses raises `CalDavServerError`, so that a broken server
 """
 
 import re
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from urllib.parse import urljoin
 from xml.etree import ElementTree
 
@@ -68,8 +70,12 @@ def make_calendar(client: httpx2.Client, segment: str, component: str = 'VTODO',
 
 def put_object(client: httpx2.Client, url: str, lines: list[str]) -> None:
     """Store a calendar object holding `lines`, new or replacing."""
-    ics = '\r\n'.join(['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//calcify//tests//EN', *lines, 'END:VCALENDAR', ''])
-    response = client.put(url, content=ics, headers={'Content-Type': 'text/calendar'})
+    _put(client, url, ['BEGIN:VCALENDAR', 'VERSION:2.0', 'PRODID:-//calcify//tests//EN', *lines, 'END:VCALENDAR'])
+
+
+def _put(client: httpx2.Client, url: str, lines: list[str]) -> None:
+    """Store the calendar object that `lines` are the whole of."""
+    response = client.put(url, content='\r\n'.join([*lines, '']), headers={'Content-Type': 'text/calendar'})
     if not response.is_success:
         raise _refused(response)
 
@@ -79,20 +85,69 @@ def vtodo(uid: str, *lines: str) -> list[str]:
     return ['BEGIN:VTODO', f'UID:{uid}', 'DTSTAMP:20261201T000000Z', *lines, 'END:VTODO']
 
 
-def _get(client: httpx2.Client, url: str) -> httpx2.Response:
-    response = client.get(url)
+def _checked(response: httpx2.Response) -> httpx2.Response:
     if not response.is_success:
         raise _refused(response)
     return response
+
+
+def _get(client: httpx2.Client, url: str) -> httpx2.Response:
+    return _checked(client.get(url))
 
 
 def etag(client: httpx2.Client, url: str) -> str:
     return _get(client, url).headers['ETag']
 
 
+def _unfolded(text: str) -> list[str]:
+    return re.sub(r'\r?\n[ \t]', '', text).splitlines()
+
+
 def object_lines(client: httpx2.Client, url: str) -> list[str]:
     """The content lines of the object at `url`, unfolded."""
-    return re.sub(r'\r?\n[ \t]', '', _get(client, url).text).splitlines()
+    return _unfolded(_get(client, url).text)
+
+
+def _own_lines(lines: list[str]) -> Iterator[int]:
+    """The index of each property of the object's task or event, not of an alarm or a timezone."""
+    open_components: list[str] = []
+    for index, line in enumerate(lines):
+        match line.split(':', 1):
+            case ['BEGIN', component]:
+                open_components.append(component)
+            case ['END', _]:
+                _ = open_components.pop()
+            case _ if open_components[1:] in (['VTODO'], ['VEVENT']):
+                yield index
+            case _:
+                pass
+
+
+def _name(line: str) -> str:
+    return re.split('[;:]', line, maxsplit=1)[0]
+
+
+def todo_properties(lines: list[str]) -> dict[str, str]:
+    """The value of each of the task's own properties, by name, without its parameters."""
+    return {_name(lines[index]): lines[index].split(':', 1)[1] for index in _own_lines(lines)}
+
+
+def rewrite_todo(client: httpx2.Client, url: str, changes: Mapping[str, str | None]) -> None:
+    """Write the task at `url` again as another client would, with the properties named in `changes` set to their
+    values, or removed for `None`. Everything else in the object stays.
+    """
+    lines = object_lines(client, url)
+    replaced = {index for index in _own_lines(lines) if _name(lines[index]) in changes}
+    kept = [line for index, line in enumerate(lines) if index not in replaced]
+    end = kept.index('END:VTODO')
+    added = [f'{name}:{value}' for name, value in changes.items() if value is not None]
+    _put(client, url, [*kept[:end], *added, *kept[end:]])
+
+
+def complete_object(client: httpx2.Client, url: str) -> None:
+    """Complete the task at `url` now, by a direct write."""
+    now = datetime.now(UTC).strftime('%Y%m%dT%H%M%SZ')
+    rewrite_todo(client, url, {'STATUS': 'COMPLETED', 'COMPLETED': now})
 
 
 def _uid(lines: list[str]) -> str:
@@ -101,29 +156,39 @@ def _uid(lines: list[str]) -> str:
     Read from the lines, not with `icalendar`, on purpose: these helpers are the tests' own view of the server, and must
     not share a misreading with the library calcify reads and writes with.
     """
-    open_components: list[str] = []
-    for line in lines:
-        match line.split(':', 1):
-            case ['BEGIN', component]:
-                open_components.append(component)
-            case ['END', _]:
-                _ = open_components.pop()
-            case ['UID', uid] if len(open_components) == 2:
+    for index in _own_lines(lines):
+        match lines[index].split(':', 1):
+            case ['UID', uid]:
                 return uid
             case _:
                 pass
     raise CalDavServerError('an object without a UID:\n' + '\n'.join(lines))
 
 
-def objects_by_uid(client: httpx2.Client, calendar: str) -> dict[str, str]:
-    """The URL of each object in the calendar at `calendar`, by UID."""
+def _object_urls(client: httpx2.Client, calendar: str) -> list[str]:
     found = propfind(client, calendar, '<d:resourcetype/>', depth=1)
-    urls = [
+    return [
         urljoin(calendar, response.findtext(f'{DAV}href', ''))
         for response in found.iter(f'{DAV}response')
         if response.find(f'.//{DAV}resourcetype/{DAV}collection') is None
     ]
-    return {_uid(object_lines(client, url)): url for url in urls}
+
+
+def objects_by_uid(client: httpx2.Client, calendar: str) -> dict[str, str]:
+    """The URL of each object in the calendar at `calendar`, by UID."""
+    return {_uid(object_lines(client, url)): url for url in _object_urls(client, calendar)}
+
+
+def lines_by_uid(client: httpx2.Client, calendar: str) -> dict[str, list[str]]:
+    """The content lines of each object in the calendar at `calendar`, by UID."""
+    body = f"""<c:calendar-query {NAMESPACES}><d:prop><c:calendar-data/></d:prop>
+        <c:filter><c:comp-filter name="VCALENDAR"/></c:filter>
+    </c:calendar-query>"""
+    report = multistatus(client.request('REPORT', calendar, content=body, headers={'Depth': '1'}))
+    objects = (
+        _unfolded(response.findtext(f'.//{CALDAV}calendar-data', '')) for response in report.findall(f'{DAV}response')
+    )
+    return {_uid(lines): lines for lines in objects}
 
 
 def delete_object(client: httpx2.Client, url: str) -> None:

@@ -38,6 +38,16 @@ Stories of epic `calcify-84c.3`. This file ranks below the design, the
   ending (read the snapshot, collect what comes before the marker, assert
   "in the snapshot or exactly one event"), so each test shows only its
   interleaving. (decided by triage, 2026-12-30)
+- A route asks for the attached `Context` with `AttachedContext`, a public
+  alias defined beside `attached_context` in `src/calcify/api/context.py`, as
+  `SignedInMember` sits beside `require_member`. No router writes
+  `Annotated[Context, Depends(attached_context)]` out or keeps its own alias
+  for it. (decided by triage, 2026-12-30)
+- `test_a_rename_and_a_removal_reach_the_open_streams` in
+  `tests/test_api_members.py` reads the rename from all three streams, the
+  renamed member's included, and asserts that the removed member's stream ends
+  with nothing more on it. A stream's content is asserted, not discarded,
+  whenever the plan says what it holds. (decided by triage, 2026-12-30)
 
 - The schema test that deletes a `members` row with SQL and checks the
   `ON DELETE CASCADE` on `sessions` is named

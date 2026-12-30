@@ -28,7 +28,7 @@ def test_an_add_an_edit_and_a_delete_are_published_deletion_first(store: Watched
         async with state.subscribe() as subscription:
             added = store.put(task('added'))
             after = store.put(replace(before, summary='Water the ferns'))
-            store.delete(CHORES.id, deleted.uid)
+            store.remove(CHORES.id, deleted.uid)
             await state.sync()
 
             first, *rest = await pending(subscription)
@@ -50,7 +50,7 @@ def test_changes_to_tasks_that_are_not_open_are_published(store: WatchedStore):
             await state.sync()
             assert await pending(subscription) == [TaskUpdated(done, reopened)]
 
-            store.delete(CHORES.id, skipped.uid)
+            store.remove(CHORES.id, skipped.uid)
             await state.sync()
             assert await pending(subscription) == [TaskDeleted(skipped)]
 
@@ -104,7 +104,7 @@ def test_a_full_reload_publishes_only_the_real_differences(store: WatchedStore):
         async with state.subscribe() as subscription:
             added = store.put(task('added'))
             after = store.put(replace(before, summary='Water the ferns'))
-            store.delete(CHORES.id, deleted.uid)
+            store.remove(CHORES.id, deleted.uid)
             store.refuse_tokens()
             await state.sync()
 
@@ -122,7 +122,7 @@ def test_one_uid_in_two_lists_is_two_tasks(store: WatchedStore):
     async def run():
         state = await load_state(store)
         async with state.subscribe() as subscription:
-            store.delete(CHORES.id, chore.uid)
+            store.remove(CHORES.id, chore.uid)
             await state.sync()
             assert await pending(subscription) == [TaskDeleted(chore)]
 

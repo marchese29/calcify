@@ -62,7 +62,7 @@ def test_sync_without_changes_is_empty(store: InMemoryTaskStore):
     assert (second.upserted, second.removed) == ((), ())
 
 
-def test_sync_reports_an_add_an_edit_and_a_delete(store: InMemoryTaskStore):
+def test_sync_reports_an_add_an_edit_and_a_removal(store: InMemoryTaskStore):
     edited = store.put(_task('edited'))
     _ = store.put(_task('deleted'))
     _ = store.put(_task('untouched'))
@@ -70,7 +70,7 @@ def test_sync_reports_an_add_an_edit_and_a_delete(store: InMemoryTaskStore):
 
     added = store.put(_task('added'))
     changed = store.put(_task('edited', 'Water the ferns'))
-    store.delete(CHORES.id, 'deleted')
+    store.remove(CHORES.id, 'deleted')
 
     assert changed.etag != edited.etag
     first = _delta(store, token)
@@ -91,8 +91,8 @@ def test_sync_reports_only_where_each_task_ended_up(store: InMemoryTaskStore):
     _ = store.put(_task('twice', 'First edit'))
     twice = store.put(_task('twice', 'Second edit'))
     _ = store.put(_task('brief'))
-    store.delete(CHORES.id, 'brief')
-    store.delete(CHORES.id, 'returned')
+    store.remove(CHORES.id, 'brief')
+    store.remove(CHORES.id, 'returned')
     returned = store.put(_task('returned'))
     delta = _delta(store, token)
 
@@ -139,7 +139,7 @@ def test_an_unreachable_store_raises_until_it_is_reachable(store: InMemoryTaskSt
 
     store.reachable = False
     added = store.put(_task('added'))
-    store.delete(CHORES.id, 'gone')
+    store.remove(CHORES.id, 'gone')
     for call in (store.lists(), store.load(CHORES.id), store.sync(CHORES.id, token)):
         with pytest.raises(StoreError):
             _ = asyncio.run(call)
@@ -149,6 +149,35 @@ def test_an_unreachable_store_raises_until_it_is_reachable(store: InMemoryTaskSt
 
     assert delta.upserted == (added,)
     assert delta.removed == ('gone',)
+
+
+def test_an_added_list_is_listed_and_loads(store: InMemoryTaskStore):
+    garden = TaskList('garden', 'Garden')
+
+    store.add_list(garden)
+
+    assert asyncio.run(store.lists()) == (CHORES, ERRANDS, garden)
+    assert _load(store, garden.id).tasks == ()
+
+
+def test_a_renamed_list_keeps_its_id_and_tasks(store: InMemoryTaskStore):
+    stored = store.put(_task('a'))
+
+    store.rename_list(CHORES.id, 'Housework')
+
+    assert asyncio.run(store.lists()) == (TaskList(CHORES.id, 'Housework'), ERRANDS)
+    assert _load(store).tasks == (stored,)
+
+
+def test_a_removed_list_is_unknown(store: InMemoryTaskStore):
+    token = _load(store).token
+
+    store.remove_list(CHORES.id)
+
+    assert asyncio.run(store.lists()) == (ERRANDS,)
+    for call in (store.load(CHORES.id), store.sync(CHORES.id, token)):
+        with pytest.raises(StoreError):
+            _ = asyncio.run(call)
 
 
 def test_an_unknown_list_raises(store: InMemoryTaskStore):

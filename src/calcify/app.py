@@ -1,8 +1,12 @@
 import asyncio
 import os
-from collections.abc import AsyncGenerator
-from contextlib import asynccontextmanager, closing
+import signal
+import threading
+from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
+from contextlib import asynccontextmanager, closing, contextmanager
 from pathlib import Path
+from types import FrameType
+from typing import Any
 
 from fastapi import FastAPI
 
@@ -22,21 +26,79 @@ def _config_path() -> Path:
     return Path(path)
 
 
+type _Handler = Callable[[int, FrameType | None], Any]
+
+
+@contextmanager
+def _stop_signals() -> Generator[asyncio.Event]:
+    """An event set by SIGTERM or SIGINT, which still reach the handler that was there before, as uvicorn's.
+
+    Never set outside the main thread, where Python allows no handlers.
+    """
+    stopping = asyncio.Event()
+    if threading.current_thread() is not threading.main_thread():
+        yield stopping
+        return
+    loop = asyncio.get_running_loop()
+
+    def noting(previous: _Handler) -> _Handler:
+        def handle(signum: int, frame: FrameType | None):
+            # A handler may interrupt any code, so the event is left to the loop to set.
+            _ = loop.call_soon_threadsafe(stopping.set)
+            previous(signum, frame)
+
+        return handle
+
+    replaced: dict[signal.Signals, _Handler] = {}
+    try:
+        for signum in (signal.SIGTERM, signal.SIGINT):
+            previous = signal.getsignal(signum)
+            # A signal left to its default or ignored is not wrapped, so that it keeps that effect.
+            if callable(previous):
+                replaced[signum] = previous
+                _ = signal.signal(signum, noting(previous))
+        yield stopping
+    finally:
+        for signum, previous in replaced.items():
+            _ = signal.signal(signum, previous)
+
+
+class StoppedError(Exception):
+    """calcify was told to stop before it had started."""
+
+
+async def _unless_stopped[T](work: Coroutine[Any, Any, T], stopping: asyncio.Event) -> T:
+    """The result of ``work``. If ``stopping`` is set first, ``work`` is cancelled and this raises ``StoppedError``."""
+    working = asyncio.create_task(work)
+    stopped = asyncio.create_task(stopping.wait())
+    try:
+        _ = await asyncio.wait((working, stopped), return_when=asyncio.FIRST_COMPLETED)
+    finally:
+        _ = stopped.cancel()
+        _ = working.cancel()
+        # It has to be over before what it uses is closed.
+        _ = await asyncio.wait([working])
+    if working.cancelled():
+        raise StoppedError('told to stop before it had started')
+    return working.result()
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Nothing is served until every list has loaded. Any failure up to then ends the process."""
-    config = load_config(_config_path())
-    with closing(Database(config.database)) as database:
-        async with open_store(config.caldav, config.timezone) as store:
-            state = await load_state(store)
-            attach(app, Context(database, config.public_url, config.oidc, feed=state))
-            polling = asyncio.create_task(Polling(config.caldav.poll_interval_seconds).run(state.sync))
-            try:
-                yield
-            finally:
-                _ = polling.cancel()
-                # Unlike `await polling`, this doesn't raise the task's CancelledError.
-                _ = await asyncio.wait([polling])
+    with _stop_signals() as stopping:
+        config = load_config(_config_path())
+        with closing(Database(config.database)) as database:
+            async with open_store(config.caldav, config.timezone) as store:
+                state = await _unless_stopped(load_state(store), stopping)
+                attach(app, Context(database, config.public_url, config.oidc, feed=state, stopping=stopping))
+                polling = asyncio.create_task(Polling(config.caldav.poll_interval_seconds).run(state.sync))
+                try:
+                    yield
+                finally:
+                    _ = polling.cancel()
+                    # Unlike `await polling`, this doesn't raise the task's CancelledError.
+                    _ = await asyncio.wait([polling])
 
 
 app = FastAPI(title='calcify', lifespan=_lifespan)

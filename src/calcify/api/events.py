@@ -38,26 +38,32 @@ type Subscribed = Annotated[tuple[SnapshotEvent, AsyncIterator[TaskChange]], Dep
 async def _stream(
     snapshot: bytes, changes: AsyncIterator[TaskChange], context: Context, token: str
 ) -> AsyncGenerator[bytes]:
-    """The snapshot, then an event for each change, until the changes or the session end."""
+    """The snapshot, then an event for each change, until the changes or the session end, or calcify stops."""
     yield snapshot
     loop = asyncio.get_running_loop()
     beat = loop.time() + context.keep_alive_seconds
-    while True:
-        # Checked here as well as by the timeout, which never fires while changes are waiting to be read.
-        if loop.time() >= beat:
-            if await run_in_threadpool(context.database.member_for_token, token) is None:
+    stopped = asyncio.ensure_future(context.stopping.wait())
+    # Kept across keep-alives until it has a result. None is the end of the changes.
+    reading = asyncio.ensure_future(anext(changes, None))
+    try:
+        while not context.stopping.is_set():
+            if loop.time() >= beat:
+                if await run_in_threadpool(context.database.member_for_token, token) is None:
+                    return
+                yield KEEP_ALIVE
+                beat = loop.time() + context.keep_alive_seconds
+            _ = await asyncio.wait((reading, stopped), timeout=beat - loop.time(), return_when=asyncio.FIRST_COMPLETED)
+            if not reading.done():
+                continue
+            change = reading.result()
+            if change is None:
                 return
-            yield KEEP_ALIVE
-            beat = loop.time() + context.keep_alive_seconds
-        try:
-            async with asyncio.timeout_at(beat):
-                change = await anext(changes)
-        except TimeoutError:
-            continue
-        except StopAsyncIteration:
-            return
-        if event := change_event(change):
-            yield encode(event)
+            reading = asyncio.ensure_future(anext(changes, None))
+            if event := change_event(change):
+                yield encode(event)
+    finally:
+        _ = stopped.cancel()
+        _ = reading.cancel()
 
 
 @router.get('/events', response_class=StreamingResponse)

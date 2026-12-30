@@ -7,11 +7,16 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from calcify.codec import decode, update
-from calcify.model.tasks import Task
+from calcify.model.duration import CalendarDuration
+from calcify.model.tasks import Alarm, Task
 
 HOUSEHOLD = ZoneInfo('America/Chicago')
 SAMPLES = Path(__file__).parent / 'samples'
 NOW = datetime(2026, 12, 29, 6, 30, tzinfo=timezone(timedelta(hours=-6)))
+
+
+def alarm_before(duration: str) -> Alarm:
+    return Alarm(CalendarDuration.parse(duration))
 
 
 def read(ics: str) -> Task:

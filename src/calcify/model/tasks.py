@@ -1,8 +1,10 @@
 """Tasks, task lists and members."""
 
 from dataclasses import dataclass
-from datetime import date, datetime, timedelta
+from datetime import date, datetime
 from enum import StrEnum
+
+from calcify.model.duration import CalendarDuration
 
 type MemberId = str
 """Stable id of a household member, e.g. ``dan``. Minted once, at first sign-in, and never changed.
@@ -55,7 +57,7 @@ class Alarm:
     VTODO.
     """
 
-    before_due: timedelta
+    before_due: CalendarDuration
 
 
 @dataclass(frozen=True, slots=True)

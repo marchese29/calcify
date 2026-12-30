@@ -1,12 +1,12 @@
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime
 from itertools import permutations
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from calcify.codec import NoTask, UnreadableTask
-from calcify.model.tasks import Alarm, Task, TaskStatus
-from tests.codec.ics import HOUSEHOLD, calendar, read, sample, vtodo
+from calcify.model.tasks import Task, TaskStatus
+from tests.codec.ics import HOUSEHOLD, alarm_before, calendar, read, sample, vtodo
 
 
 def custom_zone_vtodo(offset: str | None, tzid: str = 'Office') -> str:
@@ -57,7 +57,7 @@ def test_a_timed_reminder_is_read_with_its_alarm():
         summary='Call the dentist',
         start=due,
         due=due,
-        alarm=Alarm(timedelta(0)),
+        alarm=alarm_before('PT0S'),
     )
 
 
@@ -212,10 +212,21 @@ def test_the_first_of_a_repeated_property_wins():
         # Across the spring change: a day keeps the time of day, hours under a day are elapsed time.
         ('DTSTART:20270313T120000', 'DURATION:P1D', datetime(2027, 3, 14, 17, tzinfo=UTC)),
         ('DTSTART:20270314T013000', 'DURATION:PT1H', datetime(2027, 3, 14, 8, 30, tzinfo=UTC)),
+        # noon CDT the day before the fall change: a day is to noon CST, 24 hours to 11:00 CST
+        ('DTSTART;TZID=America/Chicago:20261031T120000', 'DURATION:P1D', datetime(2026, 11, 1, 18, tzinfo=UTC)),
+        ('DTSTART;TZID=America/Chicago:20261031T120000', 'DURATION:PT24H', datetime(2026, 11, 1, 17, tzinfo=UTC)),
+        ('DTSTART:20261205T120000Z', 'DURATION:-P1DT2H', datetime(2026, 12, 4, 10, tzinfo=UTC)),
+        ('DTSTART;VALUE=DATE:20261205', 'DURATION:-P1DT2H', date(2026, 12, 4)),
+        ('DTSTART;VALUE=DATE:20261031', 'DURATION:PT48H', date(2026, 11, 2)),
+        ('DTSTART;VALUE=DATE:20261031', 'DURATION:P1DT2H', date(2026, 11, 1)),
     ],
 )
 def test_start_plus_duration_gives_the_due(start: str, duration: str, due: date):
     assert read(vtodo(start, duration)).due == due
+
+
+def test_a_malformed_duration_beside_a_due_is_ignored():
+    assert read(vtodo('DTSTART:20261205', 'DUE:20261206', 'DURATION:soon')).due == date(2026, 12, 6)
 
 
 @pytest.mark.parametrize(
@@ -227,7 +238,7 @@ def test_start_plus_duration_gives_the_due(start: str, duration: str, due: date)
         pytest.param(calendar('BEGIN:VTODO', 'SUMMARY:x', 'END:VTODO'), id='no UID'),
         pytest.param(calendar('BEGIN:VTODO', 'UID:', 'END:VTODO'), id='empty UID'),
         pytest.param(vtodo('DUE:tomorrow'), id='unparseable DUE'),
-        pytest.param(vtodo('BEGIN:VALARM', 'TRIGGER:junk', 'END:VALARM'), id='unparseable TRIGGER'),
+        pytest.param(vtodo('DTSTART:20261205', 'DURATION:soon'), id='unparseable DURATION that gives the due'),
         pytest.param(vtodo('DUE:P1D'), id='DUE is a duration'),
         pytest.param(vtodo('DUE:20261305'), id='DUE is no day'),
         pytest.param(vtodo('DUE:2026-12-05'), id='DUE is an ISO 8601 day'),

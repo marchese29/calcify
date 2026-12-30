@@ -90,7 +90,7 @@ Contract rules in the phase plan (1.1) apply and aren't repeated.
 | Unknown `STATUS` value | As if `STATUS` were missing |
 | `COMPLETED` on a task whose `STATUS` isn't `COMPLETED` | `STATUS` decides the status; `completed` still holds the time |
 | `COMPLETED` given as a day | Midnight that day in the household timezone |
-| `DTSTART` and `DURATION`, no `DUE` | Due is start plus duration |
+| `DTSTART` and `DURATION`, no `DUE` | Due is start plus the duration as a calendar duration: days are counted on the calendar of the zone `DTSTART` is in and the time part is elapsed, so `PT24H` is 24 elapsed hours. For an all-day `DTSTART` the due date is a day, with whole days added |
 | `RRULE` | Ignored, and kept in the text |
 
 **Timezones.** Every datetime in a decoded `Task` carries a `ZoneInfo`. A
@@ -113,9 +113,10 @@ not depend on what was decoded before; S1 has a criterion for this.
 ## 5. Rules for writing
 
 - **Law.** `decode(update(ics, task))` equals `task`, for any task the codec
-  accepts whose times and alarm offsets are whole seconds and whose text uses
-  `\n` line breaks. Two times are equal when they are the same instant. The one
-  exception is an alarm that could not be read before (section 6).
+  accepts whose times are whole seconds and whose text uses `\n` line breaks.
+  Two times are equal when they are the same instant. The exceptions are about
+  alarms (section 6): one that could not be read before, and one on a due date
+  written outside the household timezone.
 - **Fields that are read together.** Some fields are decoded from more than one
   property, so replacing only the differing field's lines can change another
   field. Two rules cover this, and section 6 has the ones for alarms:
@@ -185,25 +186,45 @@ A task has at most one alarm in the model, but a VTODO can hold several.
 these hold:
 
 - its `ACTION` is `DISPLAY` or `AUDIO`
+- its `TRIGGER` is well formed
 - it isn't a location alarm (`PROXIMITY` or `X-APPLE-PROXIMITY`). Those carry a
   placeholder trigger in 1976 that would read as an alarm 50 years early
 - the task has a due date and the trigger falls at or before it
 
+**Calendar durations.** `before_due` is a `CalendarDuration`: whole calendar
+days, held apart from exact hours, minutes and seconds. `P1D` before a due time
+is the same clock time the day before in the household timezone, 23 or 25 hours
+across a clock change. `PT24H` in a `TRIGGER` is 24 elapsed hours.
+
+A trigger fires when a client that counts days nominally, as iCalendar defines
+them, would fire it: the days are counted on the calendar of the zone that the
+`DUE` (with `RELATED=END`) or `DTSTART` (otherwise) is in, then the time part is
+added as elapsed time.
+
 | Trigger | `before_due` |
 | --- | --- |
-| Duration with `RELATED=END` | The duration, negated |
-| Duration related to the start (the default) | Due minus the triggered time. Not readable without `DTSTART` |
-| Absolute time | Due minus that time |
+| Duration with `RELATED=END`, due date in the household timezone or all day | The duration, negated, as written |
+| Any other duration with `RELATED=END` | From when it fires to the due date |
+| Duration related to the start (the default) | From when it fires to the due date. Not readable without `DTSTART` |
+| Absolute time | From that time to the due date |
 
+"From a time to the due date" is the most whole days that fit, counted back
+from the due date on the household's calendar, then the rest as elapsed time.
 For an all-day date, the moment used is midnight in the household timezone.
 
 **Writing.**
 
 - A changed alarm rewrites the `TRIGGER` of the alarm that was read, as a
   duration with `RELATED=END`, and leaves that `VALARM`'s other lines alone.
+- The duration written is `before_due`, negated, if a client counting it from
+  the `DUE` line fires when calcify does. Otherwise, as for a `DUE` in UTC when
+  the days span a household clock change, it is written as elapsed time only
+  (`-PT25H`). Such an alarm reads back by the "from a time to the due date"
+  rule, so one given as `PT24H` reads back as `P1D`.
 - When `due` or `start` moves and the task's alarm stays, the trigger is
   rewritten only if it would no longer mean the same `before_due`. An absolute
-  trigger needs this; one with `RELATED=END` doesn't.
+  trigger needs this. One with `RELATED=END` needs it only when the due date
+  moves to or from a zone that counts its days differently.
 - A new alarm is appended as a `DISPLAY` alarm with a `DESCRIPTION`.
 - Clearing the alarm removes every readable `VALARM`; otherwise the next one
   would take its place.

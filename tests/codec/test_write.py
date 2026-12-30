@@ -6,8 +6,21 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from calcify.codec import UnreadableTask, UnwritableTask, create
-from calcify.model.tasks import Alarm, Task, TaskStatus
-from tests.codec.ics import HOUSEHOLD, NOW, SAMPLES, calendar, change, lines, named, read, sample, save, vtodo
+from calcify.model.tasks import Task, TaskStatus
+from tests.codec.ics import (
+    HOUSEHOLD,
+    NOW,
+    SAMPLES,
+    alarm_before,
+    calendar,
+    change,
+    lines,
+    named,
+    read,
+    sample,
+    save,
+    vtodo,
+)
 
 STAMP = '20261229T123000Z'
 BERLIN = ZoneInfo('Europe/Berlin')
@@ -304,8 +317,8 @@ UNWRITABLE: list[dict[str, Any]] = [
     {'start': TIME, 'due': DAY},
     {'start': DAY, 'due': DAY - timedelta(days=1)},
     {'start': SECOND_PASS.astimezone(HOUSEHOLD), 'due': FIRST_PASS.astimezone(HOUSEHOLD)},
-    {'alarm': Alarm(timedelta(hours=1))},
-    {'due': DAY, 'alarm': Alarm(timedelta(seconds=-1))},
+    {'alarm': alarm_before('PT1H')},
+    {'due': DAY, 'alarm': alarm_before('-PT1S')},
 ]
 
 
@@ -362,7 +375,7 @@ FULL = Task(
     completed=datetime(2026, 12, 5, 17, tzinfo=UTC),
     priority=5,
     categories=('home', 'garden'),
-    alarm=Alarm(timedelta(hours=1)),
+    alarm=alarm_before('PT1H'),
     template_id='water',
     prev_uid='earlier',
     assignee='dan',

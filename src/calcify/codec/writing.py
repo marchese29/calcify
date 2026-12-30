@@ -6,10 +6,10 @@ from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from zoneinfo import ZoneInfo
 
-from icalendar import Timezone, vDuration
+from icalendar import Timezone
 
 from calcify.codec.lines import edit, join, scan, split
-from calcify.codec.reading import Trigger, read, read_status, read_text, readable_alarms
+from calcify.codec.reading import Reading, read, read_status, read_text, readable_alarms
 from calcify.codec.times import (
     ZonedTime,
     as_read,
@@ -20,7 +20,8 @@ from calcify.codec.times import (
     write_time,
     write_utc,
 )
-from calcify.model.tasks import Alarm, DueDate, Task
+from calcify.model.duration import CalendarDuration
+from calcify.model.tasks import DueDate, Task
 
 _PRODID = '-//calcify//calcify//EN'
 
@@ -74,7 +75,7 @@ def update(ics: str, task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
     stamp = write_utc(now)
     others |= {'DTSTAMP': f'DTSTAMP{stamp}', 'LAST-MODIFIED': f'LAST-MODIFIED{stamp}'}
 
-    alarms, new_alarm = _alarm_edits(old, task, reading.triggers, changed, timezone)
+    alarms, new_alarm = _alarm_edits(reading, task, written, timezone)
 
     rewritten = [value for field, value in properties.items() if field in written]
     lines = others | {value.name: value.line for value in rewritten}
@@ -98,40 +99,54 @@ def create(task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
     ]
     lines = {'UID': f'UID:{_escape(task.uid)}', 'DTSTAMP': f'DTSTAMP{write_utc(now)}'}
     lines |= {value.name: value.line for value in properties.values()}
-    new_alarm = [] if task.alarm is None else _valarm(task.alarm)
+    due = as_read(task.due, timezone)
+    new_alarm = []
+    if task.alarm is not None and due is not None:  # `_check` refuses an alarm without a due date
+        new_alarm = _valarm(task.alarm.before_due, due, timezone)
     vtimezones = _vtimezones(properties.values(), properties.values(), {})
     return edit(scan(join(skeleton)), lines, vtimezones, alarms={}, new_alarm=new_alarm)
 
 
 def _alarm_edits(
-    old: Task, task: Task, triggers: Mapping[int, Trigger], changed: Set[str], timezone: ZoneInfo
+    reading: Reading, task: Task, written: Set[str], timezone: ZoneInfo
 ) -> tuple[Mapping[int, str | None], Sequence[str]]:
     """The edits to the ``VALARM``s there are, as ``lines.edit`` takes them, and the lines of one to add.
 
-    A ``VALARM`` that wasn't readable is left alone.
+    ``written`` names the fields being written. A ``VALARM`` that wasn't readable is left alone.
     """
-    if not changed & {'alarm', 'due', 'start'}:
+    if not written & {'alarm', 'due', 'start'}:
         return {}, []
-    readable = readable_alarms(triggers, old.due, old.start, timezone)
-    if task.alarm is None:
-        return (dict.fromkeys(readable) if 'alarm' in changed else {}), []
+    triggers = reading.triggers
+    readable = readable_alarms(triggers, reading.due, reading.start, timezone)
+    # nominal days depend on the zone each date is in once written
+    due = as_read(task.due, timezone) if 'due' in written else reading.due
+    start = as_read(task.start, timezone) if 'start' in written else reading.start
+    if task.alarm is None or due is None:  # `_check` refuses an alarm without a due date
+        return (dict.fromkeys(readable) if 'alarm' in written else {}), []
     first = next(iter(readable), None)
     if first is None:
-        return {}, _valarm(task.alarm)
-    trigger = triggers[first]
-    # nominal days depend on the zone the start is in once written
-    start = as_read(task.start, timezone) if 'start' in changed else old.start
-    if 'alarm' not in changed and trigger.before_due(task.due, start, timezone) == task.alarm.before_due:
+        return {}, _valarm(task.alarm.before_due, due, timezone)
+    if 'alarm' not in written and triggers[first].before_due(due, start, timezone) == task.alarm.before_due:
         return {}, []
-    return {first: _trigger_line(task.alarm)}, []
+    return {first: _trigger_line(task.alarm.before_due, due, timezone)}, []
 
 
-def _trigger_line(alarm: Alarm) -> str:
-    return f'TRIGGER;RELATED=END:{vDuration(-alarm.before_due).to_ical().decode()}'
+def _trigger_line(before_due: CalendarDuration, due: DueDate, timezone: ZoneInfo) -> str:
+    """A ``RELATED=END`` trigger that fires ``before_due`` before ``due`` in a client counting from the ``DUE`` line.
+
+    ``due`` is in the zone that line is written in: the client counts days on its calendar, calcify on the household's.
+    """
+    due_at = at_midnight(due, timezone)
+    fires = (-before_due).after(due_at.astimezone(timezone))
+    offset = -before_due
+    if offset.after(due_at) != fires:  # elapsed time means the same on every calendar
+        offset = CalendarDuration(seconds=(fires - due_at.astimezone(UTC)) // timedelta(seconds=1))
+    return f'TRIGGER;RELATED=END:{offset}'
 
 
-def _valarm(alarm: Alarm) -> list[str]:
-    return ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Reminder', _trigger_line(alarm), 'END:VALARM']
+def _valarm(before_due: CalendarDuration, due: DueDate, timezone: ZoneInfo) -> list[str]:
+    trigger = _trigger_line(before_due, due, timezone)
+    return ['BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Reminder', trigger, 'END:VALARM']
 
 
 def _vtimezones(
@@ -212,8 +227,12 @@ def _check(task: Task, fields: Set[str], timezone: ZoneInfo) -> None:
     if fields & {'alarm', 'due'} and task.alarm is not None:
         if task.due is None:
             raise UnwritableTask('an alarm on a task with no due date')
-        if task.alarm.before_due < timedelta(0):
+        if task.alarm.before_due.is_negative:
             raise UnwritableTask(f'an alarm after the due date: {task.alarm.before_due}')
+        try:
+            (-task.alarm.before_due).after(at_midnight(task.due, timezone))
+        except OverflowError as error:
+            raise UnwritableTask(f'an alarm too long before the due date: {task.alarm.before_due}') from error
     if 'priority' in fields and not 0 <= task.priority <= 9:
         raise UnwritableTask(f'priority {task.priority} is not between 0 and 9')
     if fields & {'due', 'start'} and task.due is not None and task.start is not None:

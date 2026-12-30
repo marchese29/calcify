@@ -30,7 +30,10 @@ class ZonedTime:
 
 
 def read_time(value: str, tzid: str | None, vtimezones: Mapping[str, Timezone], timezone: ZoneInfo) -> DueDate:
-    """A day, or an aware datetime in a ``ZoneInfo``. ``timezone`` is the household's."""
+    """A day, or an aware datetime in the zone the line names, the object's own VTIMEZONE included.
+
+    A floating time and an unknown TZID are read in ``timezone``, the household's.
+    """
     if not _WRITTEN_FORM.fullmatch(value):
         raise ValueError(f'not an iCalendar date or time: {value!r}')
     if len(value) == len('YYYYMMDD'):
@@ -43,8 +46,15 @@ def read_time(value: str, tzid: str | None, vtimezones: Mapping[str, Timezone], 
     if (named := _named_zone(tzid)) is not None:
         return parsed.replace(tzinfo=named)
     if tzid in vtimezones:
-        return parsed.replace(tzinfo=_custom_zone(vtimezones[tzid])).astimezone(timezone)
+        return parsed.replace(tzinfo=_custom_zone(vtimezones[tzid]))
     return parsed.replace(tzinfo=timezone)
+
+
+def in_zoneinfo(value: DueDate, timezone: ZoneInfo) -> DueDate:
+    """``value`` as a ``Task`` holds it: a time in the object's own VTIMEZONE moves to ``timezone``, the household's."""
+    if isinstance(value, datetime) and not isinstance(value.tzinfo, ZoneInfo):
+        return value.astimezone(timezone)
+    return value
 
 
 # icalendar annotates these two returns in a way the type checker can't resolve

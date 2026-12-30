@@ -4,15 +4,36 @@ These are wire shapes only. They mirror the design doc's data model (sections 4 
 own domain objects live in ``calcify.model`` and are converted at the API boundary.
 """
 
-from datetime import date, timedelta
+from datetime import date
 from typing import Annotated, Literal
 
 from pydantic import AwareDatetime, BaseModel, ConfigDict, Field
+from pydantic import PlainSerializer, PlainValidator, WithJsonSchema
 
+from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import ETag, ListId, MemberId, TaskRemovedReason, TaskStatus, TaskUid, TemplateId
+
+
+def _duration(value: object) -> CalendarDuration:
+    match value:
+        case CalendarDuration():  # from a model object
+            return value
+        case str():
+            return CalendarDuration.parse(value)
+        case _:
+            raise ValueError('not an ISO 8601 duration string')
+
 
 type DueDate = AwareDatetime | date
 """A day by default. A time is optional and always carries a timezone."""
+
+type Duration = Annotated[
+    CalendarDuration,
+    PlainValidator(_duration),
+    PlainSerializer(str),
+    WithJsonSchema({'type': 'string', 'format': 'duration'}),
+]
+"""An ISO 8601 duration string such as ``P1DT2H``: the days are calendar days and the time is exact."""
 
 type Priority = Annotated[int, Field(ge=0, le=9)]
 """iCalendar ``PRIORITY``: 0 is undefined, 1 is highest, 9 is lowest."""
@@ -43,7 +64,7 @@ class TaskList(Schema):
 class Alarm(Schema):
     """A ``VALARM``: when phones notify, relative to the task's due date."""
 
-    before_due: timedelta = timedelta(0)
+    before_due: Duration = Field(default='PT0S', validate_default=True)
 
 
 class Task(Schema):
@@ -134,7 +155,7 @@ class AfterCompletionSchedule(Schema):
     """Due a fixed duration after the previous instance was completed, e.g. water plants 4 days after last done."""
 
     kind: Literal['after_completion'] = 'after_completion'
-    interval: timedelta
+    interval: Duration
 
 
 class NoSchedule(Schema):
@@ -177,7 +198,7 @@ class OffsetDue(Schema):
     """Due a fixed offset after the trigger, e.g. 4 hours."""
 
     kind: Literal['offset'] = 'offset'
-    offset: timedelta
+    offset: Duration
 
 
 type DueRule = Annotated[ScheduleDue | OffsetDue, Field(discriminator='kind')]

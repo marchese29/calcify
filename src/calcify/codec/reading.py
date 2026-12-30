@@ -6,17 +6,18 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, override
 from zoneinfo import ZoneInfo
 
-from icalendar import Component, Timezone, vDuration, vUnknown
+from icalendar import Component, Timezone, vUnknown
 from icalendar.cal.component_factory import ComponentFactory
 from icalendar.parser import Contentline, Parameters
 from icalendar.parser.ical.component import ComponentIcalParser
 from icalendar.prop import VPROPERTY
 
-from calcify.codec.times import at_midnight, read_time
+from calcify.codec.times import at_midnight, in_zoneinfo, read_time
+from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import Alarm, DueDate, ETag, ListId, Task, TaskStatus
 
 _AS_WRITTEN = {
-    'VTODO': ('DUE', 'DTSTART', 'COMPLETED', 'X-CALCIFY-TEMPLATE', 'X-CALCIFY-PREV', 'X-CALCIFY-ASSIGNEE'),
+    'VTODO': ('DUE', 'DTSTART', 'DURATION', 'COMPLETED', 'X-CALCIFY-TEMPLATE', 'X-CALCIFY-PREV', 'X-CALCIFY-ASSIGNEE'),
     'VALARM': ('TRIGGER',),
 }
 
@@ -33,24 +34,36 @@ class NoTask(UnreadableTask):
 class Trigger:
     """When a ``VALARM`` that notifies goes off."""
 
-    at: timedelta | datetime
+    at: CalendarDuration | datetime
     """A duration from the start or the due date, or an absolute time."""
     related_end: bool
 
-    def before_due(self, due: DueDate | None, start: DueDate | None, timezone: ZoneInfo) -> timedelta | None:
-        """How long before ``due`` this goes off, or ``None`` if that can't be said of a task with these dates."""
+    def before_due(self, due: DueDate | None, start: DueDate | None, timezone: ZoneInfo) -> CalendarDuration | None:
+        """How long before ``due`` this goes off, or ``None`` if that can't be said of a task with these dates.
+
+        ``due`` and ``start`` are in the zones their lines are written in. It goes off when a client counting days
+        in those zones has it go off, and the length is counted on the household's calendar, in ``timezone``.
+        """
         if due is None:
             return None
-        due_at = at_midnight(due, timezone).astimezone(UTC)
-        if isinstance(self.at, datetime):
-            before = due_at - self.at.astimezone(UTC)
-        elif self.related_end:
-            before = -self.at
-        elif start is None:
+        due_at = at_midnight(due, timezone)
+        try:
+            if isinstance(self.at, datetime):
+                fires = self.at.astimezone(UTC)
+            elif self.related_end:
+                fires = self.at.after(due_at)
+            elif start is None:
+                return None
+            else:
+                fires = self.at.after(at_midnight(start, timezone))
+            if fires > due_at.astimezone(UTC):
+                return None
+            # already counted on the household's calendar, so kept as written: `PT25H` stays 25 hours
+            if isinstance(self.at, CalendarDuration) and self.related_end and due_at.tzinfo == timezone:
+                return -self.at
+            return CalendarDuration.between(fires, due_at.astimezone(timezone))
+        except OverflowError:  # a time or a count of days leaves the years there are
             return None
-        else:
-            before = due_at - _later(at_midnight(start, timezone), self.at).astimezone(UTC)
-        return before if before >= timedelta(0) else None
 
 
 class _Parser(ComponentIcalParser):
@@ -98,6 +111,10 @@ class Reading:
     todo: Component
     """The VTODO the task was read from."""
     task: Task
+    due: DueDate | None
+    """The task's, in the zone it is written in: the object's own VTIMEZONE is not moved to the household's."""
+    start: DueDate | None
+    """As ``due``."""
     triggers: Mapping[int, Trigger]
     """Those of the ``VALARM``s that notify at a time, each by its index among the VTODO's ``VALARM``s."""
     vtimezones: Mapping[str, Timezone]
@@ -121,7 +138,7 @@ def task_vtodo(todos: Sequence[Container[str]]) -> int:
 
 def readable_alarms(
     triggers: Mapping[int, Trigger], due: DueDate | None, start: DueDate | None, timezone: ZoneInfo
-) -> Mapping[int, timedelta]:
+) -> Mapping[int, CalendarDuration]:
     """The ``before_due`` of each readable ``VALARM``, by its index, in order. The first is the task's alarm."""
     return {
         index: before
@@ -148,14 +165,18 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
     vtimezones = {str(child['TZID']): child for child in children if isinstance(child, Timezone)}
 
     def when(name: str) -> DueDate | None:
+        """A property's time, in the zone it is written in."""
         value = _first(todo, name)
         return None if value is None else read_time(str(value), value.params.get('TZID'), vtimezones, timezone)
 
+    def held(value: DueDate | None) -> DueDate | None:
+        return None if value is None else in_zoneinfo(value, timezone)
+
     start = when('DTSTART')
     due = when('DUE')
-    duration = _first(todo, 'DURATION')
+    duration = read_text(todo, 'DURATION')
     if due is None and start is not None and duration is not None:
-        due = _later(start, duration.dt)
+        due = _end(start, CalendarDuration.parse(duration))
     valarms = (child for child in todo.subcomponents if child.name == 'VALARM')
     triggers = {
         index: trigger
@@ -163,7 +184,7 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
         if (trigger := _trigger(valarm, vtimezones, timezone)) is not None
     }
     alarm = next(iter(readable_alarms(triggers, due, start, timezone).values()), None)
-    completed_at = when('COMPLETED')
+    completed_at = held(when('COMPLETED'))
     completed = None if completed_at is None else at_midnight(completed_at, timezone)
     priority = int(_first(todo, 'PRIORITY') or 0)
 
@@ -173,8 +194,8 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
         etag=etag,
         summary=read_text(todo, 'SUMMARY') or '',
         description=read_text(todo, 'DESCRIPTION'),
-        due=due,
-        start=start,
+        due=held(due),
+        start=held(start),
         status=read_status(read_text(todo, 'STATUS'), completed),
         completed=completed,
         priority=priority if 0 <= priority <= 9 else 0,
@@ -184,20 +205,26 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
         prev_uid=read_text(todo, 'X-CALCIFY-PREV') or None,
         assignee=read_text(todo, 'X-CALCIFY-ASSIGNEE') or None,
     )
-    return Reading(todo, task, triggers, vtimezones)
+    return Reading(todo, task, due, start, triggers, vtimezones)
 
 
 def _trigger(valarm: Component, vtimezones: Mapping[str, Timezone], timezone: ZoneInfo) -> Trigger | None:
-    """``None`` for a ``VALARM`` that is no notification at a time: another action, a location alarm or no trigger."""
+    """``None`` for a ``VALARM`` that is no notification at a time.
+
+    That is one with another action, a location alarm, or one with no trigger or a malformed one.
+    """
     written = _first(valarm, 'TRIGGER')
     if written is None:
         return None
     value = str(written)
-    at = (
-        vDuration.from_ical(value)  # pyright: ignore[reportUnknownMemberType]  # its argument is unannotated
-        if 'P' in value
-        else at_midnight(read_time(value, written.params.get('TZID'), vtimezones, timezone), timezone)
-    )
+    try:
+        at = (
+            CalendarDuration.parse(value)
+            if 'P' in value
+            else at_midnight(read_time(value, written.params.get('TZID'), vtimezones, timezone), timezone)
+        )
+    except ValueError:
+        return None
     if (read_text(valarm, 'ACTION') or '').upper() not in ('DISPLAY', 'AUDIO'):
         return None
     # a location alarm's trigger is a placeholder
@@ -224,14 +251,12 @@ def read_text(todo: Component, name: str) -> str | None:
     return None if value is None else str(value)
 
 
-def _later[T: DueDate](start: T, duration: timedelta) -> T:
-    """``start`` plus a duration: whole days, even written ``PT24H``, keep the time of day; the rest is elapsed."""
-    sign = -1 if duration < timedelta(0) else 1
-    size = abs(duration)
-    later = start + sign * timedelta(days=size.days)
-    if not isinstance(later, datetime):
-        return later
-    return (later.astimezone(UTC) + sign * timedelta(seconds=size.seconds)).astimezone(later.tzinfo)
+def _end(start: DueDate, duration: CalendarDuration) -> DueDate:
+    """``start`` plus ``duration``, in the zone of ``start``. A day takes only the whole days of it."""
+    if isinstance(start, datetime):
+        return duration.after(start).astimezone(start.tzinfo)
+    # towards zero, so a remainder under a day is dropped whichever the sign
+    return start + timedelta(days=duration.days + int(duration.seconds / 86400))
 
 
 def read_status(status: str | None, completed: datetime | None) -> TaskStatus:

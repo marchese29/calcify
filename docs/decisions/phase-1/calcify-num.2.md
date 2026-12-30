@@ -14,11 +14,6 @@ Epic: `calcify-num.2`. This file ranks below the design, the phase plan and the
   the cache on every parse. The cost is a dependency on the parser's template
   methods and its `_stack`, bounded by the `<8` pin on `icalendar` and the lock
   file. (decided by triage, 2026-12-29)
-- Whole days in a `DURATION` are nominal however they are written: `PT24H` adds
-  one calendar day and keeps the time of day, the same as `P1D`. `icalendar`
-  hands over a `timedelta`, which cannot tell the two apart, and the difference
-  only shows for a duration of 24 hours or more, written in hours, that crosses
-  a clock change. (decided by triage, 2026-12-29)
 - `update` reads the text twice: `icalendar` parses it for the comparison, and
   `lines.scan` finds the line positions. Epic plan section 3 requires editing
   the original lines, and the parsed component keeps no positions. `update`
@@ -67,24 +62,6 @@ Epic: `calcify-num.2`. This file ranks below the design, the phase plan and the
   what an API caller sees, so it needs a rule in the epic plan. Nothing calls
   `update` or `create` before E2.1 in phase 2, which is where the rule is
   needed by. (decided by triage, 2026-12-29)
-- Whole days in a `TRIGGER` with `RELATED=END` have no rule. Epic plan section
-  6 says "the duration, negated", so the codec reads `-P1D` as 24 elapsed
-  hours and writes `before_due` through `vDuration`, which splits it into days
-  and hours. iCalendar counts a duration's days as calendar days, and the
-  codec already reads them that way in `DURATION` and in a start-relative
-  trigger. The two differ when the offset is a day or more and spans a clock
-  change. Checked: `DTSTART` and `DUE` at 2026-11-01 12:00 America/Chicago
-  with `TRIGGER:-P1D` read as 25 hours; clearing the start writes
-  `TRIGGER;RELATED=END:-P1DT1H`, which calcify reads back as 25 hours and a
-  client counting calendar days fires at 11:00 on 31 October, an hour early.
-  The round-trip tests can't show it, because calcify reads its own output
-  consistently. The choice is between `before_due` as elapsed time, written in
-  hours only (`-PT25H`), and as calendar days, with `RELATED=END` read the way
-  a start-relative trigger is. Either changes what is stored or shown, so it
-  needs a rule in epic plan section 6 before any code. Nothing calls `update`
-  or `create` before E2.1 in phase 2, which is where the rule is needed by;
-  the check that Reminders honors `RELATED=END` (E0.2, `calcify-3xr.2`) is the
-  evidence to decide on. (decided by triage, 2026-12-29)
 
 ## Rework agreed
 
@@ -119,16 +96,38 @@ Epic: `calcify-num.2`. This file ranks below the design, the phase plan and the
 - Helpers that more than one codec test module uses live in
   `tests/codec/ics.py`. No test module imports from another test module.
   (decided by triage, 2026-12-29)
+- Alarm arithmetic uses `DUE` and `DTSTART` in the zone their line is written
+  in, the object's own `VTIMEZONE` included, as epic plan section 6 requires.
+  The model `Task` still holds a custom-zone time in the household timezone
+  (section 4), so the reading keeps the times as written beside the task, and
+  both `Trigger.before_due` and the trigger that `update` writes count days
+  from those. The zone is never inferred from the task's converted time.
+  (decided by triage, 2026-12-29)
+- Whether an alarm is readable, and its `before_due`, is decided in one place
+  that turns any out-of-range result into "not readable". A trigger whose time
+  or arithmetic leaves the years 1 to 9999, such as
+  `TRIGGER;VALUE=DATE-TIME:00010101T000000Z`, makes that `VALARM` unreadable
+  and never the task. (decided by triage, 2026-12-29)
+- `DURATION` is kept as written by the parser and read as a `CalendarDuration`,
+  the same as `TRIGGER`: days are counted on the calendar of the zone `DTSTART`
+  is written in, and the time part is elapsed, so `PT24H` is 24 elapsed hours
+  and `P1D` keeps the time of day. One implementation,
+  `CalendarDuration.after`, does this for both properties. For an all-day
+  `DTSTART` the due date is a day: whole days of the duration are added and a
+  remainder under a day is dropped. (decided by triage, 2026-12-29)
+- A wire `Duration` field states its default as the ISO 8601 string (`"PT0S"`)
+  in both the request and the response JSON schema, never as the model
+  object's fields. (decided by triage, 2026-12-29)
 
 ## Review-pass rules
 
 - A test that decoding does not depend on earlier decodes uses TZIDs that
   resolve as named zones as well as ones that don't: at least a vendor-prefixed
   TZID with and without its leading slash. (decided by triage, 2026-12-29)
-- A property the codec reads through a type-specific attribute is tested with
-  an explicit `VALUE` parameter as well as the bare form, because `icalendar`
-  picks the value class from `VALUE`. In `decode` these are `CATEGORIES`
-  (`.cats`) and `DURATION` (`.dt`). (decided by triage, 2026-12-29)
+- A property is tested with an explicit `VALUE` parameter as well as the bare
+  form when `icalendar` would pick its value class from `VALUE`. In `decode`
+  these are `CATEGORIES` (read through `.cats`) and `DURATION`
+  (`VALUE=DURATION`). (decided by triage, 2026-12-29)
 - A test that changes a field through `update` asserts that the saved text
   decodes to the given task, as well as any line it checks. (decided by triage,
   2026-12-29)
@@ -138,3 +137,12 @@ Epic: `calcify-num.2`. This file ranks below the design, the phase plan and the
 - Codec tests load a sample only through `sample()` in `tests/codec/ics.py`,
   which replaces the `{U+2028}` placeholder with the character. No test does
   the replacement itself. (decided by triage, 2026-12-29)
+- Alarm tests across a clock change cover a `DUE` and a `DTSTART` written in
+  the object's own `VTIMEZONE` (a fixed offset that differs from the
+  household's), as well as household, UTC and named-zone dates. They check the
+  instant a client counting days in that zone fires at, for reading and for a
+  rewritten trigger; a round trip through calcify alone cannot show a
+  mismatch. (decided by triage, 2026-12-29)
+- A wire shape with a default has a test on its validation-mode JSON schema
+  when the field's Python type differs from its wire type. (decided by triage,
+  2026-12-29)

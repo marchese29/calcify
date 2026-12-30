@@ -29,7 +29,8 @@ the api converts model objects to them (E1.7).
 | `MemberId`, `ListId`, `TaskUid`, `TemplateId`, `ETag` | The `str` aliases now in `api/schemas.py`, moved here |
 | `DueDate` | `date` or timezone-aware `datetime`. No model object ever holds a naive datetime. Separate from the wire `DueDate`, which stays in `api/schemas.py` (1.5) |
 | `TaskStatus` | The existing enum, moved here: `NEEDS-ACTION`, `COMPLETED`, `CANCELLED` |
-| `Alarm` | `before_due: timedelta` |
+| `CalendarDuration` | `days: int`, `seconds: int`: whole calendar days, held apart from elapsed time. One sign for both. In `calcify.model.duration` |
+| `Alarm` | `before_due: CalendarDuration` |
 | `Task` | The same field names and meanings as the wire `Task` in `api/schemas.py`, with `categories` as a tuple. Property `is_open` is true when the status is `NEEDS-ACTION` |
 | `TaskList` | `id: ListId`, `name: str` |
 | `Member` | `id: MemberId`, `name: str` |
@@ -218,6 +219,14 @@ shape: it can't use Pydantic, so the API would start accepting times without a
 timezone, and the OpenAPI schema would not show the difference. A test pins
 this: a `PATCH` with `"due": "2026-12-31T09:00:00"` returns 422. The time must
 not be midnight, which Pydantic reads as a plain date.
+
+One wire rule applies to these shapes:
+
+- A length of time that describes calendar behavior (`Alarm.before_due`,
+  `AfterCompletionSchedule.interval`, `OffsetDue.offset`) is a
+  `CalendarDuration`, sent as an ISO 8601 duration string such as `P1DT2H`.
+  Days (and weeks) are calendar days and the time part is exact. Years, months
+  and fractions are rejected.
 
 ## 2. Phase test
 

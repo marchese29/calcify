@@ -17,6 +17,7 @@ from calcify.api.wire import (
     wire_task,
 )
 from calcify.model.changes import TaskAdded, TaskChange, TaskDeleted, TaskUpdated
+from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import Alarm, Member, Task, TaskList, TaskRemovedReason, TaskStatus
 
 UTC_MINUS_5 = timezone(timedelta(hours=-5))
@@ -34,7 +35,7 @@ FULL = Task(
     completed=datetime(2027, 1, 6, 8, 30, tzinfo=UTC_MINUS_5),
     priority=5,
     categories=('outside', 'weekly'),
-    alarm=Alarm(timedelta(hours=4)),
+    alarm=Alarm(CalendarDuration(days=1, seconds=4 * 3600)),
     template_id='bins',
     prev_uid='abc-122',
     assignee='dan',
@@ -59,7 +60,7 @@ def test_a_task_with_every_field_set_keeps_its_values():
         'completed': '2027-01-06T08:30:00-05:00',
         'priority': 5,
         'categories': ['outside', 'weekly'],
-        'alarm': {'before_due': 'PT4H'},
+        'alarm': {'before_due': 'P1DT4H'},
         'template_id': 'bins',
         'prev_uid': 'abc-122',
         'assignee': 'dan',

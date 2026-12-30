@@ -98,7 +98,7 @@ def snapshot_event(members: Sequence[Member], lists: Sequence[TaskList], open_ta
 
 
 def change_event(change: Change) -> Event | None:
-    """The event for a change, or ``None`` for a list change or when the set of open tasks is as it was."""
+    """The event for a change, or ``None`` for a task change that leaves the set of open tasks as it was."""
     match change:
         case TaskAdded(task):
             return TaskUpsertedEvent(wire_task(task)) if task.is_open else None
@@ -114,8 +114,10 @@ def change_event(change: Change) -> Event | None:
                     assert_never(after.status)
         case TaskDeleted(task):
             return _removed(task, TaskRemovedReason.DELETED) if task.is_open else None
-        case ListAdded() | ListUpdated() | ListRemoved():
-            return None
+        case ListAdded(task_list) | ListUpdated(after=task_list):
+            return ListUpsertedEvent(wire_list(task_list))
+        case ListRemoved(task_list):
+            return ListRemovedEvent(wire_list(task_list))
         case _:
             assert_never(change)
 

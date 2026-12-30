@@ -200,15 +200,18 @@ def test_a_member_or_list_event_has_its_name_and_data(event: Event, name: str, d
 
 
 @pytest.mark.parametrize(
-    'change',
+    ('change', 'event'),
     [
-        ListAdded(TaskList('home', 'Home')),
-        ListUpdated(TaskList('home', 'Home'), TaskList('home', 'House')),
-        ListRemoved(TaskList('home', 'Home')),
+        (ListAdded(TaskList('home', 'Home')), ListUpsertedEvent(wire_list(TaskList('home', 'Home')))),
+        (
+            ListUpdated(TaskList('home', 'Home'), TaskList('home', 'House')),
+            ListUpsertedEvent(wire_list(TaskList('home', 'House'))),
+        ),
+        (ListRemoved(TaskList('home', 'Home')), ListRemovedEvent(wire_list(TaskList('home', 'Home')))),
     ],
 )
-def test_a_list_change_gives_no_event_yet(change: ListChange):
-    assert change_event(change) is None
+def test_each_list_change_gives_its_event(change: ListChange, event: Event):
+    assert change_event(change) == event
 
 
 def test_line_breaks_in_text_stay_inside_the_one_data_line():

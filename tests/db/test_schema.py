@@ -90,13 +90,13 @@ def test_threads_opening_one_new_file_apply_each_step_once(tmp_path: Path):
     assert _query(path, 'SELECT name FROM things', steps) == [('mop',)]
 
 
-def test_removing_a_member_removes_its_sessions(tmp_path: Path):
+def test_deleting_a_member_row_deletes_its_sessions(tmp_path: Path):
     path = tmp_path / 'calcify.db'
     with closing(Database(path)) as database:
         _ = database.sign_in(Identity('one', 'Dan'))
-        kept = database.sign_in(Identity('two', 'Sam'))
+        kept = database.sign_in(Identity('two', 'Sam')).token
 
-        # There is no operation that removes a member yet.
+        # Database.remove_member keeps the row, so only SQL deletes one.
         with closing(open_database(path)) as connection:
             _ = connection.execute("DELETE FROM members WHERE sub = 'one'")
             sessions = connection.execute('SELECT member_id FROM sessions').fetchall()

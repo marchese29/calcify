@@ -128,7 +128,7 @@ def eventually(condition: Callable[[], bool]):
 def sign_in(settings: Settings) -> str:
     """Signs a member in straight into the database of a running calcify."""
     with closing(Database(settings.database)) as database:
-        return database.sign_in(Identity('sub-1', 'Dan'))
+        return database.sign_in(Identity('sub-1', 'Dan')).token
 
 
 def snapshot_uids(settings: Settings, token: str) -> set[str]:

@@ -5,6 +5,7 @@ from dataclasses import dataclass, field
 
 from fastapi import FastAPI, Request
 
+from calcify.api.membership import Membership
 from calcify.db import Database
 from calcify.model.config import OidcConfig
 from calcify.model.ports import TaskFeed
@@ -18,6 +19,8 @@ class Context:
     oidc: OidcConfig
     feed: TaskFeed
     """The local copy."""
+    membership: Membership
+    """Changes the members of ``database``."""
     keep_alive_seconds: float = 20
     """How often an event stream sends a comment and checks its session."""
     stopping: asyncio.Event = field(default_factory=asyncio.Event)

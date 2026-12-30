@@ -32,4 +32,28 @@ the epic plan.
 
 ## Rework agreed
 
+- Discovery starts from the client's own URL (`str(client.url)`), which
+  python-caldav has stripped of any user and password, and not from
+  `config.url`. A `caldav.url` written as `http://user:password@host/` would
+  otherwise put the password in the request URL, and from there in the
+  exceptions chained to a `StoreError`. A test formats the traceback of a
+  `StoreError` for such a URL and finds no password in it. (decided by triage,
+  2026-12-29)
+- A principal or home href that `urljoin` can't parse is a `StoreError` with
+  the `ValueError` chained, like any other unusable answer. Callers handle
+  only `StoreError`. (decided by triage, 2026-12-29)
+- Every rule of the request function that epic plan section 4 states has a
+  scripted test that fails without it. For S2 that added a well-formed page
+  that isn't a multistatus with status 207, and a redirected discovery request
+  whose relative href resolves against the redirect's target. (decided by
+  triage, 2026-12-29)
+- The test for a server that never answers runs under its own limit of 10
+  seconds, so a lost timeout fails that test by name instead of hanging the
+  run. (decided by triage, 2026-12-29)
+- Helpers in `tests/store/` that write to the test server raise
+  `CalDavServerError` when it refuses, as `tests/support/caldav_client.py`
+  does, and take the namespace declarations from its `NAMESPACES`. A refusal
+  by the server never shows up as a failed assertion. (decided by triage,
+  2026-12-29)
+
 ## Review-pass rules

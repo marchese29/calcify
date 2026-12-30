@@ -1,0 +1,530 @@
+"""What a completed instance's actions create, on a real local copy."""
+
+import asyncio
+import logging
+from collections.abc import Sequence
+from dataclasses import replace
+from datetime import UTC, date, datetime, timedelta
+from zoneinfo import ZoneInfo
+
+import pytest
+
+from calcify.model.duration import CalendarDuration
+from calcify.model.ports import Conflict, StoreError, UnwritableTask
+from calcify.model.tasks import Alarm, DueDate, Member, Task, TaskStatus, TaskUid, TemplateId
+from calcify.model.templates import (
+    Action,
+    AfterCompletionSchedule,
+    CalendarSchedule,
+    CreateAction,
+    DueRule,
+    FixedAssignee,
+    NoAssignee,
+    NoSchedule,
+    OffsetDue,
+    RotationAssignee,
+    Schedule,
+    ScheduleDue,
+    Template,
+)
+from calcify.reactor import Completion, TaskActions, Write
+from tests.reactor.helpers import (
+    A_DAY_LATER,
+    BARRIER,
+    EARLIER,
+    LIMIT,
+    NOON,
+    SAVED,
+    FakeActions,
+    World,
+    new_world,
+    started,
+    template,
+)
+from tests.state.helpers import CHORES, ERRANDS, WatchedStore
+from tests.support.account import TIMEZONE, warnings
+
+BIN_FIRST = '39f43bb4-78c0-5d2b-a208-d9bff3946c23'
+"""The UID that action 0 gives for task ``bin`` completed at ``NOON``."""
+BIN_FIRST_WITHOUT_A_TIME = '0e3fab71-23a6-51bd-a83c-ca9a75c60120'
+"""The same for a completion without a time."""
+
+EVENING = datetime(2027, 1, 15, 7, 30, tzinfo=UTC)
+"""The evening of the 14th in ``TIMEZONE``."""
+
+ALARM = Alarm(CalendarDuration())
+FOUR_HOURS = CalendarDuration(seconds=4 * 3600)
+ONE_DAY = CalendarDuration(days=1)
+
+HOUSEHOLD = (Member('a', 'A'), Member('b', 'B'), Member('c', 'C'))
+ROTATION = RotationAssignee(('a', 'b', 'c'))
+
+
+def create(template_id: TemplateId, *, due: DueRule | None = None, list_id: str | None = None) -> CreateAction:
+    return CreateAction(template_id, due or ScheduleDue(), list_id, NoAssignee())
+
+
+def made_from(template_id: TemplateId, *actions: Action, schedule: Schedule | None = None) -> Template:
+    return replace(template(template_id), on_completed=actions, schedule=schedule or NoSchedule())
+
+
+def completed_bin(completed: datetime | None = NOON, **fields: object) -> Task:
+    """An instance of ``bins`` as its trigger sees it."""
+    task = Task(CHORES.id, 'bin', '', 'bin', template_id='bins', status=TaskStatus.COMPLETED, completed=completed)
+    return replace(task, **fields)
+
+
+class RefusingStore(WatchedStore):
+    """Treats the create of an instance by what its template is."""
+
+    def __init__(self):
+        super().__init__()
+        self.refusals: dict[TemplateId, Exception] = {}
+        """What the create raises, with nothing stored."""
+        self.lost: set[TemplateId] = set()
+        """The task is stored, and the answer to the first create is lost."""
+        self.stuck: set[TemplateId] = set()
+        """The create never reaches the server."""
+        self.reached = asyncio.Event()
+        """Set when a stuck create is called."""
+        self.creates: list[TemplateId | None] = []
+        """The template of the task of every ``create`` call."""
+
+    async def create(self, task: Task) -> Task:
+        self.creates.append(task.template_id)
+        if task.template_id in self.stuck:
+            self.reached.set()
+            _ = await asyncio.Event().wait()
+        if task.template_id is not None and (refusal := self.refusals.get(task.template_id)) is not None:
+            self.writes.append('create')
+            raise refusal
+        stored = await super().create(task)
+        if task.template_id in self.lost:
+            self.lost.remove(task.template_id)
+            raise StoreError('the answer was lost')
+        return stored
+
+
+class RealActions(FakeActions):
+    """``TaskActions``, but for the barrier that ``World.settle`` waits on."""
+
+    def __init__(self, world: World):
+        super().__init__()
+        self._real = task_actions(world)
+
+    async def writes(self, action: Action, position: int, completion: Completion) -> Sequence[Write]:
+        if action.template_id == BARRIER:
+            return await super().writes(action, position, completion)
+        return await self._real.writes(action, position, completion)
+
+
+def task_actions(world: World, timezone: ZoneInfo = TIMEZONE) -> TaskActions:
+    return TaskActions(writer=world.state, reader=world.state, definitions=world.definitions, timezone=timezone)
+
+
+async def real_world(*templates: Template, checkpoint: datetime | None = NOON) -> tuple[World, RefusingStore]:
+    """A world whose reactor, once started, runs ``TaskActions``."""
+    store = RefusingStore()
+    world = await new_world(checkpoint, store)
+    world.definitions.household = HOUSEHOLD
+    for added in templates:
+        world.definitions.add(added)
+    world.actions = RealActions(world)
+    return world, store
+
+
+async def run_action(world: World, action: Action, completion: Completion, position: int = 0):
+    for write in await task_actions(world).writes(action, position, completion):
+        _ = await write.call()
+
+
+async def made(action: CreateAction, instance: Task, *templates: Template, at: datetime | None = None) -> Task:
+    """What the action creates when ``instance`` is completed."""
+    world, _ = await real_world(*templates)
+    at = at or instance.completed
+    assert at is not None
+    await run_action(world, action, Completion(instance, at))
+    (task,) = world.state.tasks()
+    return task
+
+
+async def complete_bin(world: World, **fields: object):
+    """Add an instance of ``bins``, and complete it for the running reactor."""
+    _ = await world.add('bin', 'bins', **fields)
+    _ = await world.complete('bin')
+    await world.settle()
+
+
+def follow_ups(world: World, uid: TaskUid = 'bin') -> dict[TemplateId | None, Task]:
+    found = [task for task in world.state.tasks() if task.prev_uid == uid]
+    by_template = {task.template_id: task for task in found}
+    assert len(by_template) == len(found)
+    return by_template
+
+
+@pytest.mark.parametrize('created', ['bins', 'other'], ids=['its own template', 'another template'])
+def test_the_new_instance_takes_the_fields_of_the_created_template(created: TemplateId):
+    async def run():
+        fields = replace(
+            made_from(created),
+            summary='Take out the bins',
+            description='Both',
+            priority=1,
+            categories=('outside',),
+        )
+
+        task = await made(create(created), completed_bin(), fields)
+
+        assert replace(task, etag='', uid='') == Task(
+            CHORES.id,
+            '',
+            '',
+            'Take out the bins',
+            description='Both',
+            priority=1,
+            categories=('outside',),
+            template_id=created,
+            prev_uid='bin',
+        )
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('completed', 'uid'),
+    [(NOON, BIN_FIRST), (None, BIN_FIRST_WITHOUT_A_TIME)],
+    ids=['with a time', 'without a time'],
+)
+def test_the_uid_is_derived_from_the_completion(completed: datetime | None, uid: str):
+    async def run():
+        task = await made(create('bins'), completed_bin(completed), made_from('bins'), at=NOON)
+
+        assert task.uid == uid
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('instance', 'position', 'same'),
+    [
+        pytest.param(completed_bin(uid='other'), 0, False, id='another instance'),
+        pytest.param(completed_bin(), 1, False, id='another position'),
+        pytest.param(completed_bin(NOON + timedelta(seconds=1)), 0, False, id='another time'),
+        pytest.param(completed_bin(NOON.astimezone(TIMEZONE)), 0, True, id='the time in another timezone'),
+    ],
+)
+def test_what_the_uid_depends_on(instance: Task, position: int, same: bool):
+    async def run():
+        world, _ = await real_world(made_from('bins'))
+
+        await run_action(world, create('bins'), Completion(instance, NOON), position)
+
+        assert [task.uid == BIN_FIRST for task in world.state.tasks()] == [same]
+
+    asyncio.run(run())
+
+
+def test_two_equal_actions_make_two_instances():
+    async def run():
+        world, _ = await real_world(made_from('bins', create('bins'), create('bins')))
+        async with started(world):
+            await complete_bin(world)
+
+            assert [task.prev_uid for task in world.state.tasks() if task.is_open] == ['bin', 'bin']
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('named', 'expected'), [(None, ERRANDS.id), (CHORES.id, CHORES.id)], ids=["the template's", "the action's"]
+)
+def test_the_list_of_the_new_instance(named: str | None, expected: str):
+    async def run():
+        other = replace(made_from('other'), list_id=ERRANDS.id)
+
+        task = await made(create('other', list_id=named), completed_bin(), other)
+
+        assert task.list_id == expected
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('schedule', 'due', 'expected'),
+    [
+        pytest.param(
+            NoSchedule(), OffsetDue(FOUR_HOURS), datetime(2027, 1, 15, 3, 30, tzinfo=TIMEZONE), id='hours after'
+        ),
+        pytest.param(NoSchedule(), OffsetDue(ONE_DAY), date(2027, 1, 15), id='a day after'),
+        pytest.param(
+            AfterCompletionSchedule(CalendarDuration(days=4)), ScheduleDue(), date(2027, 1, 18), id='after completion'
+        ),
+        pytest.param(NoSchedule(), ScheduleDue(), None, id='no schedule'),
+    ],
+)
+def test_when_the_new_instance_is_due(schedule: Schedule, due: DueRule, expected: DueDate | None):
+    async def run():
+        task = await made(create('bins', due=due), completed_bin(EVENING), made_from('bins', schedule=schedule))
+
+        assert task.due == expected
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('created', 'expected'),
+    [('bins', date(2027, 1, 26)), ('other', date(2027, 1, 19))],
+    ids=['its own template', 'another template'],
+)
+def test_a_calendar_schedule_skips_the_previous_due_day_of_its_own_template(created: TemplateId, expected: date):
+    async def run():
+        tuesdays = CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5))
+        monday = datetime(2027, 1, 18, 20, tzinfo=UTC)
+        instance = completed_bin(monday, due=date(2027, 1, 19))
+
+        task = await made(create(created), instance, made_from(created, schedule=tuesdays))
+
+        assert task.due == expected
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('at', 'expected'),
+    [(EVENING, date(2027, 1, 18)), (EVENING + timedelta(days=2), date(2027, 1, 20))],
+    ids=['seen at once', 'seen later'],
+)
+def test_a_completion_without_a_time_is_due_from_when_it_counts(at: datetime, expected: date):
+    async def run():
+        schedule = AfterCompletionSchedule(CalendarDuration(days=4))
+
+        task = await made(create('bins'), completed_bin(None), made_from('bins', schedule=schedule), at=at)
+
+        assert (task.uid, task.due) == (BIN_FIRST_WITHOUT_A_TIME, expected)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('schedule', 'due', 'alarm'),
+    [
+        pytest.param(AfterCompletionSchedule(ONE_DAY), ScheduleDue(), ALARM, id='due by the schedule'),
+        pytest.param(NoSchedule(), OffsetDue(FOUR_HOURS), ALARM, id='due by an offset'),
+        pytest.param(NoSchedule(), ScheduleDue(), None, id='not due'),
+    ],
+)
+def test_the_alarm_is_copied_only_with_a_due_date(schedule: Schedule, due: DueRule, alarm: Alarm | None):
+    async def run():
+        alarmed = replace(made_from('bins', schedule=schedule), alarm=ALARM)
+
+        task = await made(create('bins', due=due), completed_bin(), alarmed)
+
+        assert task.alarm == alarm
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('created', ['bins', 'other'], ids=['its own template', 'another template'])
+def test_a_rotation_follows_the_assignee_at_completion(created: TemplateId):
+    async def run():
+        rotating = CreateAction(created, ScheduleDue(), None, ROTATION)
+        world, _ = await real_world(made_from('other'), made_from('bins', rotating))
+        async with started(world):
+            _ = await world.add('bin', 'bins', assignee='a')
+            _ = await world.change('bin', assignee='b')
+            _ = await world.complete('bin')
+            await world.settle()
+
+            assert follow_ups(world)[created].assignee == 'c'
+
+    asyncio.run(run())
+
+
+def test_the_members_are_the_current_ones():
+    async def run():
+        world, _ = await real_world(made_from('bins'))
+        world.definitions.household = ()
+        fixed = CreateAction('bins', ScheduleDue(), None, FixedAssignee('a'))
+
+        await run_action(world, fixed, Completion(completed_bin(), NOON))
+
+        assert [task.assignee for task in world.state.tasks()] == [None]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('list_id', 'status'),
+    [(CHORES.id, TaskStatus.NEEDS_ACTION), (ERRANDS.id, TaskStatus.COMPLETED)],
+    ids=['open', 'finished, in another list'],
+)
+def test_a_uid_that_is_held_is_done(list_id: str, status: TaskStatus, caplog: pytest.LogCaptureFixture):
+    async def run():
+        world, store = await real_world(made_from('bins'))
+        _ = await world.state.create(Task(list_id, BIN_FIRST, '', 'Held', status=status))
+        store.writes.clear()
+
+        await run_action(world, create('bins'), Completion(completed_bin(), NOON))
+
+        assert store.writes == []
+
+    asyncio.run(run())
+    assert warnings(caplog) == []
+
+
+@pytest.mark.parametrize('on_the_server', [True, False], ids=['the server has the UID', 'no list has the UID'])
+def test_a_refused_create_ends_the_step_with_a_warning(on_the_server: bool, caplog: pytest.LogCaptureFixture):
+    async def run():
+        world, store = await real_world(made_from('other'), made_from('bins', create('bins'), create('other')))
+        async with started(world):
+            _ = await world.add('bin', 'bins')
+            if on_the_server:
+                _ = store.put(Task(CHORES.id, BIN_FIRST, '', 'From before', prev_uid='bin', template_id='bins'))
+            else:
+                # what the store raises when the server answers 404
+                store.refusals['bins'] = Conflict('refused')
+            _ = await world.complete('bin')
+            await world.settle()
+
+            assert list(follow_ups(world)) == ['other']
+            await world.sync()
+            assert world.checkpoint.saves == [SAVED]
+
+    asyncio.run(run())
+    (warning,) = warnings(caplog)
+    assert BIN_FIRST in warning
+    assert repr(CHORES.id) in warning
+
+
+@pytest.mark.parametrize('answer_lost', [False, True], ids=['nothing stored', 'the answer lost'])
+def test_a_create_that_fails_is_made_once(answer_lost: bool):
+    async def run():
+        world, store = await real_world(made_from('bins', create('bins')))
+        async with started(world):
+            _ = await world.add('bin', 'bins')
+            if answer_lost:
+                store.lost = {'bins'}
+            else:
+                store.refusals['bins'] = StoreError('down')
+            _ = await world.complete('bin')
+            await world.settle()
+            store.refusals.clear()
+            store.creates.clear()
+
+            await world.sync()
+            await world.sync()
+
+            assert store.creates.count('bins') == (0 if answer_lost else 1)
+            assert list(follow_ups(world)) == ['bins']
+
+    asyncio.run(run())
+
+
+def test_a_retry_uses_the_template_as_it_then_is():
+    async def run():
+        world, store = await real_world(made_from('other'), made_from('bins', create('other')))
+        async with started(world):
+            store.refusals['other'] = StoreError('down')
+            await complete_bin(world)
+            world.definitions.add(replace(made_from('other'), summary='Renamed'))
+            store.refusals.clear()
+
+            await world.sync()
+
+            assert follow_ups(world)['other'].summary == 'Renamed'
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('by_the_retry', [False, True], ids=['on the first try', 'by the retry'])
+def test_a_template_that_is_gone_creates_nothing(by_the_retry: bool, caplog: pytest.LogCaptureFixture):
+    async def run():
+        world, store = await real_world(made_from('bins', create('other'), create('bins')))
+        async with started(world):
+            if by_the_retry:
+                world.definitions.add(made_from('other'))
+                store.refusals['other'] = StoreError('down')
+            await complete_bin(world)
+            _ = world.definitions.templates.pop('other', None)
+            store.refusals.clear()
+
+            await world.sync()
+
+            assert list(follow_ups(world)) == ['bins']
+            assert world.checkpoint.saves == [SAVED]
+
+    asyncio.run(run())
+    dropped = [message for message in warnings(caplog) if message.startswith('dropped')]
+    assert len(dropped) == 1
+
+
+@pytest.mark.parametrize(
+    ('impossible', 'refusal'),
+    [
+        pytest.param(create('other', list_id='gone'), None, id='a list that is gone'),
+        pytest.param(create('other'), UnwritableTask('a control character in summary'), id='unwritable'),
+        pytest.param(create('other', due=OffsetDue(CalendarDuration(days=3_000_000))), None, id='due past 9999'),
+    ],
+)
+def test_a_create_that_cannot_work_is_dropped(
+    impossible: CreateAction, refusal: Exception | None, caplog: pytest.LogCaptureFixture
+):
+    async def run():
+        world, store = await real_world(made_from('other'), made_from('bins', impossible, create('bins')))
+        if refusal is not None:
+            store.refusals['other'] = refusal
+        async with started(world):
+            await complete_bin(world)
+            await world.sync()
+
+            assert list(follow_ups(world)) == ['bins']
+            assert world.checkpoint.saves == [SAVED]
+
+    asyncio.run(run())
+    assert len(warnings(caplog)) == 1
+    assert [record.exc_info for record in caplog.records if record.exc_info] == []
+
+
+def test_a_restart_between_two_creates_leaves_one_instance_of_each():
+    async def run():
+        world, store = await real_world(
+            made_from('other'), made_from('bins', create('bins'), create('other')), checkpoint=EARLIER
+        )
+        async with started(world):
+            store.stuck = {'other'}
+            _ = await world.add('bin', 'bins')
+            _ = await world.complete('bin')
+            async with asyncio.timeout(LIMIT):
+                _ = await store.reached.wait()
+            assert list(follow_ups(world)) == ['bins']
+
+        store.stuck = set()
+        world.actions = RealActions(world)
+        world.now = A_DAY_LATER
+        async with started(world):
+            await world.settle()
+
+            assert sorted(map(str, follow_ups(world))) == ['bins', 'other']
+
+    asyncio.run(run())
+
+
+def test_log_lines_name_tasks_by_uid_and_hold_none_of_their_text(caplog: pytest.LogCaptureFixture):
+    secrets = ('Secret title', 'Secret note', 'secret-tag', 'secret-member')
+
+    async def run():
+        title, note, tag, member = secrets
+        secret = replace(made_from('other'), summary=title, description=note, categories=(tag,))
+        assigned = CreateAction('other', ScheduleDue(), None, FixedAssignee(member))
+        world, store = await real_world(secret, made_from('bins', assigned, assigned, create('gone')))
+        world.definitions.household = (Member(member, member),)
+        store.refusals['other'] = StoreError('down')
+        async with started(world):
+            await complete_bin(world, summary=title, description=note, categories=(tag,), assignee=member)
+            store.refusals['other'] = Conflict('refused')
+            await world.sync()
+
+    caplog.set_level(logging.DEBUG, logger='calcify')
+    asyncio.run(run())
+    assert BIN_FIRST in caplog.text
+    assert [secret for secret in secrets if secret in caplog.text] == []

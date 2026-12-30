@@ -1,9 +1,10 @@
-"""Who a task may be assigned to (design doc section 6.3)."""
+"""Who a task may be assigned to, and who a new instance goes to (design doc section 6.3)."""
 
 from collections.abc import Collection
 from dataclasses import replace
 
 from calcify.model.tasks import Member, MemberId, Task
+from calcify.model.templates import AssigneeRule, FixedAssignee, NoAssignee, RotationAssignee
 
 
 class UnknownMember(ValueError):
@@ -18,3 +19,17 @@ def assign(task: Task, assignee: MemberId | None, members: Collection[Member]) -
     if assignee is not None and all(member.id != assignee for member in members):
         raise UnknownMember(f'not a current member: {assignee!r}')
     return replace(task, assignee=assignee)
+
+
+def next_assignee(rule: AssigneeRule, previous: MemberId | None, members: Collection[Member]) -> MemberId | None:
+    """Who the instance that follows one assigned to ``previous`` goes to. Never anyone but a current member."""
+    current = {member.id for member in members}
+    match rule:
+        case FixedAssignee(member=member):
+            return member if member in current else None
+        case RotationAssignee(members=rotation):
+            # over the rotation as written, so that the turn after a member who is gone stays where it was
+            start = rotation.index(previous) + 1 if previous in rotation else 0
+            return next((member for member in (*rotation[start:], *rotation[:start]) if member in current), None)
+        case NoAssignee():
+            return None

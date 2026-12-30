@@ -1,5 +1,7 @@
 """Task mutations and history (design doc 7.2 and 7.3)."""
 
+from collections.abc import Collection
+from dataclasses import replace
 from typing import Annotated
 from uuid import uuid4
 
@@ -10,12 +12,16 @@ from calcify.api.context import AttachedContext
 from calcify.api.refusals import answering_refusals
 from calcify.api.schemas import ETag, ListId, PostponeRequest, TaskCreate, TaskPatch, TaskUid, WriteResult
 from calcify.model.assignment import UnknownMember, assign
-from calcify.model.ports import NotFound, TaskFeed
-from calcify.model.tasks import Alarm, Task
+from calcify.model.ports import NotFound, TaskFeed, WrongStatus
+from calcify.model.tasks import Alarm, Member, Task
 
 router = APIRouter(prefix='/lists/{list_id}/tasks', tags=['tasks'])
 
 type IfMatch = Annotated[ETag, Header()]
+
+
+def _alarm(alarm: schemas.Alarm | None) -> Alarm | None:
+    return None if alarm is None else Alarm(alarm.before_due)
 
 
 def _new_task(list_id: ListId, body: TaskCreate) -> Task:
@@ -30,8 +36,27 @@ def _new_task(list_id: ListId, body: TaskCreate) -> Task:
         start=body.start,
         priority=body.priority,
         categories=tuple(body.categories),
-        alarm=None if body.alarm is None else Alarm(body.alarm.before_due),
+        alarm=_alarm(body.alarm),
     )
+
+
+def _edited(task: Task, patch: TaskPatch, members: Collection[Member]) -> Task:
+    """``task`` with the fields ``patch`` names changed. ``WrongStatus`` for a finished task, whatever it names."""
+    if not task.is_open:
+        raise WrongStatus(f'task {task.uid!r} is not open')
+    named = patch.model_fields_set
+    edited = replace(
+        task,
+        summary=patch.summary if 'summary' in named else task.summary,
+        description=patch.description if 'description' in named else task.description,
+        due=patch.due if 'due' in named else task.due,
+        start=patch.start if 'start' in named else task.start,
+        priority=(patch.priority or 0) if 'priority' in named else task.priority,
+        categories=tuple(patch.categories or ()) if 'categories' in named else task.categories,
+        alarm=_alarm(patch.alarm) if 'alarm' in named else task.alarm,
+    )
+    # Left out, the assignee is not checked, so an id that names no member survives the edit.
+    return assign(edited, patch.assignee, members) if 'assignee' in named else edited
 
 
 def _written(task: Task) -> WriteResult:
@@ -58,9 +83,14 @@ async def create_task(list_id: ListId, body: TaskCreate, context: AttachedContex
 
 
 @router.patch('/{uid}')
-async def update_task(list_id: ListId, uid: TaskUid, body: TaskPatch, if_match: IfMatch) -> WriteResult:
-    """Change fields on a task. A stale ``If-Match`` returns 412."""
-    raise NotImplementedError
+async def update_task(
+    list_id: ListId, uid: TaskUid, body: TaskPatch, if_match: IfMatch, context: AttachedContext
+) -> WriteResult:
+    """Change fields on an open task, its assignee included. A stale ``If-Match`` returns 412."""
+    members = context.database.members()
+    with answering_refusals(takes_if_match=True):
+        task = await context.writer.change(list_id, uid, lambda held: _edited(held, body, members), if_match=if_match)
+        return _written(task)
 
 
 @router.delete('/{uid}', status_code=status.HTTP_204_NO_CONTENT)

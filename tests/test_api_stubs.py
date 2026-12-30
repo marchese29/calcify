@@ -37,13 +37,6 @@ MEMBER = '/members/{member_id}'
 
 CASES = [
     # Tasks
-    Case(
-        'PATCH',
-        TASK,
-        '/lists/home/tasks/abc-123',
-        json={'due': '2026-12-31T09:00:00-08:00', 'priority': 1},
-        headers={'If-Match': ETAG},
-    ),
     Case('DELETE', TASK, '/lists/home/tasks/abc-123', headers={'If-Match': ETAG}),
     Case('POST', f'{TASK}/complete', '/lists/home/tasks/abc-123/complete'),
     Case('POST', f'{TASK}/reopen', '/lists/home/tasks/abc-123/reopen', headers={'If-Match': ETAG}),
@@ -107,6 +100,7 @@ IMPLEMENTED = {
     ('PATCH', MEMBER),
     ('DELETE', MEMBER),
     ('POST', '/lists/{list_id}/tasks'),
+    ('PATCH', TASK),
 }
 
 

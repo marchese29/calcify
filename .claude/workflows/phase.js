@@ -779,9 +779,13 @@ const gate = await inMain(() =>
 Phase gate for phase ${N}. ${allOk ? "Every unit merged." : "Some units stopped; this is a partial report, and the gate does not pass."}
 1. git pull on ${defaultBranch} in ${repo}; uv sync --locked; run the phase test: ${phaseTestCommand}.
 2. ${allOk ? "Run the Stalwart check the breakdown asks for at each phase gate (section 7, item 4), with whatever the repo provides for it; if nothing exists yet, say so in the report instead of improvising one." : "Skip the Stalwart check: the gate does not pass."}
-3. Write ${rel.report} (replace a report an earlier run left): what was built; how the modules are laid out now (a short tree with one line each); the decisions triage recorded (docs/decisions/phase-${N}/), each marked "decided by triage"; every escalation with its reason and bead; the design gaps reviewers noted; deferred-finding beads filed (bd list --label phase:${N} plus discovered-from); and the phase test and Stalwart results.
-4. Commit the report alone to ${defaultBranch} and push.
-5. For each child epic of ${phaseEpic} whose stories are all closed, bd close it. Leave ${phaseEpic} itself open: Dan closes it when he says go. Then bd dolt push.
+3. Tidy the deferred-finding beads of this phase. Find them all: bd list --label phase:${N}, beads with a discovered-from link to ${phaseEpic} or anything under it, and open beads created during this phase that name one of its stories or files. For each one:
+   - add the phase:${N} label if it is missing (bd label add <id> phase:${N});
+   - add the discovered-from link to the story or epic it came from if it is missing (bd dep add <id> <source> --type discovered-from), only when the bead's text or a decisions file names that source; if nothing names it, leave the link off and say so in the report;
+   - if a story merged later in this phase already did what the bead asks, check the code on ${defaultBranch} to confirm it, then bd close <id> --reason="Done by <story id>: <where in the code>". When in doubt, leave it open and say why in the report.
+4. Write ${rel.report} (replace a report an earlier run left): what was built; how the modules are laid out now (a short tree with one line each); the decisions triage recorded (docs/decisions/phase-${N}/), each marked "decided by triage"; every escalation with its reason and bead; the design gaps reviewers noted; the deferred-finding beads from step 3, with what the tidy changed on each (label added, link added, closed as done, or left alone and why); and the phase test and Stalwart results.
+5. Commit the report alone to ${defaultBranch} and push.
+6. For each child epic of ${phaseEpic} whose stories are all closed, bd close it. Leave ${phaseEpic} itself open: Dan closes it when he says go. Then bd dolt push.
 Unit results:
 ${JSON.stringify(unitResults, null, 2)}
 passed is true only when every unit merged and the phase test passed on ${defaultBranch}.`,

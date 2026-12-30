@@ -38,12 +38,6 @@ MEMBER = '/members/{member_id}'
 CASES = [
     # Tasks
     Case(
-        'POST',
-        '/lists/{list_id}/tasks',
-        '/lists/home/tasks',
-        json={'summary': 'Take out the bins', 'due': '2026-12-30', 'assignee': 'dan'},
-    ),
-    Case(
         'PATCH',
         TASK,
         '/lists/home/tasks/abc-123',
@@ -112,6 +106,7 @@ IMPLEMENTED = {
     ('GET', '/members'),
     ('PATCH', MEMBER),
     ('DELETE', MEMBER),
+    ('POST', '/lists/{list_id}/tasks'),
 }
 
 

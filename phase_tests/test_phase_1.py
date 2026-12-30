@@ -22,7 +22,7 @@ from phase_tests.calcify_client import (
 )
 from phase_tests.calcify_server import calcify_command, running_calcify
 from tests.support.caldav import CalDavAccount
-from tests.support.caldav_client import dav_client, delete_object, etag, make_calendar, put_object
+from tests.support.caldav_client import dav_client, delete_object, etag, make_calendar, put_object, vtodo
 from tests.support.identity_provider import DANA, IdentityProvider
 from tests.support.process import free_port
 
@@ -48,10 +48,6 @@ NEW_YORK = [
     'END:VTIMEZONE',
 ]
 CALCIFY_PROPERTIES = ['X-CALCIFY-TEMPLATE:water-plants', 'X-CALCIFY-PREV:watered-before', 'X-CALCIFY-ASSIGNEE:dan']
-
-
-def _vtodo(uid: str, *lines: str) -> list[str]:
-    return ['BEGIN:VTODO', f'UID:{uid}', 'DTSTAMP:20261229T000000Z', *lines, 'END:VTODO']
 
 
 def _store(dav: httpx2.Client, url: str, lines: list[str]) -> str:
@@ -136,35 +132,35 @@ def _seed(dav: httpx2.Client) -> Seeded:
     event = ['BEGIN:VEVENT', 'UID:dentist', 'DTSTAMP:20261229T000000Z', 'DTSTART:20270104T170000Z', 'END:VEVENT']
     put_object(dav, urljoin(appointments, 'dentist.ics'), event)
 
-    bins_tag = _store(dav, urljoin(chores, 'bins.ics'), _vtodo('bins', 'SUMMARY:Take out the bins'))
+    bins_tag = _store(dav, urljoin(chores, 'bins.ics'), vtodo('bins', 'SUMMARY:Take out the bins'))
     bins_task = _task('chores', 'bins', bins_tag, 'Take out the bins')
 
     filters_url = urljoin(chores, 'filters.ics')
     filters = ['SUMMARY:Change the filters', 'DUE;VALUE=DATE:20270105']
-    filters_tag = _store(dav, filters_url, _vtodo('filters', *filters))
+    filters_tag = _store(dav, filters_url, vtodo('filters', *filters))
     filters_task = _task('chores', 'filters', filters_tag, 'Change the filters', due='2027-01-05')
 
     milk_url = urljoin(shopping, 'milk.ics')
     milk = ['SUMMARY:Buy milk', 'DUE;TZID=America/New_York:20270106T090000']
-    milk_tag = _store(dav, milk_url, [*NEW_YORK, *_vtodo('milk', *milk)])
+    milk_tag = _store(dav, milk_url, [*NEW_YORK, *vtodo('milk', *milk)])
     milk_task = _task('shopping', 'milk', milk_tag, 'Buy milk', due='2027-01-06T09:00:00-05:00')
 
     plants_url = urljoin(chores, 'plants.ics')
     plants_fields = {'template_id': 'water-plants', 'prev_uid': 'watered-before', 'assignee': 'dan'}
-    plants = _vtodo('plants', 'SUMMARY:Water the plants', *CALCIFY_PROPERTIES)
+    plants = vtodo('plants', 'SUMMARY:Water the plants', *CALCIFY_PROPERTIES)
     plants_tag = _store(dav, plants_url, plants)
     plants_task = _task('chores', 'plants', plants_tag, 'Water the plants', **plants_fields)
 
     # Its file name is not its UID, so a store can't guess one from the other.
     shelves_url = urljoin(chores, '5d41402a.ics')
-    shelves_tag = _store(dav, shelves_url, _vtodo('dust-shelves', 'SUMMARY:Dust the shelves'))
+    shelves_tag = _store(dav, shelves_url, vtodo('dust-shelves', 'SUMMARY:Dust the shelves'))
     shelves_task = _task('chores', 'dust-shelves', shelves_tag, 'Dust the shelves')
 
-    completed = _vtodo('mop', 'SUMMARY:Mop the floor', 'STATUS:COMPLETED', 'COMPLETED:20261228T120000Z')
+    completed = vtodo('mop', 'SUMMARY:Mop the floor', 'STATUS:COMPLETED', 'COMPLETED:20261228T120000Z')
     put_object(dav, urljoin(chores, 'mop.ics'), completed)
-    cancelled = _vtodo('eggs', 'SUMMARY:Buy eggs', 'STATUS:CANCELLED')
+    cancelled = vtodo('eggs', 'SUMMARY:Buy eggs', 'STATUS:CANCELLED')
     put_object(dav, urljoin(shopping, 'eggs.ics'), cancelled)
-    put_object(dav, urljoin(archive, 'attic.ics'), _vtodo('attic', 'SUMMARY:Clear the attic'))
+    put_object(dav, urljoin(archive, 'attic.ics'), vtodo('attic', 'SUMMARY:Clear the attic'))
 
     return Seeded(
         chores=chores,
@@ -216,7 +212,7 @@ async def _phase_1(dav: httpx2.Client, public_url: str, identity_provider: Ident
 
             # 4. Another client's writes arrive.
             edited = ['SUMMARY:Water all the plants', 'DESCRIPTION:The balcony too', *CALCIFY_PROPERTIES]
-            edited_tag = _store(dav, seeded.plants_url, _vtodo('plants', *edited))
+            edited_tag = _store(dav, seeded.plants_url, vtodo('plants', *edited))
             edited_task = _task(
                 'chores',
                 'plants',
@@ -225,12 +221,12 @@ async def _phase_1(dav: httpx2.Client, public_url: str, identity_provider: Ident
                 description='The balcony too',
                 **seeded.plants_fields,
             )
-            kettle = _vtodo('kettle', 'SUMMARY:Descale the kettle')
+            kettle = vtodo('kettle', 'SUMMARY:Descale the kettle')
             kettle_tag = _store(dav, urljoin(seeded.shopping, 'kettle.ics'), kettle)
             kettle_task = _task('shopping', 'kettle', kettle_tag, 'Descale the kettle')
             done = [*seeded.filters, 'STATUS:COMPLETED', 'COMPLETED:20261229T120000Z']
-            put_object(dav, seeded.filters_url, _vtodo('filters', *done))
-            put_object(dav, seeded.milk_url, [*NEW_YORK, *_vtodo('milk', *seeded.milk, 'STATUS:CANCELLED')])
+            put_object(dav, seeded.filters_url, vtodo('filters', *done))
+            put_object(dav, seeded.milk_url, [*NEW_YORK, *vtodo('milk', *seeded.milk, 'STATUS:CANCELLED')])
             delete_object(dav, seeded.shelves_url)
 
             received = await events_within(events, CHANGES_ARRIVE_WITHIN_SECONDS)

@@ -3,6 +3,8 @@
 A request the server refuses raises `CalDavServerError`, so that a broken server never looks like a failed assertion.
 """
 
+import re
+from dataclasses import dataclass
 from urllib.parse import urljoin
 from xml.etree import ElementTree
 
@@ -72,14 +74,114 @@ def put_object(client: httpx2.Client, url: str, lines: list[str]) -> None:
         raise _refused(response)
 
 
-def etag(client: httpx2.Client, url: str) -> str:
+def vtodo(uid: str, *lines: str) -> list[str]:
+    """The lines of a task with this UID, for `put_object`."""
+    return ['BEGIN:VTODO', f'UID:{uid}', 'DTSTAMP:20261201T000000Z', *lines, 'END:VTODO']
+
+
+def _get(client: httpx2.Client, url: str) -> httpx2.Response:
     response = client.get(url)
     if not response.is_success:
         raise _refused(response)
-    return response.headers['ETag']
+    return response
+
+
+def etag(client: httpx2.Client, url: str) -> str:
+    return _get(client, url).headers['ETag']
+
+
+def object_lines(client: httpx2.Client, url: str) -> list[str]:
+    """The content lines of the object at `url`, unfolded."""
+    return re.sub(r'\r?\n[ \t]', '', _get(client, url).text).splitlines()
+
+
+def _uid(lines: list[str]) -> str:
+    """The UID of the object's task or event, not of an alarm inside it.
+
+    Read from the lines, not with `icalendar`, on purpose: these helpers are the tests' own view of the server, and must
+    not share a misreading with the library calcify reads and writes with.
+    """
+    open_components: list[str] = []
+    for line in lines:
+        match line.split(':', 1):
+            case ['BEGIN', component]:
+                open_components.append(component)
+            case ['END', _]:
+                _ = open_components.pop()
+            case ['UID', uid] if len(open_components) == 2:
+                return uid
+            case _:
+                pass
+    raise CalDavServerError('an object without a UID:\n' + '\n'.join(lines))
+
+
+def objects_by_uid(client: httpx2.Client, calendar: str) -> dict[str, str]:
+    """The URL of each object in the calendar at `calendar`, by UID."""
+    found = propfind(client, calendar, '<d:resourcetype/>', depth=1)
+    urls = [
+        urljoin(calendar, response.findtext(f'{DAV}href', ''))
+        for response in found.iter(f'{DAV}response')
+        if response.find(f'.//{DAV}resourcetype/{DAV}collection') is None
+    ]
+    return {_uid(object_lines(client, url)): url for url in urls}
 
 
 def delete_object(client: httpx2.Client, url: str) -> None:
     response = client.delete(url)
     if not response.is_success:
         raise _refused(response)
+
+
+@dataclass(frozen=True)
+class Calendar:
+    name: str
+    """The display name."""
+    components: list[str]
+
+
+def calendars(client: httpx2.Client) -> dict[str, Calendar]:
+    """The calendars in the calendar home, by path."""
+    props = '<d:resourcetype/><d:displayname/><c:supported-calendar-component-set/>'
+    found = propfind(client, calendar_home(client), props, depth=1)
+    return {
+        response.findtext(f'{DAV}href', ''): Calendar(
+            response.findtext(f'.//{DAV}displayname', ''),
+            [component.get('name', '') for component in response.iter(f'{CALDAV}comp')],
+        )
+        for response in found.iter(f'{DAV}response')
+        if response.find(f'.//{DAV}resourcetype/{CALDAV}calendar') is not None
+    }
+
+
+def rename_calendar(client: httpx2.Client, url: str, name: str) -> None:
+    """Change the display name of the calendar at `url`."""
+    body = f"""<d:propertyupdate {NAMESPACES}><d:set><d:prop>
+        <d:displayname>{name}</d:displayname>
+    </d:prop></d:set></d:propertyupdate>"""
+    response = client.request('PROPPATCH', url, content=body)
+    # A refused property is still a 207, with the refusal in its own status.
+    if any(' 200 ' not in (status.text or '') for status in multistatus(response).iter(f'{DAV}status')):
+        raise _refused(response)
+
+
+def delete_calendar(client: httpx2.Client, url: str) -> None:
+    response = client.delete(url)
+    # A 207 here means that something in the calendar could not be deleted.
+    if response.status_code not in (200, 204):
+        raise _refused(response)
+
+
+def sync(client: httpx2.Client, calendar: str, token: str) -> tuple[dict[str, str], str]:
+    """What a `sync-collection` report names since `token`, and the next token. An empty token asks for everything.
+
+    The dict gives each object's `getetag` by path, or '' for an object that is gone.
+    """
+    body = f"""<d:sync-collection {NAMESPACES}>
+        <d:sync-token>{token}</d:sync-token><d:sync-level>1</d:sync-level><d:prop><d:getetag/></d:prop>
+    </d:sync-collection>"""
+    report = multistatus(client.request('REPORT', calendar, content=body))
+    etags = {
+        response.findtext(f'{DAV}href', ''): response.findtext(f'.//{DAV}getetag', '')
+        for response in report.findall(f'{DAV}response')
+    }
+    return etags, report.findtext(f'{DAV}sync-token', '')

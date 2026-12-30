@@ -1,0 +1,124 @@
+"""What the phase 2 tests need the CalDAV server to do. Section 2 of docs/plans/phase-2/README.md."""
+
+from collections.abc import Callable, Iterator
+from urllib.parse import urljoin, urlsplit
+
+import httpx2
+import pytest
+
+from tests.support.caldav import CalDavAccount, CalDavServerError
+from tests.support.caldav_client import (
+    calendar_home,
+    calendars,
+    dav_client,
+    delete_calendar,
+    etag,
+    make_calendar,
+    object_lines,
+    objects_by_uid,
+    put_object,
+    rename_calendar,
+    sync,
+    vtodo,
+)
+
+
+@pytest.fixture
+def client(caldav_server: CalDavAccount) -> Iterator[httpx2.Client]:
+    with dav_client(caldav_server) as client:
+        yield client
+
+
+def test_unmodeled_properties_are_read_back(client: httpx2.Client) -> None:
+    url = urljoin(make_calendar(client, 'home'), 'seeded.ics')
+    # Long enough that the server has to fold it.
+    location = 'LOCATION:The shelf in the hall cupboard\\, behind the spare light bulbs and the box of old keys'
+    put_object(client, url, vtodo('seeded', 'SUMMARY:Water plants', 'X-APPLE-SORT-ORDER:734000000', location))
+
+    lines = object_lines(client, url)
+
+    assert 'X-APPLE-SORT-ORDER:734000000' in lines
+    assert location in lines
+
+
+def test_etag_after_a_direct_write_is_stable_and_is_the_one_a_sync_gives(client: httpx2.Client) -> None:
+    calendar = make_calendar(client, 'home')
+    url = urljoin(calendar, 'task.ics')
+    put_object(client, url, vtodo('task', 'SUMMARY:Before'))
+    before = etag(client, url)
+    _, token = sync(client, calendar, token='')
+
+    put_object(client, url, vtodo('task', 'SUMMARY:After'))
+    after = etag(client, url)
+    changed, _ = sync(client, calendar, token)
+
+    assert etag(client, url) == after
+    assert changed == {urlsplit(url).path: after}
+    assert after != before
+
+
+def test_task_list_made_later_is_found_from_the_calendar_home(client: httpx2.Client) -> None:
+    first = make_calendar(client, 'home')
+    put_object(client, urljoin(first, 'task.ics'), vtodo('task'))
+
+    second = make_calendar(client, 'errands')
+
+    assert calendars(client)[urlsplit(second).path].components == ['VTODO']
+
+
+def test_objects_are_listed_by_uid_whatever_their_file_names(client: httpx2.Client) -> None:
+    calendar = make_calendar(client, 'home')
+    first, second = urljoin(calendar, 'first-file.ics'), urljoin(calendar, 'second-file.ics')
+    # Apple's clients give an alarm a UID of its own.
+    alarm = ['BEGIN:VALARM', 'UID:alarm-uid', 'ACTION:DISPLAY', 'DESCRIPTION:Due', 'TRIGGER:-PT5M', 'END:VALARM']
+    put_object(client, first, vtodo('first-uid', 'DUE:20270105T090000Z', *alarm))
+    put_object(client, second, vtodo('second-uid'))
+
+    assert objects_by_uid(client, calendar) == {'first-uid': first, 'second-uid': second}
+
+
+def test_empty_calendar_lists_no_objects(client: httpx2.Client) -> None:
+    assert objects_by_uid(client, make_calendar(client, 'home')) == {}
+
+
+def test_renamed_calendar_is_read_back_at_the_same_url(client: httpx2.Client) -> None:
+    calendar = make_calendar(client, 'home', name='Home')
+
+    rename_calendar(client, calendar, 'House')
+
+    assert calendars(client)[urlsplit(calendar).path].name == 'House'
+
+
+def test_deleted_calendar_is_gone_from_the_calendar_home(client: httpx2.Client) -> None:
+    kept = make_calendar(client, 'home')
+    deleted = make_calendar(client, 'errands')
+    put_object(client, urljoin(deleted, 'task.ics'), vtodo('task'))
+
+    delete_calendar(client, deleted)
+
+    assert list(calendars(client)) == [urlsplit(kept).path]
+
+
+def _rename(client: httpx2.Client, url: str) -> None:
+    rename_calendar(client, url, 'House')
+
+
+@pytest.mark.parametrize('helper', [object_lines, objects_by_uid, _rename, delete_calendar])
+def test_helper_raises_for_a_url_the_server_refuses(
+    client: httpx2.Client, helper: Callable[[httpx2.Client, str], object]
+) -> None:
+    missing = urljoin(calendar_home(client), 'no-such-calendar/')
+
+    with pytest.raises(CalDavServerError):
+        _ = helper(client, missing)
+
+
+def test_rename_raises_when_only_the_property_is_refused() -> None:
+    # No real server refuses a display name on request, so this answer is made up.
+    body = """<d:multistatus xmlns:d="DAV:"><d:response><d:href>/home/</d:href><d:propstat>
+        <d:prop><d:displayname/></d:prop><d:status>HTTP/1.1 403 Forbidden</d:status>
+    </d:propstat></d:response></d:multistatus>"""
+    transport = httpx2.MockTransport(lambda _: httpx2.Response(207, text=body))
+
+    with httpx2.Client(transport=transport) as client, pytest.raises(CalDavServerError):
+        rename_calendar(client, 'http://caldav.test/home/', 'House')

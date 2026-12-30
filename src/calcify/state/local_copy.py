@@ -5,12 +5,14 @@ import logging
 from collections.abc import AsyncGenerator, Callable, Iterable, Mapping, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field, replace
+from datetime import UTC, datetime
 
 from calcify.model.changes import (
     Change,
     ListAdded,
     ListRemoved,
     ListUpdated,
+    SyncFinished,
     TaskAdded,
     TaskChange,
     TaskDeleted,
@@ -95,13 +97,14 @@ def _changed(held: Task, change: Callable[[Task], Task]) -> Task:
 
 
 class State:
-    """The local copy, a ``TaskFeed`` and a ``TaskWriter``.
+    """The local copy, a ``TaskFeed``, a ``TaskReader`` and a ``TaskWriter``.
 
     Get one from ``load_state``, so that it is never partly loaded.
     """
 
-    def __init__(self, store: WritableTaskStore, held: Mapping[TaskList, _ListTasks]):
+    def __init__(self, store: WritableTaskStore, held: Mapping[TaskList, _ListTasks], now: Callable[[], datetime]):
         self._store = store
+        self._now = now
         self._records: dict[ListId, _ListRecord] = {
             task_list.id: _ListRecord(task_list, held_list) for task_list, held_list in held.items()
         }
@@ -115,14 +118,18 @@ class State:
 
         A lookup that fails is logged and the lists are kept. A list the lookup no longer gives is removed. A new list
         is loaded, and left out until it can be. A list the store can't sync is logged and keeps what it had. A pass
-        that is running is waited for, and so is a list that is being written.
+        that is running is waited for, and so is a list that is being written. ``SyncFinished`` follows the changes of
+        a pass, unless the pass raises or is cancelled.
         """
         async with self._pass_lock:
-            added = await self._follow_lists()
+            began = self._now()
+            added, complete = await self._follow_lists()
             for list_id, record in self._records.items():
                 if list_id not in added:
                     async with record.lock:
-                        await self._sync_list_or_log(list_id)
+                        if not await self._sync_list_or_log(list_id):
+                            complete = False
+            self._publish((SyncFinished(began, complete),))
 
     async def create(self, task: Task) -> Task:
         """Store a new task. A ``Conflict`` is passed on without a sync: the next poll brings the task in."""
@@ -163,14 +170,15 @@ class State:
                 await self._store.delete(held)
             self._apply(list_id, removed=(uid,))
 
+    def tasks(self) -> tuple[Task, ...]:
+        return tuple(task for record in self._records.values() for task in record.held.tasks.values())
+
     @asynccontextmanager
     async def subscribe(self) -> AsyncGenerator[Subscription]:
         # No `await` up to the `yield`, so the three parts are of one moment.
         changes = Changes[Change](MAX_PENDING_CHANGES)
         lists = tuple(record.task_list for record in self._records.values())
-        open_tasks = tuple(
-            task for record in self._records.values() for task in record.held.tasks.values() if task.is_open
-        )
+        open_tasks = tuple(task for task in self.tasks() if task.is_open)
         self._subscribers.add(changes)
         try:
             yield Subscription(lists, open_tasks, changes)
@@ -219,16 +227,16 @@ class State:
                 return stored
         raise Conflict(f'task {uid!r} was refused {_ATTEMPTS} times')
 
-    async def _follow_lists(self) -> set[ListId]:
-        """Publish removed lists, then renamed ones, then load and publish new ones, and return the new ones.
+    async def _follow_lists(self) -> tuple[set[ListId], bool]:
+        """Publish removed lists, then renamed ones, then load and publish new ones.
 
-        The caller holds the pass lock.
+        Returns the new ones, and whether the lookup and every load worked. The caller holds the pass lock.
         """
         try:
             found = await self._store.lists()
         except StoreError as error:
             _log.warning('could not look up the task lists: %s', error)
-            return set()
+            return set(), False
         given = {task_list.id for task_list in found}
         for list_id in [list_id for list_id in self._records if list_id not in given]:
             await self._remove_list(list_id)
@@ -240,6 +248,7 @@ class State:
         self._order_lists(found)
         self._publish(renamed)
         added: set[ListId] = set()
+        all_loaded = True
         for task_list in found:
             if task_list.id in self._records:
                 continue
@@ -247,13 +256,14 @@ class State:
                 held = await _load(self._store, task_list.id)
             except StoreError as error:
                 _log.warning('could not load list %r: %s', task_list.id, error)
+                all_loaded = False
                 continue
             # No `await` from here, so that a subscriber sees all of the new list or none of it.
             self._records[task_list.id] = _ListRecord(task_list, held)
             self._order_lists(found)
             self._publish((ListAdded(task_list), *_changes({}, held.tasks)))
             added.add(task_list.id)
-        return added
+        return added, all_loaded
 
     async def _remove_list(self, list_id: ListId):
         """Drop a list and publish its tasks as deleted, once no write holds it."""
@@ -275,12 +285,14 @@ class State:
         result = await self._store.sync(list_id, held.token)
         self._replace(list_id, held.after(result))
 
-    async def _sync_list_or_log(self, list_id: ListId):
-        """``_sync_list``, but a list the store can't sync is logged and keeps what it had."""
+    async def _sync_list_or_log(self, list_id: ListId) -> bool:
+        """``_sync_list``, but a list the store can't sync is logged and keeps what it had. False for such a list."""
         try:
             await self._sync_list(list_id)
         except StoreError as error:
             _log.warning('could not sync list %r: %s', list_id, error)
+            return False
+        return True
 
     @asynccontextmanager
     async def _synced_if_refused(self, list_id: ListId) -> AsyncGenerator[None]:
@@ -288,7 +300,7 @@ class State:
         try:
             yield
         except Conflict:
-            await self._sync_list_or_log(list_id)
+            _ = await self._sync_list_or_log(list_id)
             raise
 
     def _apply(self, list_id: ListId, *, upserted: tuple[Task, ...] = (), removed: tuple[TaskUid, ...] = ()):
@@ -309,9 +321,16 @@ class State:
                 subscriber.put(change)
 
 
-async def load_state(store: WritableTaskStore) -> State:
-    """Load every list. Raises ``StoreError`` if any of it can't be loaded."""
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
+async def load_state(store: WritableTaskStore, *, now: Callable[[], datetime] = _utc_now) -> State:
+    """Load every list. Raises ``StoreError`` if any of it can't be loaded.
+
+    ``now`` is the clock that ``SyncFinished.began`` is read from.
+    """
     held: dict[TaskList, _ListTasks] = {}
     for task_list in await store.lists():
         held[task_list] = await _load(store, task_list.id)
-    return State(store, held)
+    return State(store, held, now)

@@ -81,6 +81,12 @@ Contract rules in the phase plan (1.1) apply and aren't repeated.
 | Case | Result |
 | --- | --- |
 | No VTODO, no `UID` or an empty one, or text `icalendar` can't parse | `UnreadableTask`. The store logs it and leaves the object out |
+| A malformed value in a VTODO or `VALARM` property calcify doesn't read | Ignored. The line is kept as written |
+| A malformed `PRIORITY` | 0 |
+| A malformed `DUE`, `DTSTART` or `COMPLETED`, or a `DURATION` the due date would come from | `UnreadableTask`: showing the task without the date would misstate when it is due or done |
+| A malformed `TRIGGER` | That `VALARM` is not readable (section 6) |
+| A line in a VTODO or `VALARM` that `icalendar` can't split into name and value | Skipped, and kept as written |
+| A `VTIMEZONE` without a `TZID` | Ignored |
 | Several VTODOs with one UID | The one without `RECURRENCE-ID`. If all have one, the first |
 | A single-value property appears twice | The first |
 | No `SUMMARY` | `''` |
@@ -104,6 +110,10 @@ Contract rules in the phase plan (1.1) apply and aren't repeated.
    timezone
 
 If a Windows name comes with its own `VTIMEZONE`, either 1 or 2 is acceptable.
+
+**Malformed values** are tolerated by `icalendar`'s own error-tolerant mode
+(`Component.ignore_exceptions`), turned on for VTODO and `VALARM` in calcify's
+parser only, not on the library's classes.
 
 `icalendar` caches custom timezones by `TZID` for the whole process. In the
 check, a second object with the same `TZID` but a different `VTIMEZONE` got the

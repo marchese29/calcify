@@ -30,18 +30,17 @@ Epic: `calcify-num.2`. This file ranks below the design, the phase plan and the
 
 ## Deferred
 
-- A VTODO whose task fields are readable, but which holds one malformed value
-  elsewhere, raises `UnreadableTask` and is left out of its list. Cases checked
-  with `icalendar` 7.3.3: `PRIORITY:high`, an empty `PRIORITY:`, `GEO:bad`,
-  `PERCENT-COMPLETE:x`, an empty `LAST-MODIFIED:`, a `VALARM` with a bad
-  `TRIGGER`, and a `VTIMEZONE` without a `TZID` that no property refers to.
-  This follows epic plan section 4 ("text `icalendar` can't parse"). Reading
-  such a task anyway (a non-numeric `PRIORITY` as 0, and ignoring bad values in
-  properties calcify doesn't read) changes what a household member sees, so it
-  needs a rule in the epic plan before any code. No sample from a real client
-  shows one of these values yet; the samples captured from Reminders
-  (`calcify-3xr.2`) are the evidence to decide on. (decided by triage,
-  2026-12-29)
+- A malformed value inside a `VTIMEZONE` raises `UnreadableTask`, even when no
+  property refers to that `VTIMEZONE`. Checked with `icalendar` 7.3.3: a
+  `VTIMEZONE` with `TZOFFSETTO:junk`, or with an empty `LAST-MODIFIED:`, beside
+  a VTODO whose times are all in UTC. Lenient reading (epic plan section 4)
+  covers VTODO and `VALARM` only, and the reading table has no row for this
+  case. Reading such a task changes what a household member sees, and it needs
+  a rule for a broken `VTIMEZONE` that a `DUE` does refer to (refuse the task,
+  or read the time in the household timezone as for an unknown `TZID`), so it
+  needs a row in epic plan section 4 before any code. The likely shape is
+  `ignore_exceptions` on the `VTIMEZONE`, `STANDARD` and `DAYLIGHT` classes in
+  calcify's parser, the same way as for VTODO. (decided by triage, 2026-12-29)
 - A `VTIMEZONE` that calcify writes lists every clock change from 1970 to the
   year of the task's latest time, with no upper limit. Checked with a
   Europe/Berlin due date in July: year 2200 writes 8 KB, year 3000 writes

@@ -16,6 +16,7 @@ from calcify.model.tasks import ListId, Task, TaskStatus
 from calcify.store import open_store
 from tests.store.account import (
     TIMEZONE,
+    UNREADABLE,
     account_config,
     make_mixed_calendar,
     put_event,
@@ -151,7 +152,7 @@ def test_unreadable_task_is_left_out_with_a_warning(
 ):
     chores = make_calendar(client, 'chores')
     put_task(client, f'{chores}good.ics', 'good')
-    put_task(client, f'{chores}bad.ics', 'bad', 'PRIORITY:high')
+    put_task(client, f'{chores}bad.ics', 'bad', *UNREADABLE)
 
     assert _summaries(_load(account_config(caldav_server))) == ['good']
     [warning] = warnings(caplog)

@@ -1,3 +1,4 @@
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from itertools import permutations
 from zoneinfo import ZoneInfo
@@ -6,7 +7,7 @@ import pytest
 
 from calcify.codec import NoTask, UnreadableTask
 from calcify.model.tasks import Task, TaskStatus
-from tests.codec.ics import HOUSEHOLD, alarm_before, calendar, read, sample, vtodo
+from tests.codec.ics import HOUSEHOLD, alarm_before, calendar, lines, named, read, sample, save, vtodo
 
 
 def custom_zone_vtodo(offset: str | None, tzid: str = 'Office') -> str:
@@ -225,6 +226,54 @@ def test_start_plus_duration_gives_the_due(start: str, duration: str, due: date)
     assert read(vtodo(start, duration)).due == due
 
 
+UNREFERENCED_VTIMEZONE = calendar(
+    *('BEGIN:VTIMEZONE', 'BEGIN:STANDARD', 'DTSTART:19700101T000000'),
+    *('TZOFFSETFROM:+0100', 'TZOFFSETTO:+0100', 'END:STANDARD', 'END:VTIMEZONE'),
+    *('BEGIN:VTODO', 'UID:abc', 'SUMMARY:x', 'END:VTODO'),
+)
+MALFORMED = [
+    pytest.param(vtodo('SUMMARY:x', 'PRIORITY:high'), 'PRIORITY:high', id='PRIORITY'),
+    pytest.param(vtodo('SUMMARY:x', 'PRIORITY:'), 'PRIORITY:', id='empty PRIORITY'),
+    pytest.param(vtodo('SUMMARY:x', 'GEO:bad'), 'GEO:bad', id='GEO'),
+    pytest.param(vtodo('SUMMARY:x', 'PERCENT-COMPLETE:x'), 'PERCENT-COMPLETE:x', id='PERCENT-COMPLETE'),
+    pytest.param(vtodo('SUMMARY:x', 'LAST-MODIFIED:'), 'LAST-MODIFIED:', id='empty LAST-MODIFIED'),
+    pytest.param(vtodo('SUMMARY:x', 'no colon here'), 'no colon here', id='a line without a value'),
+    pytest.param(
+        vtodo('SUMMARY:x', 'DUE:20261205', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER:junk', 'END:VALARM'),
+        'TRIGGER:junk',
+        id='TRIGGER',
+    ),
+    pytest.param(
+        vtodo('SUMMARY:x', 'BEGIN:VALARM', 'REPEAT:twice', 'END:VALARM'), 'REPEAT:twice', id='in a VALARM, unread'
+    ),
+    pytest.param(UNREFERENCED_VTIMEZONE, 'TZOFFSETTO:+0100', id='VTIMEZONE without a TZID'),
+]
+
+
+@pytest.mark.parametrize(('ics', 'bad_line'), MALFORMED)
+def test_a_malformed_value_does_not_hide_the_task(ics: str, bad_line: str):
+    task = read(ics)
+
+    assert (task.uid, task.summary, task.priority, task.alarm) == ('abc', 'x', 0, None)
+    assert save(ics, task) == ics
+    changed = replace(task, summary='New')
+    saved = save(ics, changed)
+    assert read(saved) == changed
+    if not bad_line.startswith('LAST-MODIFIED'):  # any change stamps it anew
+        assert bad_line in lines(saved)
+
+
+def test_setting_a_priority_replaces_a_malformed_one():
+    ics = vtodo('PRIORITY:high')
+
+    task = replace(read(ics), priority=1)
+
+    saved = save(ics, task)
+
+    assert read(saved) == task
+    assert named(saved, 'PRIORITY') == ['PRIORITY:1']
+
+
 def test_a_malformed_duration_beside_a_due_is_ignored():
     assert read(vtodo('DTSTART:20261205', 'DUE:20261206', 'DURATION:soon')).due == date(2026, 12, 6)
 
@@ -238,6 +287,8 @@ def test_a_malformed_duration_beside_a_due_is_ignored():
         pytest.param(calendar('BEGIN:VTODO', 'SUMMARY:x', 'END:VTODO'), id='no UID'),
         pytest.param(calendar('BEGIN:VTODO', 'UID:', 'END:VTODO'), id='empty UID'),
         pytest.param(vtodo('DUE:tomorrow'), id='unparseable DUE'),
+        pytest.param(vtodo('DTSTART:tomorrow'), id='unparseable DTSTART'),
+        pytest.param(vtodo('COMPLETED:yesterday'), id='unparseable COMPLETED'),
         pytest.param(vtodo('DTSTART:20261205', 'DURATION:soon'), id='unparseable DURATION that gives the due'),
         pytest.param(vtodo('DUE:P1D'), id='DUE is a duration'),
         pytest.param(vtodo('DUE:20261305'), id='DUE is no day'),

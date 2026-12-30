@@ -31,6 +31,10 @@ def make_mixed_calendar(client: httpx2.Client, segment: str, name: str) -> str:
     return url
 
 
+UNREADABLE = ('DTSTART:99991231T200000', 'DURATION:PT1M')
+"""Lines a server takes that calcify can't read: in ``TIMEZONE`` the due date they give is past the last year."""
+
+
 def vtodo(uid: str, *lines: str) -> list[str]:
     return ['BEGIN:VTODO', f'UID:{uid}', 'DTSTAMP:20261201T000000Z', *lines, 'END:VTODO']
 

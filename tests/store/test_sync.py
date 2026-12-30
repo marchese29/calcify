@@ -14,7 +14,15 @@ from calcify.model.config import CalDavConfig
 from calcify.model.ports import DeltaSync, FullSync, StoreError, SyncToken, TaskStore
 from calcify.model.tasks import ListId
 from calcify.store import open_store
-from tests.store.account import TIMEZONE, account_config, make_mixed_calendar, put_event, put_task, warnings
+from tests.store.account import (
+    TIMEZONE,
+    UNREADABLE,
+    account_config,
+    make_mixed_calendar,
+    put_event,
+    put_task,
+    warnings,
+)
 from tests.store.stand_in import Proxy, Reply, multistatus, response, serving
 from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import DAV, delete_object, etag, make_calendar
@@ -151,16 +159,16 @@ def test_task_added_and_deleted_between_syncs_is_not_reported(client: httpx2.Cli
     assert _is_empty(store.delta(token))
 
 
-@pytest.mark.parametrize('unreadable', ['PRIORITY:high', 'SUMMARY:\uffff'])
+@pytest.mark.parametrize('unreadable', [UNREADABLE, ('SUMMARY:\uffff',)], ids=['no due date', 'bad XML'])
 def test_task_that_becomes_unreadable_is_removed_until_repaired(
-    client: httpx2.Client, chores: str, store: _Store, caplog: pytest.LogCaptureFixture, unreadable: str
+    client: httpx2.Client, chores: str, store: _Store, caplog: pytest.LogCaptureFixture, unreadable: tuple[str, ...]
 ):
     put_task(client, f'{chores}bad.ics', 'bad')
     put_task(client, f'{chores}other.ics', 'other')
     token = store.load().token
 
     put_task(client, f'{chores}other.ics', 'other', 'SUMMARY:Changed')
-    put_task(client, f'{chores}bad.ics', 'bad', unreadable)
+    put_task(client, f'{chores}bad.ics', 'bad', *unreadable)
     broken = store.delta(token)
 
     assert (_upserted(broken), broken.removed) == (['other'], ('bad',))

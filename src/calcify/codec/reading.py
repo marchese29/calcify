@@ -6,7 +6,8 @@ from datetime import UTC, datetime, timedelta
 from typing import Any, override
 from zoneinfo import ZoneInfo
 
-from icalendar import Component, Timezone, vUnknown
+from icalendar import Alarm as VAlarm
+from icalendar import Component, Timezone, Todo, vUnknown
 from icalendar.cal.component_factory import ComponentFactory
 from icalendar.parser import Contentline, Parameters
 from icalendar.parser.ical.component import ComponentIcalParser
@@ -64,6 +65,22 @@ class Trigger:
             return CalendarDuration.between(fires, due_at.astimezone(timezone))
         except OverflowError:  # a time or a count of days leaves the years there are
             return None
+
+
+class _LenientTodo(Todo):
+    ignore_exceptions = True
+
+
+class _LenientAlarm(VAlarm):
+    ignore_exceptions = True
+
+
+def _components() -> ComponentFactory:
+    """``icalendar``'s components, but a VTODO or VALARM keeps a malformed value instead of raising."""
+    factory = ComponentFactory()
+    factory.add_component_class(_LenientTodo)
+    factory.add_component_class(_LenientAlarm)
+    return factory
 
 
 class _Parser(ComponentIcalParser):
@@ -148,7 +165,7 @@ def readable_alarms(
 
 
 def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
-    components = _Parser(ics, ComponentFactory(), Component.types_factory).parse()
+    components = _Parser(ics, _components(), Component.types_factory).parse()
     if not components:
         raise ValueError('no iCalendar component')
     children = [child for calendar in components for child in calendar.subcomponents]
@@ -162,7 +179,8 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
     if not uid:
         raise ValueError('no UID')
 
-    vtimezones = {str(child['TZID']): child for child in children if isinstance(child, Timezone)}
+    # one without a TZID can't be referred to
+    vtimezones = {str(child['TZID']): child for child in children if isinstance(child, Timezone) and 'TZID' in child}
 
     def when(name: str) -> DueDate | None:
         """A property's time, in the zone it is written in."""
@@ -186,7 +204,7 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
     alarm = next(iter(readable_alarms(triggers, due, start, timezone).values()), None)
     completed_at = held(when('COMPLETED'))
     completed = None if completed_at is None else at_midnight(completed_at, timezone)
-    priority = int(_first(todo, 'PRIORITY') or 0)
+    priority = _priority(todo)
 
     task = Task(
         list_id=list_id,
@@ -198,7 +216,7 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
         start=held(start),
         status=read_status(read_text(todo, 'STATUS'), completed),
         completed=completed,
-        priority=priority if 0 <= priority <= 9 else 0,
+        priority=priority,
         categories=tuple(str(category) for line in _all(todo, 'CATEGORIES') for category in line.cats if category),
         alarm=None if alarm is None else Alarm(alarm),
         template_id=read_text(todo, 'X-CALCIFY-TEMPLATE') or None,
@@ -206,6 +224,15 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
         assignee=read_text(todo, 'X-CALCIFY-ASSIGNEE') or None,
     )
     return Reading(todo, task, due, start, triggers, vtimezones)
+
+
+def _priority(todo: Component) -> int:
+    """0, undefined, for one that is out of range or no number."""
+    try:
+        priority = int(_first(todo, 'PRIORITY') or 0)
+    except ValueError:
+        return 0
+    return priority if 0 <= priority <= 9 else 0
 
 
 def _trigger(valarm: Component, vtimezones: Mapping[str, Timezone], timezone: ZoneInfo) -> Trigger | None:

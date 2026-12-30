@@ -4,7 +4,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from calcify.codec import UnreadableTask
+from calcify.codec import NoTask, UnreadableTask
 from calcify.model.tasks import Alarm, Task, TaskStatus
 from tests.codec.ics import HOUSEHOLD, calendar, read, sample, vtodo
 
@@ -224,7 +224,6 @@ def test_start_plus_duration_gives_the_due(start: str, duration: str, due: date)
         pytest.param('', id='empty'),
         pytest.param('Dear diary', id='not iCalendar'),
         pytest.param('BEGIN:VCALENDAR\r\nBEGIN:VTODO\r\nUID:abc\r\n', id='cut off'),
-        pytest.param(calendar(), id='no VTODO'),
         pytest.param(calendar('BEGIN:VTODO', 'SUMMARY:x', 'END:VTODO'), id='no UID'),
         pytest.param(calendar('BEGIN:VTODO', 'UID:', 'END:VTODO'), id='empty UID'),
         pytest.param(vtodo('DUE:tomorrow'), id='unparseable DUE'),
@@ -240,3 +239,31 @@ def test_start_plus_duration_gives_the_due(start: str, duration: str, due: date)
 def test_an_unreadable_object_raises_unreadable_task(ics: str):
     with pytest.raises(UnreadableTask):
         read(ics)
+
+
+@pytest.mark.parametrize(
+    'ics',
+    [
+        pytest.param(calendar(), id='empty calendar'),
+        pytest.param(calendar('BEGIN:VEVENT', 'UID:abc', 'END:VEVENT'), id='event'),
+    ],
+)
+def test_text_without_a_vtodo_raises_no_task(ics: str):
+    with pytest.raises(NoTask):
+        read(ics)
+
+
+@pytest.mark.parametrize(
+    'ics',
+    [
+        pytest.param('', id='empty'),
+        pytest.param('Dear diary', id='not iCalendar'),
+        pytest.param('BEGIN:VTODO\r\nUID:abc\r\nSUMMARY:x\r\nEND:VTODO\r\n', id='VTODO outside a VCALENDAR'),
+        pytest.param('BEGIN:HELLO\r\nEND:HELLO\r\n', id='not a VCALENDAR'),
+    ],
+)
+def test_text_that_is_not_a_calendar_is_more_than_no_task(ics: str):
+    with pytest.raises(UnreadableTask) as raised:
+        read(ics)
+
+    assert type(raised.value) is UnreadableTask

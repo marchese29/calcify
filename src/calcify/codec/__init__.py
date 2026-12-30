@@ -3,7 +3,7 @@
 It does no I/O, and it is the only module that knows the format.
 """
 
-from calcify.codec.reading import UnreadableTask, decode
+from calcify.codec.reading import NoTask, UnreadableTask, decode
 from calcify.codec.writing import UnwritableTask, create, update
 
-__all__ = ['UnreadableTask', 'UnwritableTask', 'create', 'decode', 'update']
+__all__ = ['NoTask', 'UnreadableTask', 'UnwritableTask', 'create', 'decode', 'update']

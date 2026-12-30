@@ -62,6 +62,13 @@ def write_time(value: DueDate, timezone: ZoneInfo) -> tuple[str, ZoneInfo | None
     return write_utc(value), None
 
 
+def as_read(value: DueDate | None, timezone: ZoneInfo) -> DueDate | None:
+    """``value`` as it reads back once written, in the zone it is written in."""
+    if not isinstance(value, datetime):
+        return value
+    return value.astimezone(write_time(value, timezone)[1] or ZoneInfo('UTC'))
+
+
 def write_utc(value: datetime) -> str:
     """What follows a property name for ``value`` in UTC."""
     return f':{_wall_time(value.astimezone(UTC))}Z'

@@ -5,11 +5,10 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from calcify.codec import UnreadableTask, UnwritableTask, create, update
-from calcify.model.tasks import Task, TaskStatus
-from tests.codec.ics import HOUSEHOLD, SAMPLES, calendar, read, sample, vtodo
+from calcify.codec import UnreadableTask, UnwritableTask, create
+from calcify.model.tasks import Alarm, Task, TaskStatus
+from tests.codec.ics import HOUSEHOLD, NOW, SAMPLES, calendar, change, lines, named, read, sample, save, vtodo
 
-NOW = datetime(2026, 12, 29, 6, 30, tzinfo=timezone(timedelta(hours=-6)))
 STAMP = '20261229T123000Z'
 BERLIN = ZoneInfo('Europe/Berlin')
 DAY = date(2026, 12, 5)
@@ -24,24 +23,8 @@ def foreign() -> str:
     return sample('foreign-data')
 
 
-def save(ics: str, task: Task) -> str:
-    return update(ics, task, now=NOW, timezone=HOUSEHOLD)
-
-
-def change(ics: str, **fields: Any) -> str:
-    return save(ics, replace(read(ics), **fields))
-
-
 def new(task: Task) -> str:
     return create(task, now=NOW, timezone=HOUSEHOLD)
-
-
-def lines(ics: str) -> list[str]:
-    return ics.split('\r\n')
-
-
-def named(ics: str, name: str) -> list[str]:
-    return [line for line in lines(ics) if line.startswith((f'{name}:', f'{name};'))]
 
 
 def instant(value: object) -> datetime:
@@ -272,6 +255,8 @@ UNWRITABLE: list[dict[str, Any]] = [
     {'start': TIME, 'due': DAY},
     {'start': DAY, 'due': DAY - timedelta(days=1)},
     {'start': SECOND_PASS.astimezone(HOUSEHOLD), 'due': FIRST_PASS.astimezone(HOUSEHOLD)},
+    {'alarm': Alarm(timedelta(hours=1))},
+    {'due': DAY, 'alarm': Alarm(timedelta(seconds=-1))},
 ]
 
 
@@ -288,6 +273,13 @@ def test_a_value_that_cannot_be_written_is_refused(fields: dict[str, Any]):
 def test_update_refuses_another_uid():
     with pytest.raises(UnwritableTask):
         change(vtodo(), uid='other')
+
+
+def test_update_refuses_to_clear_due_and_keep_the_alarm():
+    ics = vtodo('DUE:20261205T180000Z', 'BEGIN:VALARM', 'ACTION:DISPLAY', 'TRIGGER;RELATED=END:PT0S', 'END:VALARM')
+
+    with pytest.raises(UnwritableTask):
+        change(ics, due=None)
 
 
 @pytest.mark.parametrize('uid', ['', 'a\nb'])
@@ -321,6 +313,7 @@ FULL = Task(
     completed=datetime(2026, 12, 5, 17, tzinfo=UTC),
     priority=5,
     categories=('home', 'garden'),
+    alarm=Alarm(timedelta(hours=1)),
     template_id='water',
     prev_uid='earlier',
     assignee='dan',

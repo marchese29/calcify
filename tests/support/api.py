@@ -1,20 +1,58 @@
 """Helpers for tests of the app's routes."""
 
+import threading
 from collections.abc import AsyncGenerator
 from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime, timedelta, timezone
 
 import httpx2
+import pytest
 
 from calcify.api import Context, attach
 from calcify.api.session import SESSION_COOKIE
 from calcify.app import app
-from calcify.db import Identity
+from calcify.db import Database, Identity
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import WritableTaskStore
-from calcify.model.tasks import Alarm, ETag, ListId, Task, TaskUid
+from calcify.model.tasks import Alarm, ETag, ListId, Task, TaskUid, TemplateId
+from calcify.model.templates import NoSchedule, Template
 from calcify.state import State, load_state
+from tests.support.event_stream import LIMIT_SECONDS
+
+SETTLE_SECONDS = 0.5
+"""How long the other side of a held database call is given to finish. Under a lock it can't, and the test goes on."""
+
+
+def hold(monkeypatch: pytest.MonkeyPatch, database: Database, method: str) -> tuple[threading.Event, threading.Event]:
+    """Holds the database method once it has done its work, before it returns. Gives ``reached`` and ``release``."""
+    real = getattr(database, method)
+    reached, release = threading.Event(), threading.Event()
+
+    def held(*args: object) -> object:
+        result = real(*args)
+        reached.set()
+        _ = release.wait(LIMIT_SECONDS)
+        return result
+
+    monkeypatch.setattr(database, method, held)
+    return reached, release
+
+
+def a_template(template_id: TemplateId = 'bins', summary: str = 'Take out the bins') -> Template:
+    return Template(
+        id=template_id,
+        summary=summary,
+        description=None,
+        priority=0,
+        categories=(),
+        alarm=None,
+        list_id='chores',
+        schedule=NoSchedule(),
+        on_completed=(),
+        apply_edits_to_open_instances=False,
+    )
+
 
 EVERY_FIELD = {
     'summary': 'Water the plants',

@@ -9,6 +9,7 @@ from typing import Annotated
 from fastapi import Depends, FastAPI, Request
 
 from calcify.api.membership import Membership
+from calcify.api.template_catalog import TemplateCatalog
 from calcify.db import Database
 from calcify.model.config import OidcConfig
 from calcify.model.ports import TaskFeed, TaskWriter
@@ -27,6 +28,8 @@ class Context:
     """Writes tasks through the local copy."""
     membership: Membership
     """Changes the members of ``database``."""
+    templates: TemplateCatalog
+    """Changes the templates of ``database``."""
     admin: MemberId | None = None
     """The member who may manage members. ``None`` means nobody."""
     keep_alive_seconds: float = 20

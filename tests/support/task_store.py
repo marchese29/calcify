@@ -1,19 +1,21 @@
-"""An in-memory `TaskStore`, which tests also drive as another client of the same server."""
+"""An in-memory `WritableTaskStore`, which tests also drive as another client of the same server."""
 
 import secrets
 from collections.abc import Iterable, Sequence
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 
-from calcify.model.ports import DeltaSync, FullSync, StoreError, SyncToken
+from calcify.model.ports import Conflict, DeltaSync, FullSync, NotFound, StoreError, SyncToken
 from calcify.model.tasks import ListId, Task, TaskList, TaskUid
 
 
 @dataclass(frozen=True)
 class _Snapshot:
-    """A list as it was when a token was issued."""
+    """What a token's holder knows: the list when the token was issued, plus what `create` has stored since."""
 
     list_id: ListId
     tasks: dict[TaskUid, Task]
+    created: dict[TaskUid, None] = field(default_factory=dict)
+    """What `create` has stored since, and `delete` has not removed. The token's holder knows of these too."""
 
 
 class InMemoryTaskStore:
@@ -41,9 +43,27 @@ class InMemoryTaskStore:
             return await self.load(list_id)
         return DeltaSync(
             upserted=tuple(task for uid, task in tasks.items() if before.tasks.get(uid) != task),
-            removed=tuple(uid for uid in before.tasks if uid not in tasks),
+            removed=tuple(uid for uid in dict.fromkeys((*before.tasks, *before.created)) if uid not in tasks),
             token=self._issue_token(list_id, tasks),
         )
+
+    async def create(self, task: Task) -> Task:
+        if task.uid in self._writable(task.list_id):
+            raise Conflict(f'task {task.uid!r} already exists')
+        stored = self.put(task)
+        for snapshot in self._snapshots_of(task.list_id):
+            snapshot.created[task.uid] = None
+        return stored
+
+    async def update(self, task: Task) -> Task:
+        self._check_held(task)
+        return self.put(task)
+
+    async def delete(self, task: Task):
+        self._check_held(task)
+        self.remove(task.list_id, task.uid)
+        for snapshot in self._snapshots_of(task.list_id):
+            _ = snapshot.created.pop(task.uid, None)
 
     def put(self, task: Task) -> Task:
         """Add or replace a task, as another client would. Returns it as stored, with its new ETag."""
@@ -83,6 +103,20 @@ class InMemoryTaskStore:
         if list_id not in self._tasks:
             raise StoreError(f'no task list {list_id!r}')
         return self._tasks[list_id]
+
+    def _writable(self, list_id: ListId) -> dict[TaskUid, Task]:
+        self._check_reachable()
+        if list_id not in self._tasks:
+            raise NotFound(f'no task list {list_id!r}')
+        return self._tasks[list_id]
+
+    def _check_held(self, task: Task):
+        held = self._writable(task.list_id).get(task.uid)
+        if held is None or held.etag != task.etag:
+            raise Conflict(f'task {task.uid!r} is not at ETag {task.etag!r}')
+
+    def _snapshots_of(self, list_id: ListId) -> Iterable[_Snapshot]:
+        return (snapshot for snapshot in self._snapshots.values() if snapshot.list_id == list_id)
 
     def _issue_token(self, list_id: ListId, tasks: dict[TaskUid, Task]) -> SyncToken:
         token = secrets.token_hex(16)

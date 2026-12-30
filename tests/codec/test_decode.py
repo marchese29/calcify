@@ -48,6 +48,10 @@ def test_absent_properties_read_as_defaults():
     assert read(sample('title-only')) == Task(list_id='home', uid='title-only', etag='"etag-1"', summary='Buy milk')
 
 
+def test_a_task_without_a_summary_is_read_with_an_empty_one():
+    assert read(vtodo('DUE:20261205')).summary == ''
+
+
 def test_a_timed_reminder_is_read_with_its_alarm():
     due = datetime(2026, 12, 3, 9, tzinfo=ZoneInfo('America/Los_Angeles'))
 

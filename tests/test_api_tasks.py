@@ -33,6 +33,8 @@ FULL = every_field_task(CHORES.id, 'a', '')
 """A task with every field of ``TaskPatch`` set."""
 INVALID = [
     pytest.param({}, id='no summary'),
+    pytest.param({'summary': ''}, id='empty summary'),
+    pytest.param({'summary': '  '}, id='summary of whitespace'),
     pytest.param({'summary': 'x', 'colour': 'red'}, id='unknown field'),
     pytest.param({'summary': 'x', 'priority': 10}, id='priority of 10'),
     pytest.param({'summary': 'x', 'due': '2027-01-02T09:30:00'}, id='due without a timezone'),
@@ -295,10 +297,12 @@ def test_a_named_field_is_the_only_one_changed(
     ('body', 'headers'),
     [
         ({'summary': None}, {'If-Match': '"1"'}),
+        ({'summary': ''}, {'If-Match': '"1"'}),
+        ({'summary': '  '}, {'If-Match': '"1"'}),
         ({'colour': 'red'}, {'If-Match': '"1"'}),
         ({'summary': 'x'}, {}),
     ],
-    ids=['null summary', 'unknown field', 'no If-Match'],
+    ids=['null summary', 'empty summary', 'summary of whitespace', 'unknown field', 'no If-Match'],
 )
 def test_an_invalid_edit_is_refused_before_the_task_is_looked_up(
     run: Callable[[Test], None], body: dict[str, object], headers: dict[str, str]
@@ -459,6 +463,26 @@ def test_an_assignee_that_names_no_member_cannot_be_set_again(run: Callable[[Tes
 
         assert response.status_code == 422
         assert await calcify.held() == (held,)
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('body', 'summary'),
+    [({'priority': 1}, ''), ({'summary': 'Bins'}, 'Bins')],
+    ids=['another field', 'a title'],
+)
+def test_a_task_another_client_left_untitled_can_be_edited(
+    run: Callable[[Test], None], body: dict[str, object], summary: str
+):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, replace(task('a'), summary=''))
+
+        response = await patch(calcify, held, body)
+
+        assert response.status_code == 200
+        (stored,) = await calcify.held()
+        assert stored.summary == summary
 
     run(test)
 

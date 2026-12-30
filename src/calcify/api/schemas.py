@@ -45,6 +45,10 @@ type Duration = Annotated[
 type Priority = Annotated[int, Field(ge=0, le=9)]
 """iCalendar ``PRIORITY``: 0 is undefined, 1 is highest, 9 is lowest."""
 
+Summary = Annotated[str, Field(pattern=r'\S')]
+"""A task's title as a request gives it, with something in it besides whitespace. It is stored as sent."""
+# Not a `type` statement, which would publish a reference in place of a string in the JSON schema.
+
 
 class Schema(BaseModel):
     """Base for every API body: unknown fields are rejected rather than silently dropped."""
@@ -106,7 +110,7 @@ class Task(Schema):
 class TaskCreate(Schema):
     """Body of ``POST /lists/{list}/tasks``: a one-off task."""
 
-    summary: str
+    summary: Summary
     description: str | None = None
     due: DueDate | None = None
     start: DueDate | None = None
@@ -119,10 +123,10 @@ class TaskCreate(Schema):
 class TaskPatch(Schema):
     """Body of ``PATCH /lists/{list}/tasks/{uid}``. Only the fields present are changed.
 
-    ``null`` clears a field. ``summary`` can't be ``null``.
+    ``null`` clears a field. ``summary`` can't be ``null``, empty or only whitespace.
     """
 
-    summary: str = Field(default_factory=str)
+    summary: Summary = Field(default_factory=str)
     """The default is never read: the handler takes the summary only when the body names it."""
     description: str | None = None
     due: DueDate | None = None

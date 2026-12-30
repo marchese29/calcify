@@ -23,6 +23,20 @@ def test_a_patch_cannot_clear_the_summary():
         schemas.TaskPatch.model_validate({'summary': None})
 
 
+@pytest.mark.parametrize('schema', [schemas.TaskCreate, schemas.TaskPatch])
+@pytest.mark.parametrize('summary', ['', ' \t\n\u00a0'], ids=['empty', 'only whitespace'])
+def test_a_blank_summary_is_rejected(schema: type[schemas.Schema], summary: str):
+    with pytest.raises(ValidationError):
+        schema.model_validate({'summary': summary})
+
+
+@pytest.mark.parametrize('schema', [schemas.TaskCreate, schemas.TaskPatch])
+def test_a_summary_is_taken_as_sent(schema: type[schemas.Schema]):
+    body = {'summary': ' Bins '}
+
+    assert schema.model_validate(body).model_dump(exclude_unset=True) == body
+
+
 @pytest.mark.parametrize('body', [{}, {'summary': 'x'}], ids=['no summary', 'a summary'])
 def test_a_patch_may_leave_the_summary_out_or_replace_it(body: dict[str, str]):
     patch = schemas.TaskPatch.model_validate(body)

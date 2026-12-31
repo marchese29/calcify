@@ -13,7 +13,7 @@ from calcify.api.membership import Membership
 from calcify.api.template_catalog import TemplateCatalog
 from calcify.db import Database
 from calcify.model.config import OidcConfig
-from calcify.model.ports import TaskFeed, TaskWriter
+from calcify.model.ports import TaskFeed, TaskReader, TaskWriter
 from calcify.model.tasks import MemberId
 
 
@@ -27,6 +27,8 @@ class Context:
     """The local copy."""
     writer: TaskWriter
     """Writes tasks through the local copy."""
+    reader: TaskReader
+    """Reads every task of the local copy, finished ones included."""
     membership: Membership
     """Changes the members of ``database``."""
     templates: TemplateCatalog

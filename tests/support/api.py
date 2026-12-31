@@ -111,7 +111,7 @@ def session_cookie(token: str) -> dict[str, str]:
 async def serving_tasks(context: Context, store: WritableTaskStore) -> AsyncGenerator[tuple[httpx2.AsyncClient, State]]:
     """The app with a local copy of ``store``, and a signed-in client that runs it on this event loop."""
     state = await load_state(store)
-    context = replace(context, feed=state, writer=state)
+    context = replace(context, feed=state, writer=state, reader=state)
     attach(app, context)
     headers = session_cookie(sign_in(context))
     transport = httpx2.ASGITransport(app)

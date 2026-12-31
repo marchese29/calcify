@@ -152,7 +152,7 @@ class Reactor:
     async def _handle(self, change: Change):
         match change:
             case SyncFinished():
-                await self._steps.retry(complete=change.complete)
+                await self._steps.retry(began=change.began, complete=change.complete)
                 if change.complete and not self._steps.trigger_waits():
                     began = _whole_seconds(change.began)
                     try:

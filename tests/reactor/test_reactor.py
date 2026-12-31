@@ -10,7 +10,7 @@ import pytest
 
 from calcify.model.ports import StoreError
 from calcify.model.tasks import Task, TaskList, TaskStatus, TemplateId
-from calcify.reactor import MAX_TRIES, Completion
+from calcify.reactor import COUNT_APART, MAX_TRIES, Completion
 from calcify.state import MAX_PENDING_CHANGES
 from tests.reactor.helpers import (
     A_DAY_LATER,
@@ -501,13 +501,37 @@ def test_nothing_is_saved_while_a_write_of_a_trigger_waits(succeeds: bool):
             _ = await world.complete('bin')
 
             for _ in range(MAX_TRIES - 1):
+                world.began += COUNT_APART
                 await world.sync()
             assert world.checkpoint.saves == []
 
             if succeeds:
                 world.actions.failing.clear()
+            world.began += COUNT_APART
             await world.sync()
-            assert world.checkpoint.saves == [SAVED]
+            assert world.checkpoint.saves == [SAVED + MAX_TRIES * COUNT_APART]
+
+    asyncio.run(run())
+
+
+def test_tries_are_counted_by_when_the_passes_began_and_not_by_the_clock():
+    async def run():
+        async with running(NOON) as world:
+            world.definitions.add(template('bins', 'next'))
+            world.actions.failing = {'next'}
+            _ = await world.add('bin', 'bins')
+            _ = await world.complete('bin')
+
+            for _ in range(2 * MAX_TRIES):
+                await world.sync()
+            assert world.checkpoint.saves == []
+
+            # The reactor's clock stands still throughout.
+            for _ in range(MAX_TRIES - 1):
+                world.began += COUNT_APART
+                await world.sync()
+            await world.sync()
+            assert world.actions.tries('next') == 1 + 2 * MAX_TRIES + MAX_TRIES - 1
 
     asyncio.run(run())
 

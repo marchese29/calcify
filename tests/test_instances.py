@@ -1,3 +1,4 @@
+from dataclasses import fields, replace
 from datetime import UTC, date, datetime
 from zoneinfo import ZoneInfo
 
@@ -5,7 +6,7 @@ import pytest
 
 from calcify.codec import create, decode
 from calcify.model.duration import CalendarDuration
-from calcify.model.instances import new_instance
+from calcify.model.instances import Copied, copied, new_instance, with_copied
 from calcify.model.tasks import Alarm, DueDate, Task
 from calcify.model.templates import NoSchedule, Template
 
@@ -48,6 +49,21 @@ def test_a_new_instance_is_an_open_task_with_the_fields_of_its_template():
 
 def test_an_instance_with_no_due_date_has_no_alarm():
     assert instance(None).alarm is None
+
+
+def test_every_copied_field_reaches_the_task():
+    values = copied(TEMPLATE)
+    task = with_copied(Task(list_id='kitchen', uid='new', etag='', summary='', due=date(2027, 1, 5)), values)
+
+    # the type checker can't tell that a field of `Copied` is never applied
+    for field in fields(Copied):
+        assert getattr(task, field.name) == getattr(values, field.name), field.name
+
+
+def test_only_the_alarm_is_applied_without_the_fields():
+    task = Task(list_id='kitchen', uid='new', etag='', summary='Recycling', due=date(2027, 1, 5))
+
+    assert with_copied(task, copied(TEMPLATE), fields=False) == replace(task, alarm=ALARM)
 
 
 @pytest.mark.parametrize('due', [date(2027, 1, 5), datetime(2027, 1, 5, 19, 30, tzinfo=LA), None])

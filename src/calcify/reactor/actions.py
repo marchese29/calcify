@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from calcify.model.assignment import UnknownMember, assign, next_assignee
 from calcify.model.changes import TemplateUpdated
-from calcify.model.instances import new_instance
+from calcify.model.instances import copied, new_instance, with_copied
 from calcify.model.ports import Conflict, Definitions, NotFound, TaskReader, TaskWriter
 from calcify.model.schedules import first_due, next_due, offset_due
 from calcify.model.tasks import DueDate, ListId, Member, Task, TaskStatus, TaskUid, TemplateId
@@ -49,11 +49,6 @@ def _derived_uid(position: int, completion: Completion) -> TaskUid:
 
 def _is_open_instance(task: Task, template_id: TemplateId) -> bool:
     return task.is_open and task.template_id == template_id
-
-
-def _copied_fields(template: Template) -> tuple[object, ...]:
-    """What an instance copies from its template, whatever its due date is."""
-    return (template.summary, template.description, template.priority, template.categories, template.alarm)
 
 
 def _updated(task: Task, changes: InstanceChanges, members: Collection[Member]) -> Task:
@@ -114,7 +109,7 @@ class TaskActions:
     def rewrites(self, edit: TemplateUpdated) -> Sequence[Write]:
         """A write for each instance of the edited template that is open now, if the edit reaches them."""
         before, after = edit.before, edit.after
-        fields = _copied_fields(before) != _copied_fields(after)
+        fields = copied(before) != copied(after)
         schedule = before.schedule != after.schedule
         if not after.apply_edits_to_open_instances or not (fields or schedule):
             return ()
@@ -176,16 +171,8 @@ class TaskActions:
         def rewritten(task: Task) -> Task:
             if schedule:
                 task = replace(task, due=self._due_again(task, template))
-            if fields:
-                task = replace(
-                    task,
-                    summary=template.summary,
-                    description=template.description,
-                    priority=template.priority,
-                    categories=template.categories,
-                )
-            # an alarm is relative to the due date, and the codec refuses one without it
-            return replace(task, alarm=None if task.due is None else template.alarm)
+            # the alarm even if no field changed, as the due date may have come or gone
+            return with_copied(task, copied(template), fields=fields)
 
         await self._change_instance(list_id, uid, template_id, rewritten)
 

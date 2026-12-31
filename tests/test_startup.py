@@ -6,7 +6,8 @@ import socket
 import sqlite3
 import threading
 import time
-from collections.abc import Iterator
+from collections.abc import AsyncGenerator, Iterator
+from contextlib import asynccontextmanager
 from dataclasses import replace
 from datetime import datetime
 from pathlib import Path
@@ -23,12 +24,15 @@ import calcify.app
 from calcify.api.context import Context
 from calcify.db import Database, StoredCheckpoint
 from calcify.model.ports import StoreError
+from calcify.sources import open_jmap_stream
+from calcify.sources.jmap_stream import EventName, JmapStreamError
 from tests.support.account import put_task
 from tests.support.api import session_cookie
 from tests.support.caldav_client import complete_object, make_calendar
 from tests.support.calcify_process import (
     CLIENT_SECRET,
     LIMIT_SECONDS,
+    STOP_LIMIT_SECONDS,
     Settings,
     behind,
     calcify_process,
@@ -41,8 +45,9 @@ from tests.support.calcify_process import (
     stops,
 )
 from tests.support.chores import add_chores, followed_up
+from tests.support.jmap import jmap_url
 from tests.support.process import free_port
-from tests.support.stand_in import DROPPED, Proxy, Reply, Request
+from tests.support.stand_in import DROPPED, Proxy, Reply, Request, stand_in
 
 
 @pytest.mark.parametrize('config', [None, ''], ids=['unset', 'empty'])
@@ -435,6 +440,81 @@ def test_no_task_is_left_after_the_lifespan(
             _ = context.database.members()
 
     asyncio.run(main())
+
+
+@pytest.mark.parametrize('server', ['nothing listens', 'answers 404'])
+def test_it_serves_and_polls_when_push_cannot_work(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client, server: str
+):
+    chores = make_calendar(dav, 'chores')
+
+    with stand_in({'/.well-known/jmap': Reply(404, '')}) as jmap:
+        base = jmap.url if server == 'answers 404' else f'http://127.0.0.1:{free_port()}/'
+        config = replace(settings, jmap_url=f'{base}.well-known/jmap').write(tmp_path / 'calcify.toml')
+
+        with calcify_process(port, str(config), tmp_path / 'log') as process:
+            assert serves(port, process)
+            token = sign_in(settings)
+            put_task(dav, f'{chores}first.ics', 'first')
+            eventually(lambda: 'first' in snapshot_uids(settings, token))
+            eventually(lambda: 'JMAP event stream: ' in (tmp_path / 'log').read_text())
+
+            # The source is waiting to connect again.
+            _ = stops(process, signal.SIGTERM)
+
+    assert_stopped_cleanly(tmp_path / 'log')
+
+
+def leave_the_lifespan_with_push(
+    tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch, url: str, *, once: str
+):
+    """Run calcify's lifespan with push from ``url``, and leave it ``once`` a stream is 'open' or has 'failed'."""
+    config = replace(settings, jmap_url=url).write(tmp_path / 'calcify.toml')
+    monkeypatch.setenv('CALCIFY_CONFIG', str(config))
+    monkeypatch.setattr(calcify.app.app, 'state', State())
+
+    async def main():
+        reached = {'open': asyncio.Event(), 'failed': asyncio.Event()}
+
+        @asynccontextmanager
+        async def watched(url: str, username: str, password: str) -> AsyncGenerator[AsyncGenerator[EventName]]:
+            try:
+                async with open_jmap_stream(url, username, password) as events:
+                    reached['open'].set()
+                    yield events
+            except JmapStreamError:
+                reached['failed'].set()
+                raise
+
+        monkeypatch.setattr(calcify.app, 'open_jmap_stream', watched)
+        loop = asyncio.get_running_loop()
+        async with asyncio.timeout(LIMIT_SECONDS + STOP_LIMIT_SECONDS):
+            async with calcify.app.app.router.lifespan_context(calcify.app.app):
+                async with asyncio.timeout(LIMIT_SECONDS):
+                    _ = await reached[once].wait()
+                leaving = loop.time()
+        assert loop.time() - leaving < STOP_LIMIT_SECONDS
+        assert asyncio.all_tasks() == {asyncio.current_task()}
+
+    asyncio.run(main())
+
+
+def test_no_task_is_left_while_push_waits_to_connect(
+    tmp_path: Path, settings: Settings, dav: httpx2.Client, monkeypatch: pytest.MonkeyPatch
+):
+    _ = make_calendar(dav, 'chores')
+    nothing = f'http://127.0.0.1:{free_port()}/.well-known/jmap'
+
+    leave_the_lifespan_with_push(tmp_path, settings, monkeypatch, nothing, once='failed')
+
+
+@pytest.mark.usefixtures('stalwart_only')
+def test_no_task_is_left_with_a_push_stream_open(
+    tmp_path: Path, settings: Settings, dav: httpx2.Client, monkeypatch: pytest.MonkeyPatch
+):
+    _ = make_calendar(dav, 'chores')
+
+    leave_the_lifespan_with_push(tmp_path, settings, monkeypatch, jmap_url(settings.caldav), once='open')
 
 
 @pytest.mark.usefixtures('lifespan_config')

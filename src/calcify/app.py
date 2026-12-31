@@ -17,9 +17,10 @@ from calcify.api import Context, Membership, TemplateCatalog, attach
 from calcify.api import router as api_router
 from calcify.config import ConfigError, load_config
 from calcify.db import Database, StoredCheckpoint, StoredDefinitions
+from calcify.model.config import CalDavConfig
 from calcify.reactor import Reactor, TaskActions
-from calcify.sources import Polling
-from calcify.state import load_state
+from calcify.sources import ChangeSource, JmapPush, Polling, open_jmap_stream
+from calcify.state import State, load_state
 from calcify.store import open_store
 
 REACTOR_RETRY_SECONDS = 60
@@ -102,6 +103,18 @@ async def _keep_running(reactor: Reactor):
         await asyncio.sleep(REACTOR_RETRY_SECONDS)
 
 
+def change_sources(caldav: CalDavConfig, state: State, reactor: Reactor) -> tuple[ChangeSource, ...]:
+    """What decides when the copy syncs. With push, polling is quick while something is wrong."""
+    if caldav.jmap_url is None:
+        return (Polling(caldav.poll_interval_seconds),)
+    push = JmapPush(partial(open_jmap_stream, caldav.jmap_url, caldav.username, caldav.password))
+
+    def quickly() -> bool:
+        return not state.last_pass_complete or reactor.step_waits or not push.healthy
+
+    return (Polling(caldav.poll_interval_seconds, quickly), push)
+
+
 @asynccontextmanager
 async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Nothing is served until every list has loaded. Any failure up to then ends the process."""
@@ -139,8 +152,9 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                     ),
                     now=now,
                 )
+                sources = change_sources(config.caldav, state, reactor)
                 background = (
-                    asyncio.create_task(Polling(config.caldav.poll_interval_seconds).run(state.sync)),
+                    *(asyncio.create_task(source.run(state.sync)) for source in sources),
                     asyncio.create_task(_keep_running(reactor)),
                 )
                 try:

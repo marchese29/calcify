@@ -309,7 +309,6 @@ def test_postpone_skip_and_history(caldav_server: CalDavAccount, identity_provid
 
 
 @pytest.mark.usefixtures('stalwart_only')
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='calcify has no JMAP push yet')
 def test_jmap_push(
     caldav_server: CalDavAccount,
     new_caldav_account: Callable[[], CalDavAccount],

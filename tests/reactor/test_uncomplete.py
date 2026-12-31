@@ -5,11 +5,12 @@ import logging
 from collections.abc import Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import date, datetime, timedelta
 
 import pytest
 
 from calcify.model.ports import StoreError
+from calcify.model.schedules import postponed
 from calcify.model.tasks import Member, Task, TaskStatus, TaskUid
 from calcify.model.templates import Action, CreateAction, FixedAssignee, InstanceChanges, ScheduleDue, UpdateAction
 from tests.reactor.helpers import (
@@ -31,7 +32,7 @@ from tests.reactor.helpers import (
     started,
 )
 from tests.state.helpers import CHORES, ERRANDS
-from tests.support.account import warnings
+from tests.support.account import TIMEZONE, warnings
 
 LATER = NOON + timedelta(hours=1)
 TWO = (create('bins'), create('other', list_id=ERRANDS.id))
@@ -139,8 +140,16 @@ async def _move(world: World, store: RefusingStore, task: Task):
     await world.sync()
 
 
+async def _postpone(world: World, _store: RefusingStore, task: Task):
+    _ = await world.state.change(
+        task.list_id, task.uid, lambda held: postponed(held, date(2027, 1, 8), TIMEZONE), if_match=None
+    )
+
+
 @pytest.mark.parametrize(
-    'touch', [_edit, _edit_elsewhere, _complete, _cancel, _move], ids=lambda touch: touch.__name__.removeprefix('_')
+    'touch',
+    [_edit, _edit_elsewhere, _complete, _cancel, _move, _postpone],
+    ids=lambda touch: touch.__name__.removeprefix('_'),
 )
 def test_a_follow_up_that_was_touched_stays(touch: Callable[[World, RefusingStore, Task], Awaitable[None]]):
     async def run():

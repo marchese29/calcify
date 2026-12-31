@@ -63,7 +63,8 @@ class Trigger:
             if isinstance(self.at, CalendarDuration) and self.related_end and due_at.tzinfo == timezone:
                 return -self.at
             return CalendarDuration.between(fires, due_at.astimezone(timezone))
-        except OverflowError:  # a time or a count of days leaves the years there are
+        # a time or a count of days leaves the years there are, or reaches a broken part of a VTIMEZONE
+        except OverflowError, ValueError:
             return None
 
 
@@ -206,7 +207,7 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
     due = when('DUE')
     duration = read_text(todo, 'DURATION')
     if due is None and start is not None and duration is not None:
-        due = _end(start, CalendarDuration.parse(duration))
+        due = _end(start, CalendarDuration.parse(duration), timezone)
     valarms = (child for child in todo.subcomponents if child.name == 'VALARM')
     triggers = {
         index: trigger
@@ -290,10 +291,16 @@ def read_text(todo: Component, name: str) -> str | None:
     return None if value is None else str(value)
 
 
-def _end(start: DueDate, duration: CalendarDuration) -> DueDate:
-    """``start`` plus ``duration``, in the zone of ``start``. A day takes only the whole days of it."""
+def _end(start: DueDate, duration: CalendarDuration, timezone: ZoneInfo) -> DueDate:
+    """``start`` plus ``duration``, in the zone of ``start``. A day takes only the whole days of it.
+
+    Where the VTIMEZONE of ``start`` is too broken for that, it is counted in ``timezone``, the household's.
+    """
     if isinstance(start, datetime):
-        return duration.after(start).astimezone(start.tzinfo)
+        try:
+            return duration.after(start).astimezone(start.tzinfo)
+        except ValueError:
+            return duration.after(start.astimezone(timezone)).astimezone(timezone)
     # towards zero, so a remainder under a day is dropped whichever the sign
     return start + timedelta(days=duration.days + int(duration.seconds / 86400))
 

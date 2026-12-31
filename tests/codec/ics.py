@@ -35,6 +35,21 @@ def vtodo(*lines: str) -> str:
     return calendar('BEGIN:VTODO', 'UID:abc', *lines, 'END:VTODO')
 
 
+def half_broken_zone_vtodo(good: str, bad: str, *properties: str) -> str:
+    """A VTODO beside the VTIMEZONE ``Office``: +0300 from October, and +0400 from March with ``good`` as ``bad``."""
+    standard = (
+        *('BEGIN:STANDARD', 'DTSTART:19701025T030000', 'RRULE:FREQ=YEARLY;BYMONTH=10;BYDAY=-1SU'),
+        *('TZOFFSETFROM:+0400', 'TZOFFSETTO:+0300', 'END:STANDARD'),
+    )
+    daylight = (
+        *('BEGIN:DAYLIGHT', 'DTSTART:19700329T020000', 'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=-1SU'),
+        *('TZOFFSETFROM:+0300', 'TZOFFSETTO:+0400', 'END:DAYLIGHT'),
+    )
+    broken = (bad if line == good else line for line in daylight)
+    vtimezone = ('BEGIN:VTIMEZONE', 'TZID:Office', *standard, *broken, 'END:VTIMEZONE')
+    return calendar(*vtimezone, 'BEGIN:VTODO', 'UID:abc', *properties, 'END:VTODO')
+
+
 def save(ics: str, task: Task) -> str:
     return update(ics, task, now=NOW, timezone=HOUSEHOLD)
 

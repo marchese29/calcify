@@ -140,7 +140,11 @@ def _trigger_line(before_due: CalendarDuration, due: DueDate, timezone: ZoneInfo
     due_at = at_midnight(due, timezone)
     fires = (-before_due).after(due_at.astimezone(timezone))
     offset = -before_due
-    if offset.after(due_at) != fires:  # elapsed time means the same on every calendar
+    try:
+        counts_alike = offset.after(due_at) == fires
+    except ValueError:  # the days reach a broken part of the VTIMEZONE of ``due``
+        counts_alike = False
+    if not counts_alike:  # elapsed time means the same on every calendar
         offset = CalendarDuration(seconds=(fires - due_at.astimezone(UTC)) // timedelta(seconds=1))
     return f'TRIGGER;RELATED=END:{offset}'
 

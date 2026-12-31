@@ -7,7 +7,18 @@ import pytest
 
 from calcify.codec import NoTask, UnreadableTask
 from calcify.model.tasks import Task, TaskStatus
-from tests.codec.ics import HOUSEHOLD, alarm_before, calendar, lines, named, read, sample, save, vtodo
+from tests.codec.ics import (
+    HOUSEHOLD,
+    alarm_before,
+    calendar,
+    half_broken_zone_vtodo,
+    lines,
+    named,
+    read,
+    sample,
+    save,
+    vtodo,
+)
 
 
 def custom_zone_vtodo(offset: str | None, tzid: str = 'Office') -> str:
@@ -200,6 +211,36 @@ def test_a_vtimezone_that_gives_no_offset_falls_back_to_the_household(good: str,
     ics = custom_zone_vtodo('+0300').replace(good, bad)
 
     assert read(ics).due == datetime(2026, 12, 5, 12, tzinfo=HOUSEHOLD)
+
+
+@pytest.mark.parametrize(
+    ('good', 'bad', 'start', 'duration', 'due'),
+    [
+        pytest.param(
+            'TZOFFSETFROM:+0300',
+            'TZOFFSETFROM:+9999',
+            '20260705T120000',
+            'PT2H',
+            datetime(2026, 7, 5, 10, tzinfo=UTC),
+            id='the way back from UTC fails',
+        ),
+        # 12:00 at +0300 is 03:00 in Chicago, and 200 days later there it is daylight time
+        pytest.param(
+            'TZOFFSETTO:+0400',
+            'TZOFFSETTO:+9999',
+            '20261205T120000',
+            'P200D',
+            datetime(2027, 6, 23, 8, tzinfo=UTC),
+            id='the days land in the broken season',
+        ),
+    ],
+)
+def test_a_duration_reaching_a_broken_part_of_a_vtimezone_does_not_hide_the_task(
+    good: str, bad: str, start: str, duration: str, due: datetime
+):
+    ics = half_broken_zone_vtodo(good, bad, f'DTSTART;TZID=Office:{start}', f'DURATION:{duration}')
+
+    assert read(ics).due == due
 
 
 @pytest.mark.parametrize('bad_line', ['LAST-MODIFIED:', 'TZURL:', 'COMMENT:'])

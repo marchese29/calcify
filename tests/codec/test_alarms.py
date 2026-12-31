@@ -8,7 +8,18 @@ import pytest
 from calcify.codec import UnwritableTask, create
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import Alarm, Task
-from tests.codec.ics import HOUSEHOLD, NOW, alarm_before, calendar, lines, named, read, save, vtodo
+from tests.codec.ics import (
+    HOUSEHOLD,
+    NOW,
+    alarm_before,
+    calendar,
+    half_broken_zone_vtodo,
+    lines,
+    named,
+    read,
+    save,
+    vtodo,
+)
 
 HOUR = 'PT1H'
 DUE = 'DUE:20261205T180000Z'
@@ -383,6 +394,35 @@ def test_nominal_days_are_counted_in_the_zone_the_start_is_written_in():
     saved = save(ics, task)
 
     assert read(saved) == task
+
+
+def test_an_alarm_reaching_a_broken_part_of_a_vtimezone_is_not_readable():
+    ics = half_broken_zone_vtodo(
+        'TZOFFSETTO:+0400',
+        'TZOFFSETTO:+9999',
+        'DUE;TZID=Office:20261205T120000',
+        *valarm('TRIGGER;RELATED=END:-P100D'),
+    )
+
+    task = read(ics)
+
+    assert (task.due, task.alarm) == (datetime(2026, 12, 5, 9, tzinfo=UTC), None)
+
+
+def test_a_trigger_is_written_as_elapsed_time_when_its_days_reach_a_broken_part_of_a_vtimezone():
+    ics = half_broken_zone_vtodo(
+        'TZOFFSETTO:+0400',
+        'TZOFFSETTO:+9999',
+        'DTSTART;TZID=Office:20260705T120000',
+        'DUE;TZID=Office:20261205T120000',
+        *valarm('TRIGGER:-PT1H'),
+    )
+    task = replace(read(ics), start=datetime(2026, 7, 6, 12, tzinfo=HOUSEHOLD))
+
+    saved = save(ics, task)
+
+    assert read(saved) == task
+    assert named(saved, 'TRIGGER') == ['TRIGGER;RELATED=END:-PT3665H']
 
 
 @pytest.mark.parametrize('unreadable', [(), (*LOCATION, *EMAIL)], ids=['none before', 'beside unreadable ones'])

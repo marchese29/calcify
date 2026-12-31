@@ -1,7 +1,7 @@
 """What the tests of the change sources share on the virtual clock."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Coroutine
+from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 
 from calcify.sources import ChangeSource
@@ -36,8 +36,8 @@ class Syncs:
 
 
 @asynccontextmanager
-async def running(source: ChangeSource, syncs: Syncs) -> AsyncGenerator[None]:
-    task = asyncio.create_task(source.run(syncs))
+async def running(source: ChangeSource, sync: Callable[[], Awaitable[None]]) -> AsyncGenerator[None]:
+    task = asyncio.create_task(source.run(sync))
     try:
         yield
     finally:

@@ -31,6 +31,10 @@ Epic `calcify-zul.1`. This file ranks below the
   (section 1) names only new tests in `tests/sources/`. The two source tests
   share their virtual-clock helpers, and the polling test has to import them
   from the new file. (decided by triage, 2026-12-31)
+- S5 edits `tests/sources/helpers.py`, though the epic plan's file list for S5
+  (section 1) does not name it. The edit only widens the type of the sync that
+  `running` accepts, so that `tests/test_app_sources.py` runs its sources with
+  the shared helper. (decided by triage, 2026-12-31)
 
 ## Deferred
 
@@ -86,6 +90,17 @@ Epic `calcify-zul.1`. This file ranks below the
 - The docstring of `_DEAD_SECONDS` in `src/calcify/sources/jmap_push.py` says
   that an event arriving at the very instant the time runs out may not be
   read. (decided by triage, 2026-12-31)
+- `running` in `tests/sources/helpers.py` accepts any sync callable a
+  `ChangeSource` can run, not only a `Syncs` recorder.
+  `tests/test_app_sources.py` starts and stops each source that
+  `change_sources` builds with it, so how a test stops a source is written
+  once. (decided by triage, 2026-12-31)
+- `leave_the_lifespan_with_push` in `tests/test_startup.py` enters the
+  lifespan with `async with`, as `test_no_task_is_left_after_the_lifespan`
+  does, so a wait that times out still closes the store, the database and the
+  background tasks. It asserts that leaving took less than
+  `STOP_LIMIT_SECONDS`, and an outer timeout fails the test if leaving never
+  ends. (decided by triage, 2026-12-31)
 
 ## Review-pass rules
 

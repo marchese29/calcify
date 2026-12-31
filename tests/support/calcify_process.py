@@ -36,9 +36,11 @@ class Settings:
     caldav: CalDavAccount
     timezone: str = 'America/Los_Angeles'
     poll_interval_seconds: int = 1
+    jmap_url: str | None = None
 
     def write(self, path: Path, extra: str = '') -> Path:
         # A JSON string is written the same way in TOML.
+        jmap_line = '' if self.jmap_url is None else f'jmap_url = {json.dumps(self.jmap_url)}'
         _ = path.write_text(f"""\
 database = {json.dumps(str(self.database))}
 public_url = "{self.public_url}"
@@ -49,6 +51,7 @@ url = {json.dumps(self.caldav.url)}
 username = {json.dumps(self.caldav.username)}
 password = {json.dumps(self.caldav.password)}
 poll_interval_seconds = {self.poll_interval_seconds}
+{jmap_line}
 
 [oidc]
 issuer = "http://127.0.0.1:1"

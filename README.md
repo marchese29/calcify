@@ -36,7 +36,8 @@ url = "https://dav.example/"
 username = "household"
 password = "..."
 exclude_lists = []                        # list ids; default none
-poll_interval_seconds = 45                # default 45
+poll_interval_seconds = 300               # default 45, or 300 with jmap_url
+jmap_url = "https://dav.example/.well-known/jmap"  # optional; default none
 
 [oidc]
 issuer = "https://id.example"
@@ -45,6 +46,19 @@ client_secret = "..."
 ```
 
 `public_url` must match the address you use to reach calcify.
+
+`jmap_url` is optional, and setting it turns push on: calcify holds the server's
+JMAP event stream open and syncs as soon as a change is announced. It is the URL
+of the JMAP session resource, usually `https://<host>/.well-known/jmap`. calcify
+signs in there with the CalDAV user name and password, and sends them only to
+that URL's own scheme, host and port.
+
+With push, polling is a safety net, so `poll_interval_seconds` defaults to 300
+rather than 45. After a failure, and while no event stream has proved healthy,
+calcify polls every 45 seconds, or every `poll_interval_seconds` if that is
+shorter. A change to a list that another account owns and shares with calcify's
+account is not announced and waits for the poll, so a household with such lists
+should keep the poll short.
 
 ## Develop
 

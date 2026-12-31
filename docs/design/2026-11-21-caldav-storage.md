@@ -482,16 +482,55 @@ A throwaway spike ran on Python 3.15 on aarch64 against a local Radicale.
 | Raw JSON in a custom property | Truncated at first comma by Radicale |
 | Base64 JSON in a custom property | Round-trips |
 
+### 10.1 Stalwart
+
+calcify's test suite runs against a real Stalwart v1.2.2 on every push (the
+`stalwart` job in CI). No separate check script was written: the suite covers
+each check planned for phase 0. Last confirmed on 2026-12-31.
+
+| Check | Result | Where |
+| --- | --- | --- |
+| Discover the lists that hold tasks | Works | `tests/store/test_lists.py` |
+| Create, read, edit and delete a task with the three `X-CALCIFY-*` properties | Works | `tests/store/test_load.py`, `tests/store/test_write.py` |
+| A sync token returns only what changed | Yes | `tests/store/test_sync.py` |
+| A made-up token, or one older than the latest | calcify falls back to a full sync | `tests/store/test_sync.py` |
+| `If-Match` with a stale ETag | Refused; calcify reports a conflict | `tests/store/test_write.py` |
+| `If-None-Match: *` on a second create | Refused; calcify reports a conflict | `tests/store/test_write.py` |
+| All-day `DUE`, and a timed `DUE` with a timezone | Both read back right | `tests/store/test_load.py`, `phase_tests/test_phase_1.py` |
+| An app password works for CalDAV and for the JMAP event stream | Yes | `tests/sources/test_jmap_push_stalwart.py` |
+| A task written over CalDAV is announced on the JMAP event stream | Yes | `tests/test_caldav_premises.py` |
+| A change by another account in a list calcify's account owns and shares | Announced | `tests/sources/test_jmap_push_stalwart.py` |
+
+A list owned by another account and shared with calcify's account is not
+announced on calcify's stream. Polling covers such a list. This one was found
+by a throwaway script while planning phase 4 (`docs/plans/phase-4/README.md`,
+1.6), not by a test in the suite.
+
+A token that Stalwart itself lets expire has not been seen. The suite scripts
+a refused token instead, and calcify falls back to a full sync.
+
+### 10.2 Apple Reminders
+
+Run by hand on 2026-12-31: Reminders on iOS 27.3.1, against Dan's Stalwart, on
+one test task that carried the three `X-CALCIFY-*` properties.
+
+| Action in Reminders | What it wrote | `X-CALCIFY-*` |
+| --- | --- | --- |
+| Rename | Rewrites the whole object. Same UID and resource name | Kept |
+| Set a due date and time | `DUE` and `DTSTART` at the same moment, both with a `TZID`, a `VTIMEZONE`, and a `VALARM` with an absolute `TRIGGER` at that moment | Kept |
+| Complete | `STATUS:COMPLETED`, `COMPLETED` and `PERCENT-COMPLETE:100`. `DUE` and the `VALARM` stay | Kept |
+| Un-complete | `STATUS:NEEDS-ACTION`. `COMPLETED` and `PERCENT-COMPLETE` are removed | Kept |
+| Delete | Deletes the object from the server. It is not marked `CANCELLED` | n/a |
+
 ## 11. What has not been tested
 
-These are the main risks. Stalwart with app passwords is the agreed target for
-the next round.
+These were the main risks. Four of the six are now answered; 3 and 4 remain.
 
-1. **Stalwart.** Nothing has been run against it. Sync tokens, `VTODO` support
-   and handling of custom properties all need confirming.
-2. **Apple Reminders editing a calcify task.** Whether the `X-CALCIFY-*`
-   properties survive an edit or a completion from the phone. If they are
-   dropped, the task loses its template and becomes a one-off.
+1. **Stalwart.** Answered: see 10.1. Sync tokens, `VTODO` and custom
+   properties all work.
+2. **Apple Reminders editing a calcify task.** Answered: see 10.2. The
+   `X-CALCIFY-*` properties survive a rename, a due date, a completion and an
+   un-completion.
 3. **Clients deleting old completed tasks.** Whether any common client or
    server purges completed tasks after a period. History is the chain of
    completed instances, so a purge would cut it.
@@ -504,12 +543,13 @@ the next round.
    reading Stalwart's source at v1.2.2, without running it: any calendar
    object written over CalDAV, a task included, is announced as a
    `CalendarEvent` state change for the account. The announcement does not
-   say which task or list changed. Still untested: the app password, and
-   whether a change in a shared list reaches every member's stream.
-6. **Due versus alert in Apple Reminders.** In iCalendar, `DUE` is when a task
-   is due and a `VALARM` is its alert. Reminders seems to treat a set time as
-   both, and other clients keep them apart. Check what Reminders writes, since
-   overdue is worked out from `DUE`.
+   say which task or list changed. The tests in 10.1 have since confirmed it
+   on a running server, with an app password. A list another account owns and
+   shares with calcify's account is not announced.
+6. **Due versus alert in Apple Reminders.** Answered: see 10.2. In iCalendar,
+   `DUE` is when a task is due and a `VALARM` is its alert. Reminders writes
+   both for a set time, at the same moment, so overdue can be worked out from
+   `DUE`.
 
 Two earlier risks no longer apply now that calcify writes no `RRULE`: how
 Reminders completes a repeating task, and other clients rolling repeating tasks

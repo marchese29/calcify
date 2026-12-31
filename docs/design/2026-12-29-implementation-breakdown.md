@@ -94,6 +94,8 @@ is done.
   - Confirm `If-Match` returns 412 on a stale ETag and `If-None-Match: *`
     refuses a second create.
   - Round-trip an all-day `DUE` and a timed one with a timezone.
+- No script was written. The test suite has run against Stalwart on every push
+  since phase 2 and covers each check: see section 10.1 of the storage design.
 
 **E0.2 Apple Reminders checks** (Ops, needs your phone)
 

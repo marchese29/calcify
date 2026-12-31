@@ -24,7 +24,7 @@ from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import dav_client
 from tests.support.calcify_process import Settings
 from tests.support.clock import Clock
-from tests.support.process import free_port
+from tests.support.process import held_port
 from tests.support.stand_in import Proxy, serving
 from tests.support.task_store import InMemoryTaskStore
 
@@ -73,8 +73,10 @@ def signed_in(attached: Context) -> TestClient:
 
 
 @pytest.fixture
-def port() -> int:
-    return free_port()
+def port() -> Iterator[int]:
+    """Where a test runs calcify. Held, or the proxy could be given it and answer in calcify's place."""
+    with held_port() as port:
+        yield port
 
 
 @pytest.fixture

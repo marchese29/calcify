@@ -14,7 +14,7 @@ from calcify.model.tasks import Alarm
 from calcify.model.templates import CreateAction, FixedAssignee, NoAssignee, OffsetDue, ScheduleDue
 from tests.support.account import put_task
 from tests.support.api import a_template
-from tests.support.caldav_client import lines_by_uid, make_calendar
+from tests.support.caldav_client import etag, lines_by_uid, make_calendar, objects_by_uid, todo_properties
 from tests.support.calcify_process import Settings
 
 
@@ -64,6 +64,17 @@ def the_follow_ups(dav: httpx2.Client, chores: Chores) -> tuple[list[str], list[
     [empty] = follow_ups(dav, chores.empty_list)
     assert 'STATUS:COMPLETED' not in start + empty
     return start, empty
+
+
+def follow_up_etags(dav: httpx2.Client, chores: Chores) -> dict[str, str]:
+    """The ETag of each follow-up of ``first``, in both lists, by UID."""
+    etags: dict[str, str] = {}
+    for calendar in (chores.start_list, chores.empty_list):
+        urls = objects_by_uid(dav, calendar)
+        for lines in follow_ups(dav, calendar):
+            uid = todo_properties(lines)['UID']
+            etags[uid] = etag(dav, urls[uid])
+    return etags
 
 
 def moment(lines: list[str], name: str) -> datetime:

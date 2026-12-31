@@ -258,6 +258,26 @@ def test_a_follow_up_that_only_an_update_changed_is_deleted(actions: tuple[Actio
     asyncio.run(run())
 
 
+def test_a_moved_follow_up_that_a_waiting_update_changed_stays():
+    async def run():
+        async with chores(create('other')) as (world, store):
+            await complete_bin(world)
+            uid = follow_ups(world)['other'].uid
+            store.down = {uid}
+            await rename_others(world)
+            store.down.clear()
+            store.move(world.held(uid), ERRANDS.id)
+            await world.sync()
+            assert (world.held(uid).list_id, world.held(uid).summary) == (ERRANDS.id, 'New')
+
+            await reopen(world)
+
+            assert follow_ups(world)['other'].uid == uid
+            assert uid not in store.deletes
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize('known', [True, False], ids=['known to the copy', 'refuses the update once'])
 def test_an_update_does_not_make_an_edited_follow_up_look_untouched(known: bool):
     async def run():

@@ -1,7 +1,7 @@
 """What a completed trigger's actions write, and what un-completing deletes (design doc 5.3, 5.6 and 6.7)."""
 
 import logging
-from collections.abc import Collection, Sequence
+from collections.abc import Callable, Collection, Sequence
 from contextlib import suppress
 from dataclasses import replace
 from datetime import UTC
@@ -100,19 +100,35 @@ class TaskActions:
             _log.warning('there is no template %r to update after task %r', template_id, completion.instance.uid)
             return ()
         members = await self._definitions.members()
-
-        def change(task: Task) -> Task:
-            # it may have been finished, or taken off the template, since the write was asked for
-            return _updated(task, action.changes, members) if _is_open_instance(task, template_id) else task
-
+        change = partial(_updated, changes=action.changes, members=members)
         return tuple(
             Write(
                 f'the update of task {task.uid!r} after task {completion.instance.uid!r}',
-                partial(self._follow_ups.change, task.list_id, task.uid, change),
+                partial(self._change_instance, task.list_id, task.uid, template_id, change),
             )
             for task in self._reader.tasks()
             if _is_open_instance(task, template_id)
         )
+
+    async def _change_instance(
+        self, list_id: ListId, uid: TaskUid, template_id: TemplateId, change: Callable[[Task], Task]
+    ):
+        """Make ``change`` to the open instance of the template that was in ``list_id``, wherever it is now."""
+        held = [task for task in self._reader.tasks() if task.uid == uid]
+        if not held:
+            return
+        # its own list if that still holds the UID, else another
+        found = next((task for task in held if task.list_id == list_id), held[0])
+
+        def if_open_instance(task: Task) -> Task:
+            # it may have been finished, or taken off the template, since the write was asked for
+            return change(task) if _is_open_instance(task, template_id) else task
+
+        try:
+            await self._follow_ups.change(found.list_id, uid, if_open_instance)
+        except NotFound as error:
+            # It left the list during the write. A later try looks it up again.
+            raise Conflict(str(error)) from error
 
     async def _create(self, action: CreateAction, uid: TaskUid, completion: Completion):
         """Create the follow-up, unless its UID is held. Everything is read again on each try."""

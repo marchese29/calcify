@@ -287,6 +287,8 @@ class RefusingStore(WatchedStore):
         """The template of the task of every ``create`` call."""
         self.down: set[TaskUid] = set()
         """The update raises ``StoreError``, with nothing stored."""
+        self.down_once: set[tuple[ListId, TaskUid]] = set()
+        """As ``down``, for the next update of the task in that list only."""
         self.down_deletes: set[TaskUid] = set()
         """The delete raises ``StoreError``, with nothing deleted."""
         self.lost_deletes: set[TaskUid] = set()
@@ -303,7 +305,8 @@ class RefusingStore(WatchedStore):
 
     async def update(self, task: Task) -> Task:
         self.updates.append(task.uid)
-        if task.uid in self.down:
+        if task.uid in self.down or (task.list_id, task.uid) in self.down_once:
+            self.down_once.discard((task.list_id, task.uid))
             self.writes.append('update')
             raise StoreError('down')
         return await super().update(task)

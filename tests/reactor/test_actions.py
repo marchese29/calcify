@@ -36,6 +36,7 @@ from tests.reactor.helpers import (
     RENAME,
     SAVED,
     RealActions,
+    RefusingStore,
     World,
     complete_bin,
     create,
@@ -597,7 +598,7 @@ def test_an_instance_that_is_no_longer_open_or_of_the_template_is_not_updated(th
 
 
 @pytest.mark.parametrize('theirs', LEFT_ALONE)
-def test_a_waiting_update_leaves_such_an_instance_and_stops_waiting(theirs: dict[str, object]):
+def test_a_waiting_update_leaves_such_an_instance_though_another_list_holds_its_uid_open(theirs: dict[str, object]):
     async def run():
         world, store = await real_world(made_from('other'), made_from('bins', UpdateAction('other', RENAME)))
         async with started(world):
@@ -605,14 +606,121 @@ def test_a_waiting_update_leaves_such_an_instance_and_stops_waiting(theirs: dict
             store.down = {'one'}
             await complete_bin(world)
             changed = store.put(replace(world.held('one'), **theirs))
+            # an open instance with its UID that was not there when the update was asked for
+            other = store.put(Task(ERRANDS.id, 'one', '', 'one', template_id='other'))
+            left_alone = [changed, other]
             store.down.clear()
             store.updates.clear()
 
             await world.sync()
 
-            assert world.held('one') == changed
+            assert [task for task in world.state.tasks() if task.uid == 'one'] == left_alone
             assert 'one' not in store.updates
             assert world.checkpoint.saves == [SAVED]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('theirs', LEFT_ALONE)
+def test_a_waiting_update_leaves_such_an_instance_that_moved_to_another_list(theirs: dict[str, object]):
+    async def run():
+        world, store = await real_world(made_from('other'), made_from('bins', UpdateAction('other', RENAME)))
+        async with started(world):
+            _ = await world.add('one', 'other')
+            store.down = {'one'}
+            await complete_bin(world)
+            changed = replace(world.held('one'), **theirs)
+            store.remove(CHORES.id, 'one')
+            changed = store.put(replace(changed, list_id=ERRANDS.id))
+            left_alone = [changed]
+            store.down.clear()
+            store.updates.clear()
+
+            await world.sync()
+
+            assert [task for task in world.state.tasks() if task.uid == 'one'] == left_alone
+            assert 'one' not in store.updates
+            assert world.checkpoint.saves == [SAVED]
+
+    asyncio.run(run())
+
+
+async def waiting_rename() -> tuple[World, RefusingStore]:
+    """A world where completing ``bins`` renames the open instance ``one`` of ``other``."""
+    world, store = await real_world(made_from('other'), made_from('bins', UpdateAction('other', RENAME)))
+    _ = await world.add('one', 'other')
+    return world, store
+
+
+@pytest.mark.parametrize('seen', [True, False], ids=['after a failed try', 'unseen by the copy'])
+def test_an_update_follows_its_instance_to_another_list(seen: bool, caplog: pytest.LogCaptureFixture):
+    async def run():
+        world, store = await waiting_rename()
+        async with started(world):
+            if seen:
+                store.down = {'one'}
+                await complete_bin(world)
+                store.down.clear()
+                store.move(world.held('one'), ERRANDS.id)
+            else:
+                store.move(world.held('one'), ERRANDS.id)
+                await complete_bin(world)
+                assert [task.summary for task in (await store.load(ERRANDS.id)).tasks] == ['one']
+
+            await world.sync()
+
+            assert [(task.list_id, task.summary) for task in world.state.tasks() if task.uid == 'one'] == [
+                (ERRANDS.id, 'New')
+            ]
+            assert world.checkpoint.saves == [SAVED]
+
+    asyncio.run(run())
+    assert [message for message in warnings(caplog) if message.startswith('dropped')] == []
+
+
+@pytest.mark.parametrize('seen', [True, False], ids=['after a failed try', 'unseen by the copy'])
+def test_an_update_of_a_deleted_instance_ends_with_no_write(seen: bool, caplog: pytest.LogCaptureFixture):
+    async def run():
+        world, store = await waiting_rename()
+        async with started(world):
+            if seen:
+                store.down = {'one'}
+                await complete_bin(world)
+                store.down.clear()
+                store.remove(CHORES.id, 'one')
+            else:
+                store.remove(CHORES.id, 'one')
+                await complete_bin(world)
+            store.updates.clear()
+
+            await world.sync()
+
+            assert [task for task in world.state.tasks() if task.uid == 'one'] == []
+            assert 'one' not in store.updates
+            assert world.checkpoint.saves == [SAVED]
+
+    asyncio.run(run())
+    assert [message for message in warnings(caplog) if message.startswith('dropped')] == []
+
+
+@pytest.mark.parametrize(
+    'failing',
+    [set[str](), {CHORES.id}, {ERRANDS.id}],
+    ids=['both written', 'the first fails', 'the second fails'],
+)
+def test_an_update_changes_a_uid_that_is_open_in_two_lists_once_each(failing: set[str]):
+    async def run():
+        world, store = await waiting_rename()
+        _ = await world.state.create(Task(ERRANDS.id, 'one', '', 'one', template_id='other'))
+        async with started(world):
+            store.down_once = {(list_id, 'one') for list_id in failing}
+            await complete_bin(world)
+
+            await world.sync()
+            await world.sync()
+
+            assert [task.summary for task in world.state.tasks() if task.uid == 'one'] == ['New', 'New']
+            assert store.updates.count('one') == 2 + len(failing)
 
     asyncio.run(run())
 

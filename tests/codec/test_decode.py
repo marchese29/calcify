@@ -164,10 +164,68 @@ def test_custom_timezones_do_not_leak_between_objects():
         custom_zone_vtodo('+0300'): datetime(2026, 12, 5, 9, tzinfo=UTC),
         custom_zone_vtodo('+0500'): datetime(2026, 12, 5, 7, tzinfo=UTC),
         custom_zone_vtodo(None): datetime(2026, 12, 5, 18, tzinfo=UTC),
+        custom_zone_vtodo('junk'): datetime(2026, 12, 5, 18, tzinfo=UTC),
     }
 
     for order in permutations(objects):
         assert [read(ics).due for ics in order] == [objects[ics] for ics in order]
+
+
+@pytest.mark.parametrize(
+    ('tzid', 'due'),
+    [
+        pytest.param('Europe/Berlin', datetime(2026, 12, 5, 12, tzinfo=ZoneInfo('Europe/Berlin')), id='IANA'),
+        pytest.param('Office', datetime(2026, 12, 5, 12, tzinfo=HOUSEHOLD), id='unknown'),
+    ],
+)
+def test_a_due_in_a_broken_vtimezone_is_read_as_without_it(tzid: str, due: datetime):
+    read_due = read(custom_zone_vtodo('junk', tzid)).due
+
+    assert isinstance(read_due, datetime)
+    assert (read_due, read_due.tzinfo) == (due, due.tzinfo)
+
+
+@pytest.mark.parametrize(
+    ('good', 'bad'),
+    [
+        ('TZOFFSETTO:+0300', 'TZOFFSETTO:'),
+        ('TZOFFSETTO:+0300', 'X-NO-OFFSET:+0300'),
+        ('TZOFFSETFROM:+0300', 'TZOFFSETFROM:junk'),
+        ('DTSTART:19700101T000000', 'DTSTART:junk'),
+        ('DTSTART:19700101T000000', 'DTSTART:19700101T000000\r\nRRULE:junk'),
+        ('DTSTART:19700101T000000', 'DTSTART:19700101T000000\r\nRDATE:junk'),
+    ],
+)
+def test_a_vtimezone_that_gives_no_offset_falls_back_to_the_household(good: str, bad: str):
+    ics = custom_zone_vtodo('+0300').replace(good, bad)
+
+    assert read(ics).due == datetime(2026, 12, 5, 12, tzinfo=HOUSEHOLD)
+
+
+@pytest.mark.parametrize('bad_line', ['LAST-MODIFIED:', 'TZURL:', 'COMMENT:'])
+def test_a_harmless_malformed_value_leaves_the_vtimezone_usable(bad_line: str):
+    ics = custom_zone_vtodo('+0300').replace('TZID:Office', f'TZID:Office\r\n{bad_line}')
+
+    assert read(ics).due == datetime(2026, 12, 5, 9, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    'ics',
+    [
+        pytest.param(custom_zone_vtodo('junk'), id='broken offset'),
+        pytest.param(
+            custom_zone_vtodo('+0300').replace('TZID:Office', 'TZID:Office\r\nLAST-MODIFIED:'), id='empty LAST-MODIFIED'
+        ),
+    ],
+)
+def test_saving_keeps_a_broken_vtimezone_as_written(ics: str):
+    changed = replace(read(ics), summary='New')
+
+    saved = save(ics, changed)
+
+    assert read(saved) == changed
+    start, end = ics.index('BEGIN:VTIMEZONE'), ics.index('END:VTIMEZONE')
+    assert ics[start:end] in saved
 
 
 @pytest.mark.filterwarnings('ignore::icalendar.error.GloballyUniqueTZIDGuessed')
@@ -284,6 +342,14 @@ MALFORMED = [
         vtodo('SUMMARY:x', 'BEGIN:VALARM', 'REPEAT:twice', 'END:VALARM'), 'REPEAT:twice', id='in a VALARM, unread'
     ),
     pytest.param(UNREFERENCED_VTIMEZONE, 'TZOFFSETTO:+0100', id='VTIMEZONE without a TZID'),
+    *(
+        pytest.param(
+            UNREFERENCED_VTIMEZONE.replace('BEGIN:STANDARD', 'TZID:Office\r\nBEGIN:STANDARD').replace(good, bad),
+            bad,
+            id=f'unreferenced VTIMEZONE, {bad}',
+        )
+        for good, bad in (('TZOFFSETTO:+0100', 'TZOFFSETTO:junk'), ('END:STANDARD', 'LAST-MODIFIED:\r\nEND:STANDARD'))
+    ),
 ]
 
 

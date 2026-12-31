@@ -7,7 +7,7 @@ from typing import Any, override
 from zoneinfo import ZoneInfo
 
 from icalendar import Alarm as VAlarm
-from icalendar import Component, Timezone, Todo, vUnknown
+from icalendar import Component, Timezone, TimezoneDaylight, TimezoneStandard, Todo, vUnknown
 from icalendar.cal.component_factory import ComponentFactory
 from icalendar.parser import Contentline, Parameters
 from icalendar.parser.ical.component import ComponentIcalParser
@@ -75,11 +75,23 @@ class _LenientAlarm(VAlarm):
     ignore_exceptions = True
 
 
+class _LenientTimezone(Timezone):
+    ignore_exceptions = True
+
+
+class _LenientStandard(TimezoneStandard):
+    ignore_exceptions = True
+
+
+class _LenientDaylight(TimezoneDaylight):
+    ignore_exceptions = True
+
+
 def _components() -> ComponentFactory:
-    """``icalendar``'s components, but a VTODO or VALARM keeps a malformed value instead of raising."""
+    """``icalendar``'s components, but those calcify reads keep a malformed value instead of raising."""
     factory = ComponentFactory()
-    factory.add_component_class(_LenientTodo)
-    factory.add_component_class(_LenientAlarm)
+    for component in (_LenientTodo, _LenientAlarm, _LenientTimezone, _LenientStandard, _LenientDaylight):
+        factory.add_component_class(component)
     return factory
 
 

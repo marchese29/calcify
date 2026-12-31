@@ -32,7 +32,8 @@ class ZonedTime:
 def read_time(value: str, tzid: str | None, vtimezones: Mapping[str, Timezone], timezone: ZoneInfo) -> DueDate:
     """A day, or an aware datetime in the zone the line names, the object's own VTIMEZONE included.
 
-    A floating time and an unknown TZID are read in ``timezone``, the household's.
+    A floating time, an unknown TZID and one whose VTIMEZONE is too broken to use are read in ``timezone``, the
+    household's.
     """
     if not _WRITTEN_FORM.fullmatch(value):
         raise ValueError(f'not an iCalendar date or time: {value!r}')
@@ -45,8 +46,8 @@ def read_time(value: str, tzid: str | None, vtimezones: Mapping[str, Timezone], 
         return parsed.replace(tzinfo=timezone)
     if (named := _named_zone(tzid)) is not None:
         return parsed.replace(tzinfo=named)
-    if tzid in vtimezones:
-        return parsed.replace(tzinfo=_custom_zone(vtimezones[tzid]))
+    if tzid in vtimezones and (custom := _in_vtimezone(parsed, vtimezones[tzid])) is not None:
+        return custom
     return parsed.replace(tzinfo=timezone)
 
 
@@ -65,6 +66,16 @@ def _named_zone(tzid: str) -> tzinfo | None:
 
 def _custom_zone(vtimezone: Timezone) -> tzinfo:
     return vtimezone.to_tz(lookup_tzid=False)  # pyright: ignore[reportUnknownMemberType, reportUnknownVariableType]
+
+
+def _in_vtimezone(wall: datetime, vtimezone: Timezone) -> datetime | None:
+    """``wall`` as ``vtimezone`` has it, or ``None`` if that is too broken to give it an offset."""
+    try:
+        there = wall.replace(tzinfo=_custom_zone(vtimezone))
+        _ = there.utcoffset()
+    except Exception:  # another client's VTIMEZONE can be broken in any way
+        return None
+    return there
 
 
 def write_time(value: DueDate, timezone: ZoneInfo) -> tuple[str, ZonedTime | None]:
@@ -95,11 +106,8 @@ def as_read(value: DueDate | None, timezone: ZoneInfo) -> DueDate | None:
 
 def covers(vtimezone: Timezone, written: ZonedTime) -> bool:
     """Whether ``vtimezone`` puts ``written`` at the same instant as the zone it names."""
-    try:
-        defined = written.wall.replace(tzinfo=_custom_zone(vtimezone)).utcoffset()
-    except Exception:  # another client's VTIMEZONE can be broken in any way
-        return False
-    return defined == written.wall.replace(tzinfo=written.zone).utcoffset()
+    there = _in_vtimezone(written.wall, vtimezone)
+    return there is not None and there.utcoffset() == written.wall.replace(tzinfo=written.zone).utcoffset()
 
 
 def make_vtimezone(zone: ZoneInfo, years: Sequence[int]) -> Timezone:

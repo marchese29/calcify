@@ -164,6 +164,15 @@ def test_the_timezone_is_the_one_in_the_config(tmp_path: Path, settings: Setting
     assert context.timezone == ZoneInfo('Europe/Paris')
 
 
+@pytest.mark.usefixtures('lifespan_config')
+def test_the_api_reads_the_copy_it_streams_and_writes():
+    with TestClient(calcify.app.app):
+        context: Context = calcify.app.app.state.context
+
+    assert context.reader is context.feed
+    assert context.reader is context.writer
+
+
 STOP_SIGNALS = (signal.SIGTERM, signal.SIGINT)
 
 

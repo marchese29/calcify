@@ -34,8 +34,6 @@ MEMBER = '/members/{member_id}'
 
 CASES = [
     # Tasks
-    Case('POST', f'{TASK}/postpone', '/lists/home/tasks/abc-123/postpone', json={'due': '2027-01-02'}),
-    Case('POST', f'{TASK}/postpone', '/lists/home/tasks/abc-123/postpone', json={'due': '2027-01-02T09:00:00-08:00'}),
     Case('POST', f'{TASK}/skip', '/lists/home/tasks/abc-123/skip'),
 ]
 
@@ -55,6 +53,7 @@ IMPLEMENTED = {
     ('DELETE', TASK),
     ('POST', f'{TASK}/complete'),
     ('POST', f'{TASK}/reopen'),
+    ('POST', f'{TASK}/postpone'),
     ('GET', f'{TASK}/history'),
     ('POST', '/templates'),
     ('PATCH', TEMPLATE),

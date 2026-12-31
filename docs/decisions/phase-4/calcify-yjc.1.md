@@ -34,6 +34,13 @@ Epic `calcify-yjc.1`. This file ranks below the
   date included, means the start does not fit.
   (decided by triage, 2026-12-30)
 
+- `test_postponing_an_instance_leaves_its_template` in
+  `tests/test_api_tasks.py` gives its template a calendar schedule
+  (`FREQ=WEEKLY;BYDAY=TU` from 2027-01-05). With `a_template()`'s default
+  `NoSchedule()` there is no schedule to move, so a route that shifted the
+  schedule passed the test.
+  (decided by triage, 2026-12-30)
+
 ## Review-pass rules
 
 - The epoch subtraction in `_is_same_due` is deliberate and is not replaced by

@@ -12,22 +12,13 @@ from functools import partial
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo
 
-from calcify.model.assignment import UnknownMember, assign, next_assignee
+from calcify.model.assignment import UnknownMember, assign
 from calcify.model.changes import TemplateUpdated
-from calcify.model.instances import copied, new_instance, with_copied
+from calcify.model.instances import copied, instance_after, scheduled_due, with_copied
 from calcify.model.ports import Conflict, Definitions, NotFound, TaskReader, TaskWriter
-from calcify.model.schedules import first_due, next_due, offset_due
+from calcify.model.schedules import first_due
 from calcify.model.tasks import DueDate, ListId, Member, Task, TaskStatus, TaskUid, TemplateId
-from calcify.model.templates import (
-    KEEP,
-    Action,
-    CreateAction,
-    InstanceChanges,
-    OffsetDue,
-    ScheduleDue,
-    Template,
-    UpdateAction,
-)
+from calcify.model.templates import KEEP, Action, CreateAction, InstanceChanges, Template, UpdateAction
 from calcify.reactor.follow_ups import FollowUps
 from calcify.reactor.reactor import Write
 from calcify.reactor.steps import Completion
@@ -184,20 +175,16 @@ class TaskActions:
         if template is None:
             raise NotFound(f'there is no template {action.template_id!r}')
         members = await self._definitions.members()
-        list_id = template.list_id if action.list_id is None else action.list_id
-        task = new_instance(
-            template,
-            uid=uid,
-            list_id=list_id,
-            due=self._due(action, template, completion),
-            assignee=next_assignee(action.assignee, completion.instance.assignee, members),
-            prev_uid=completion.instance.uid,
+        task = instance_after(
+            completion.instance, action, template, members, uid=uid, at=completion.at, timezone=self._timezone
         )
         try:
             await self._follow_ups.create(task, completion)
         except Conflict:
             # The store raises this for a 404 too, so the task may well not exist.
-            _log.warning('the server refused to create task %r in list %r: the follow-up may be missing', uid, list_id)
+            _log.warning(
+                'the server refused to create task %r in list %r: the follow-up may be missing', uid, task.list_id
+            )
 
     async def _delete(self, list_id: ListId, uid: TaskUid):
         """Delete the follow-up, if it is untouched and its completion is gone. Everything is read again on each try."""
@@ -214,24 +201,20 @@ class TaskActions:
         except Conflict, NotFound:
             _log.info('task %r was changed or deleted elsewhere, so it is left alone', uid)
 
-    def _due(self, action: CreateAction, template: Template, completion: Completion) -> DueDate | None:
-        instance = completion.instance
-        match action.due:
-            case ScheduleDue():
-                return self._next_due(template, instance, completion.at)
-            case OffsetDue(offset=offset):
-                return offset_due(offset, completed=completion.at, timezone=self._timezone)
-
     def _due_again(self, task: Task, template: Template) -> DueDate | None:
         """When an open instance is due by its template's schedule as it now is."""
         for previous in self._reader.tasks():
-            completed = previous.completed
-            if previous.uid == task.prev_uid and previous.status == TaskStatus.COMPLETED and completed is not None:
-                return self._next_due(template, previous, completed)
+            if previous.uid != task.prev_uid:
+                continue
+            match previous.status:
+                case TaskStatus.COMPLETED:
+                    at = previous.completed
+                case TaskStatus.CANCELLED:
+                    # the time of a skip is not recorded, so the time of this try stands for it
+                    at = self._now()
+                case _:
+                    at = None
+            if at is not None:
+                return scheduled_due(template, previous, at=at, timezone=self._timezone)
         today = self._now().astimezone(self._timezone).date()
         return first_due(template.schedule, today=today, timezone=self._timezone)
-
-    def _next_due(self, template: Template, previous: Task, completed: datetime) -> DueDate | None:
-        """When an instance of ``template`` is due that follows ``previous``."""
-        previous_due = previous.due if previous.template_id == template.id else None
-        return next_due(template.schedule, completed=completed, previous_due=previous_due, timezone=self._timezone)

@@ -195,7 +195,7 @@ async def due_after_a_schedule_edit(
 
 
 def predecessor(**fields: object) -> Task:
-    """The instance before ``one``, completed at ``DONE`` and in another list."""
+    """The instance before ``one``, in another list, and completed at ``DONE`` unless ``fields`` says otherwise."""
     task = Task(ERRANDS.id, 'before', '', 'before', template_id='other', status=TaskStatus.COMPLETED, completed=DONE)
     return replace(task, **fields)
 
@@ -233,13 +233,92 @@ def test_a_calendar_schedule_skips_the_predecessors_due_day_of_its_own_template(
     [
         pytest.param(None, id='not held'),
         pytest.param(predecessor(status=TaskStatus.NEEDS_ACTION), id='open again'),
-        pytest.param(predecessor(status=TaskStatus.CANCELLED), id='cancelled'),
         pytest.param(predecessor(completed=None), id='no completion time'),
     ],
 )
 def test_without_a_completion_the_new_schedule_counts_from_today(before: Task | None):
     async def run():
         assert await due_after_a_schedule_edit(IN_THREE_DAYS, before, at=LATE_EVENING) == date(2027, 1, 5)
+
+    asyncio.run(run())
+
+
+def skipped(**fields: object) -> Task:
+    """The instance before ``one``, cancelled and in another list."""
+    values: dict[str, object] = {'status': TaskStatus.CANCELLED, 'completed': None}
+    return predecessor(**values | fields)
+
+
+TUESDAYS_AND_FRIDAYS = CalendarSchedule('FREQ=WEEKLY;BYDAY=TU,FR', date(2026, 1, 6))
+
+
+@pytest.mark.parametrize(
+    ('template_id', 'edited', 'expected'),
+    [
+        pytest.param('bins', date(2035, 1, 1), date(2035, 1, 5), id='before the skipped day'),
+        pytest.param('bins', date(2035, 1, 10), date(2035, 1, 12), id='after the skipped day'),
+        pytest.param('other', date(2035, 1, 1), date(2035, 1, 2), id='another template'),
+    ],
+)
+def test_a_calendar_schedule_counts_from_a_skipped_predecessor(template_id: str, edited: date, expected: date):
+    async def run():
+        before = skipped(template_id=template_id, due=date(2035, 1, 2))
+        at = datetime(edited.year, edited.month, edited.day, 12, tzinfo=UTC)
+
+        assert await due_after_a_schedule_edit(TUESDAYS_AND_FRIDAYS, before, at=at) == expected
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('skipped_due', [None, date(2027, 2, 19)], ids=['no due date', 'due after the edit'])
+def test_an_after_completion_schedule_counts_from_the_edit_after_a_skip(skipped_due: date | None):
+    async def run():
+        before = skipped(template_id='bins', due=skipped_due)
+
+        assert await due_after_a_schedule_edit(IN_THREE_DAYS, before, at=LATE_EVENING) == date(2027, 1, 8)
+
+    asyncio.run(run())
+
+
+async def add_instance_after_a_skip(world: World, alarm: Alarm | None = None) -> Task:
+    _ = await world.state.create(skipped(template_id='bins'))
+    return await add_instance(world, due=OLD_DUE, prev_uid='before', alarm=alarm)
+
+
+def test_a_schedule_without_a_due_date_takes_it_from_an_instance_after_a_skip():
+    async def run():
+        world, _ = await bins_world()
+        _ = await add_instance_after_a_skip(world, alarm=ALARM)
+
+        await edit(world, replace(BINS, schedule=IN_THREE_DAYS), replace(BINS, schedule=NoSchedule()))
+
+        assert (world.held('one').due, world.held('one').alarm) == (None, None)
+
+    asyncio.run(run())
+
+
+def test_an_edit_that_leaves_the_schedule_does_not_move_a_due_date_after_a_skip():
+    async def run():
+        world, _ = await bins_world()
+        _ = await add_instance_after_a_skip(world)
+
+        await edit(world, replace(BINS, schedule=TUESDAYS), replace(RENAMED, schedule=TUESDAYS))
+
+        assert (world.held('one').summary, world.held('one').due) == ('New', OLD_DUE)
+
+    asyncio.run(run())
+
+
+def test_a_try_a_day_later_counts_from_the_later_day_after_a_skip():
+    async def run():
+        world, _ = await bins_world()
+        _ = await add_instance_after_a_skip(world)
+        writes = rewrites(world, BINS, replace(BINS, schedule=IN_THREE_DAYS))
+        world.now = A_DAY_LATER
+
+        await call(writes)
+
+        assert world.held('one').due == date(2027, 1, 3)
 
     asyncio.run(run())
 

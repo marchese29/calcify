@@ -9,13 +9,14 @@ from uuid import uuid4
 from fastapi import APIRouter, Header, status
 
 from calcify.api import schemas
-from calcify.api.context import AttachedContext
+from calcify.api.context import AttachedContext, holds_list
 from calcify.api.history import earlier_instances
 from calcify.api.refusals import answering_refusals
 from calcify.api.schemas import ETag, ListId, PostponeRequest, TaskCreate, TaskPatch, TaskUid, WriteResult
+from calcify.api.skip import skip
 from calcify.api.wire import wire_task, wire_write_result
 from calcify.model.assignment import UnknownMember, assign
-from calcify.model.ports import NotFound, TaskFeed, WrongStatus
+from calcify.model.ports import NotFound, WrongStatus
 from calcify.model.schedules import postponed
 from calcify.model.tasks import Alarm, Member, Task, TaskStatus
 
@@ -77,11 +78,6 @@ def _reopened(task: Task) -> Task:
     return replace(task, status=TaskStatus.NEEDS_ACTION, completed=None)
 
 
-async def _holds_list(feed: TaskFeed, list_id: ListId) -> bool:
-    async with feed.subscribe() as subscription:
-        return any(task_list.id == list_id for task_list in subscription.lists)
-
-
 @router.post('', status_code=status.HTTP_201_CREATED)
 async def create_task(list_id: ListId, body: TaskCreate, context: AttachedContext) -> WriteResult:
     """Create a one-off task, with an optional assignee."""
@@ -90,7 +86,7 @@ async def create_task(list_id: ListId, body: TaskCreate, context: AttachedContex
             task = assign(_new_task(list_id, body), body.assignee, context.database.members())
         except UnknownMember:
             # An unknown list comes first, and only the write would find that out.
-            if not await _holds_list(context.feed, list_id):
+            if not await holds_list(context.feed, list_id):
                 raise NotFound(f'there is no task list {list_id!r}') from None
             raise
         return wire_write_result(await context.writer.create(task))
@@ -142,9 +138,13 @@ async def postpone_task(list_id: ListId, uid: TaskUid, body: PostponeRequest, co
 
 
 @router.post('/{uid}/skip')
-async def skip_task(list_id: ListId, uid: TaskUid) -> WriteResult:
-    """Cancel a task and create its template's next instance. Returns the cancelled task's new ETag."""
-    raise NotImplementedError
+async def skip_task(list_id: ListId, uid: TaskUid, context: AttachedContext) -> WriteResult:
+    """Cancel a task and create its template's next instance. Returns the cancelled task's new ETag.
+
+    No ``If-Match``, as on completing.
+    """
+    with answering_refusals(takes_if_match=False):
+        return wire_write_result(await skip(context, list_id, uid))
 
 
 @router.get('/{uid}/history')

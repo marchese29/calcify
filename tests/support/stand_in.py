@@ -13,6 +13,14 @@ from tests.support.caldav_client import NAMESPACES
 
 
 @dataclass(frozen=True)
+class Request:
+    method: str
+    path: str
+    headers: Mapping[str, str]
+    body: str
+
+
+@dataclass(frozen=True)
 class Reply:
     status: int
     body: str
@@ -67,9 +75,9 @@ class StandIn(ThreadingHTTPServer):
     def url(self) -> str:
         return f'http://127.0.0.1:{self.server_port}/'
 
-    def reply(self, method: str, path: str, headers: Mapping[str, str], body: str) -> Reply | None:
-        reply = self.replies[path]
-        return reply(body) if callable(reply) else reply
+    def reply(self, request: Request) -> Reply | None:
+        reply = self.replies[request.path]
+        return reply(request.body) if callable(reply) else reply
 
     def count_connection(self, change: int):
         with self.changed:
@@ -100,8 +108,8 @@ class _Handler(BaseHTTPRequestHandler):
         return super().parse_request()
 
     def do_PROPFIND(self):
-        request = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode()
-        reply = self.server.reply(self.command, self.path, dict(self.headers), request)
+        body = self.rfile.read(int(self.headers.get('Content-Length', 0))).decode()
+        reply = self.server.reply(Request(self.command, self.path, dict(self.headers), body))
         if reply is None:
             _ = self.server.stopping.wait()
         if reply is None or reply is DROPPED:
@@ -124,6 +132,9 @@ class _Handler(BaseHTTPRequestHandler):
     def do_PUT(self):
         self.do_PROPFIND()
 
+    def do_DELETE(self):
+        self.do_PROPFIND()
+
     def do_GET(self):
         """python-caldav probes with a GET when a request fails before it has authenticated."""
         self.do_PROPFIND()
@@ -135,23 +146,28 @@ class _Handler(BaseHTTPRequestHandler):
 class Proxy(StandIn):
     """Passes each request on to a real server through `upstream`, and keeps its body.
 
-    Where `intercept` gives a reply for a body, that is the answer and the real server isn't asked.
+    Where `intercept` gives a reply for a request, that is the answer. The real server is then asked only if
+    `intercept` did so itself, with `forward`.
     """
 
     def __init__(self, upstream: httpx2.Client):
         super().__init__({})
         self.upstream = upstream
         self.bodies: list[str] = []
-        self.intercept: Callable[[str], Reply | None] = lambda _: None
+        self.intercept: Callable[[Request], Reply | None] = lambda _: None
 
-    def reply(self, method: str, path: str, headers: Mapping[str, str], body: str) -> Reply:
-        self.bodies.append(body)
-        if (scripted := self.intercept(body)) is not None:
+    def reply(self, request: Request) -> Reply:
+        self.bodies.append(request.body)
+        if (scripted := self.intercept(request)) is not None:
             return scripted
+        return self.forward(request)
+
+    def forward(self, request: Request) -> Reply:
+        """The real server's answer to the request."""
         forwarded = ('Authorization', 'Content-Type', 'Depth', 'If-Match', 'If-None-Match')
-        passed = {name: headers[name] for name in forwarded if name in headers}
-        url = urljoin(str(self.upstream.base_url), path)
-        answer = self.upstream.request(method, url, content=body, headers=passed)
+        passed = {name: request.headers[name] for name in forwarded if name in request.headers}
+        url = urljoin(str(self.upstream.base_url), request.path)
+        answer = self.upstream.request(request.method, url, content=request.body, headers=passed)
         return Reply(
             answer.status_code,
             answer.text,

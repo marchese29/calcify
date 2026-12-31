@@ -1,4 +1,6 @@
-"""The app with a database and an empty local copy attached, for tests of its routes."""
+"""Fixtures for tests of the app: its routes with a database and an empty local copy attached, and calcify run
+against the test server.
+"""
 
 import asyncio
 from collections.abc import Iterator
@@ -6,6 +8,7 @@ from contextlib import closing
 from datetime import timedelta
 from pathlib import Path
 
+import httpx2
 import pytest
 from fastapi.testclient import TestClient
 from starlette.datastructures import State
@@ -17,7 +20,12 @@ from calcify.model.config import OidcConfig
 from calcify.state import load_state
 from tests.support.account import TIMEZONE
 from tests.support.api import session_cookie, sign_in
+from tests.support.caldav import CalDavAccount
+from tests.support.caldav_client import dav_client
+from tests.support.calcify_process import Settings
 from tests.support.clock import Clock
+from tests.support.process import free_port
+from tests.support.stand_in import Proxy, serving
 from tests.support.task_store import InMemoryTaskStore
 
 
@@ -62,3 +70,26 @@ def signed_in(attached: Context) -> TestClient:
     """A client with a live session."""
     token = sign_in(attached)
     return TestClient(app, headers=session_cookie(token))
+
+
+@pytest.fixture
+def port() -> int:
+    return free_port()
+
+
+@pytest.fixture
+def settings(tmp_path: Path, port: int, caldav_server: CalDavAccount) -> Settings:
+    return Settings(tmp_path / 'calcify.db', f'http://127.0.0.1:{port}', caldav_server)
+
+
+@pytest.fixture
+def dav(caldav_server: CalDavAccount) -> Iterator[httpx2.Client]:
+    with dav_client(caldav_server) as client:
+        yield client
+
+
+@pytest.fixture
+def proxy(dav: httpx2.Client) -> Iterator[Proxy]:
+    """Stands between calcify and the CalDAV server."""
+    with serving(Proxy(dav)) as running:
+        yield running

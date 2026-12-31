@@ -360,7 +360,7 @@ def test_an_update_whose_put_fails_is_a_store_error(caldav_server: CalDavAccount
 
     with httpx2.Client(base_url=caldav_server.url, trust_env=False) as upstream, serving(Proxy(upstream)) as proxy:
         # Only a PUT sends the task itself, so the reads are passed on.
-        proxy.intercept = lambda body: Reply(501, 'no', 'text/plain') if 'BEGIN:VTODO' in body else None
+        proxy.intercept = lambda request: Reply(501, 'no', 'text/plain') if 'BEGIN:VTODO' in request.body else None
         url = urljoin(proxy.url, urlsplit(caldav_server.url).path)
         with _open(CalDavConfig(url, caldav_server.username, caldav_server.password, ())) as store:
             [task] = store.load().tasks

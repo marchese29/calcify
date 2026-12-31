@@ -25,7 +25,7 @@ from tests.support.account import (
 )
 from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import DAV, delete_object, etag, make_calendar
-from tests.support.stand_in import Proxy, Reply, multistatus, response, serving
+from tests.support.stand_in import Proxy, Reply, Request, multistatus, response, serving
 
 
 @dataclass(frozen=True)
@@ -263,9 +263,9 @@ def _report_kinds(bodies: list[str]) -> list[str]:
     return ['since' if report.findtext(f'{DAV}sync-token') else 'full' for report in reports]
 
 
-def _refusing_the_token(refusal: Reply) -> Callable[[str], Reply | None]:
+def _refusing_the_token(refusal: Reply) -> Callable[[Request], Reply | None]:
     """An intercept that answers every sync report that has a token with `refusal`."""
-    return lambda body: refusal if _report_kinds([body]) == ['since'] else None
+    return lambda request: refusal if _report_kinds([request.body]) == ['since'] else None
 
 
 VALID_SYNC_TOKEN = '<d:error xmlns:d="DAV:"><d:valid-sync-token/></d:error>'
@@ -312,7 +312,9 @@ def test_failed_sync_changes_nothing(client: httpx2.Client, chores: str, proxy: 
     put_task(client, f'{chores}edited.ics', 'edited', 'SUMMARY:Changed')
     delete_object(client, f'{chores}deleted.ics')
 
-    proxy.intercept = lambda body: Reply(500, 'broken', 'text/plain') if 'calendar-multiget' in body else None
+    proxy.intercept = lambda request: (
+        Reply(500, 'broken', 'text/plain') if 'calendar-multiget' in request.body else None
+    )
     with pytest.raises(StoreError):
         _ = proxied.sync(token)
     proxy.intercept = lambda _: None
@@ -335,10 +337,10 @@ def test_gathers_deletions_across_the_pages_of_a_report(
     changed = response(f'{path}b.ics', '<d:getetag>"1"</d:getetag>')
     second = multistatus(changed, '<d:sync-token>page-3</d:sync-token>')
 
-    def paged(body: str) -> Reply | None:
-        if 'sync-collection' not in body:
+    def paged(request: Request) -> Reply | None:
+        if 'sync-collection' not in request.body:
             return None
-        match ElementTree.fromstring(body).findtext(f'{DAV}sync-token'):
+        match ElementTree.fromstring(request.body).findtext(f'{DAV}sync-token'):
             case 'page-2':
                 return second
             case None | '':

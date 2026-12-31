@@ -331,24 +331,26 @@ what follows a direct write within 20.
 
 calcify runs with `jmap_url` set and a poll interval of 300 seconds. calcify's
 account owns the list `home` and shares it with a second account over WebDAV
-ACL. A and B have open streams. Step 1 starts no earlier than 20 seconds after
-calcify answers its first request. Each later step starts as soon as the one
-before it has arrived, and each wait is 10 seconds.
+ACL. A and B have open streams.
 
-**Why it can't pass without push.** Two other things sync: the 45 second poll,
-which runs until the stream has proved healthy, and the sync each time a stream
-opens (1.6). Each step needs a sync after its own write, so four steps need
-four syncs in a row, each within about 10 seconds of the one before.
+**Changed on 2026-12-31, agreed with Dan (calcify-0fv).** The test first proved
+push by timing: it waited 20 seconds, then needed four changes to arrive within
+10 seconds each. It now observes the cause instead, through `GET /status`
+(design 7.3), and has no fixed wait.
 
-- Polls are 45 seconds apart, so at most one of the four is a poll. The other
-  three are openings, and two of those follow each other with no poll between.
-- A stream that ends at once is opened at about 0, 1, 3, 7, 15, 31 and 63
-  seconds, and then once a minute. A stream that lasts a few seconds each time
-  is opened less often. Either way, from 20 seconds on, two openings are more
-  than 10 seconds apart. That is why step 1 waits.
+**Why it can't pass without push.** Before each step the test reads the count
+of finished sync passes from `/status`. It makes the step's direct write, waits
+for the event on both streams, and reads `/status` again. The step passes only
+if a sync pass whose cause is an announcement finished in between. A change
+that a poll or a stream opening delivered fails the step, and the failure names
+the cause it saw. A wait for an event has a timeout, which only bounds a
+failure: nothing is proved by how long anything took.
 
-So at least one step fails. The test also fails if its last event comes 300
-seconds or more after calcify was started, which rules out the slow poll.
+`GET /status` needs a session and returns the count of finished sync passes;
+the last pass, with when it began, whether it was complete and its cause; and
+the push stream's state, connected and proved healthy, or nothing when
+`jmap_url` is not set. Each change source says its own cause when it asks for a
+sync.
 
 1. calcify's own account adds a task by a direct write. Both get
    `task.upserted`.

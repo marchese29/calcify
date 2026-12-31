@@ -18,6 +18,13 @@ def pytest_addoption(parser: pytest.Parser):
     )
 
 
+@pytest.fixture
+def stalwart_only(request: pytest.FixtureRequest):
+    """Skips a test of what only Stalwart has."""
+    if request.config.getoption('--caldav-server') != 'stalwart':
+        pytest.skip('needs Stalwart')
+
+
 @pytest.fixture(scope='session')
 def _server(
     request: pytest.FixtureRequest, tmp_path_factory: pytest.TempPathFactory

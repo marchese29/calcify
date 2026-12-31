@@ -7,7 +7,7 @@ import re
 from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
-from urllib.parse import urljoin
+from urllib.parse import urljoin, urlsplit
 from xml.etree import ElementTree
 
 import httpx2
@@ -24,6 +24,7 @@ def dav_client(account: CalDavAccount) -> httpx2.Client:
 
 
 def _refused(response: httpx2.Response) -> CalDavServerError:
+    _ = response.read()
     request = response.request
     return CalDavServerError(f'{request.method} {request.url} gave {response.status_code}:\n{response.text}')
 
@@ -46,11 +47,16 @@ def _href(element: ElementTree.Element, path: str) -> str:
     return href
 
 
-def calendar_home(client: httpx2.Client) -> str:
-    """Discovery from the account's URL: the principal, then its calendar home."""
+def _principal(client: httpx2.Client) -> str:
+    """The URL of the account's principal."""
     start = str(client.base_url)
     found = propfind(client, start, '<d:current-user-principal/>')
-    principal = urljoin(start, _href(found, f'{DAV}current-user-principal'))
+    return urljoin(start, _href(found, f'{DAV}current-user-principal'))
+
+
+def calendar_home(client: httpx2.Client) -> str:
+    """Discovery from the account's URL: the principal, then its calendar home."""
+    principal = _principal(client)
     found = propfind(client, principal, '<c:calendar-home-set/>')
     return urljoin(principal, _href(found, f'{CALDAV}calendar-home-set'))
 
@@ -66,6 +72,16 @@ def make_calendar(client: httpx2.Client, segment: str, component: str = 'VTODO',
     if response.status_code != 201:
         raise _refused(response)
     return url
+
+
+def share_calendar(owner: httpx2.Client, url: str, other: httpx2.Client) -> None:
+    """Let `other`'s account read and write the calendar at `url`, by WebDAV ACL. Radicale has no ACL."""
+    principal = urlsplit(_principal(other)).path
+    body = f"""<d:acl {NAMESPACES}><d:ace>
+        <d:principal><d:href>{principal}</d:href></d:principal>
+        <d:grant><d:privilege><d:read/></d:privilege><d:privilege><d:write/></d:privilege></d:grant>
+    </d:ace></d:acl>"""
+    _ = checked(owner.request('ACL', url, content=body))
 
 
 def put_object(client: httpx2.Client, url: str, lines: list[str]) -> None:
@@ -85,14 +101,14 @@ def vtodo(uid: str, *lines: str) -> list[str]:
     return ['BEGIN:VTODO', f'UID:{uid}', 'DTSTAMP:20261201T000000Z', *lines, 'END:VTODO']
 
 
-def _checked(response: httpx2.Response) -> httpx2.Response:
+def checked(response: httpx2.Response) -> httpx2.Response:
     if not response.is_success:
         raise _refused(response)
     return response
 
 
 def _get(client: httpx2.Client, url: str) -> httpx2.Response:
-    return _checked(client.get(url))
+    return checked(client.get(url))
 
 
 def etag(client: httpx2.Client, url: str) -> str:

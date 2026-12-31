@@ -5,6 +5,7 @@ from collections.abc import Callable
 from contextlib import AbstractContextManager
 from functools import partial
 from pathlib import Path
+from urllib.parse import urljoin
 
 import httpx2
 import pytest
@@ -13,6 +14,7 @@ from pydantic import BaseModel
 from phase_tests.calcify_client import (
     EVENT_WITHIN_SECONDS,
     JSON_ARRAY,
+    Event,
     Lists,
     assert_upserted,
     call,
@@ -23,6 +25,7 @@ from phase_tests.calcify_client import (
     new_template,
     next_event,
     next_upserted,
+    on_both,
     on_both_by,
     open_events,
     parse_as,
@@ -39,12 +42,29 @@ from phase_tests.calcify_client import (
 )
 from phase_tests.calcify_server import calcify_command, running_calcify, write_config
 from tests.support.caldav import CalDavAccount
-from tests.support.caldav_client import complete_object, dav_client, etag, make_calendar, todo_properties
+from tests.support.caldav_client import (
+    complete_object,
+    dav_client,
+    etag,
+    make_calendar,
+    put_object,
+    rewrite_todo,
+    share_calendar,
+    todo_properties,
+    vtodo,
+)
 from tests.support.identity_provider import DANA, SAM, IdentityProvider
+from tests.support.jmap import jmap_url
 from tests.support.process import free_port
 
 POLL_INTERVAL_SECONDS = 15
 POLLED_WITHIN_SECONDS = 20  # after a direct write: one poll and the time to sync
+
+SLOW_POLL_INTERVAL_SECONDS = 300  # with push on, so that no step can be carried by it
+PUSHED_WITHIN_SECONDS = 10  # after a direct write
+# How long calcify has been up before the first write. By then a stream that keeps breaking is opened, and so syncs, too
+# rarely to carry every step.
+SETTLED_AFTER_SECONDS = 20
 
 
 class _Past(BaseModel):
@@ -211,6 +231,60 @@ async def _phase_4(
             assert held == expected, held
 
 
+async def _jmap_push(
+    dav: httpx2.Client,
+    sharer: httpx2.Client,
+    public_url: str,
+    identity_provider: IdentityProvider,
+    home: str,
+    calcify: Callable[[], AbstractContextManager[None]],
+):
+    """`dav` is calcify's own account, and `sharer` the one it shares `home` with."""
+    async with (
+        httpx2.AsyncClient(base_url=public_url, trust_env=False, timeout=10) as a,
+        httpx2.AsyncClient(base_url=public_url, trust_env=False, timeout=10) as b,
+    ):
+        loop = asyncio.get_running_loop()
+        started = loop.time()
+        with calcify():
+            answered = loop.time()
+            _ = await sign_in_member(a, identity_provider, DANA)
+            _ = await sign_in_member(b, identity_provider, SAM)
+            async with open_events(a) as a_response, open_events(b) as b_response:
+                streams = (read_events(a_response), read_events(b_response))
+                for events in streams:
+                    _ = parse_snapshot(await next_event(events))
+                await asyncio.sleep(answered + SETTLED_AFTER_SECONDS - loop.time())
+
+                # 1. A new task by the owner.
+                url = urljoin(home, 'bins.ics')
+                put_object(dav, url, vtodo('bins', 'SUMMARY:Bins out'))
+                deadline = deadline_in(PUSHED_WITHIN_SECONDS)
+                _ = await next_upserted(
+                    streams, 'step 1: the new task', deadline, list_id='home', uid='bins', summary='Bins out'
+                )
+
+                # 2. An edit by the second account.
+                rewrite_todo(sharer, url, {'SUMMARY': 'Recycling out'})
+                deadline = deadline_in(PUSHED_WITHIN_SECONDS)
+                _ = await next_upserted(
+                    streams, 'step 2: the edit', deadline, list_id='home', uid='bins', summary='Recycling out'
+                )
+
+                # 3. A completion by the second account.
+                complete_object(sharer, url)
+                event = await on_both(streams, 'step 3: task.removed', PUSHED_WITHIN_SECONDS)
+                assert event == task_removed('home', 'bins', 'completed'), event
+
+                # 4. A new list by the owner.
+                _ = make_calendar(dav, 'errands', name='Errands')
+                event = await on_both(streams, 'step 4: list.upserted', PUSHED_WITHIN_SECONDS)
+                assert event == Event('list.upserted', {'id': 'errands', 'name': 'Errands'}), event
+
+                took = loop.time() - started
+                assert took < SLOW_POLL_INTERVAL_SECONDS, f'the last event came {took:.0f} seconds after the start'
+
+
 @pytest.mark.xfail(strict=True, raises=AssertionError, reason='phase 4 is not built yet')
 def test_postpone_skip_and_history(caldav_server: CalDavAccount, identity_provider: IdentityProvider, tmp_path: Path):
     port = free_port()
@@ -232,3 +306,31 @@ def test_postpone_skip_and_history(caldav_server: CalDavAccount, identity_provid
         }
         calcify = partial(running_calcify, calcify_command(port), f'{public_url}/', config)
         asyncio.run(_phase_4(dav, public_url, identity_provider, lists, calcify))
+
+
+@pytest.mark.usefixtures('stalwart_only')
+@pytest.mark.xfail(strict=True, raises=AssertionError, reason='calcify has no JMAP push yet')
+def test_jmap_push(
+    caldav_server: CalDavAccount,
+    new_caldav_account: Callable[[], CalDavAccount],
+    identity_provider: IdentityProvider,
+    tmp_path: Path,
+):
+    port = free_port()
+    public_url = f'http://127.0.0.1:{port}'
+    config = tmp_path / 'calcify.toml'
+    write_config(
+        config,
+        database=tmp_path / 'calcify.db',
+        public_url=public_url,
+        caldav=caldav_server,
+        identity_provider=identity_provider,
+        poll_interval_seconds=SLOW_POLL_INTERVAL_SECONDS,
+        jmap_url=jmap_url(caldav_server),
+    )
+
+    with dav_client(caldav_server) as dav, dav_client(new_caldav_account()) as sharer:
+        home = make_calendar(dav, 'home', name='Home')
+        share_calendar(dav, home, sharer)
+        calcify = partial(running_calcify, calcify_command(port), f'{public_url}/', config)
+        asyncio.run(_jmap_push(dav, sharer, public_url, identity_provider, home, calcify))

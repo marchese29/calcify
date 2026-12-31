@@ -15,9 +15,13 @@ from tests.support.process import free_port
 
 
 @pytest.mark.parametrize(
-    ('admin', 'exclude_lists'), [(None, []), ('dana', ['archive', 'old "stuff"'])], ids=['left out', 'given']
+    ('admin', 'exclude_lists', 'jmap_url'),
+    [(None, [], None), ('dana', ['archive', 'old "stuff"'], 'http://127.0.0.1:8080/.well-known/jmap')],
+    ids=['left out', 'given'],
 )
-def test_the_config_written_holds_what_was_given(tmp_path: Path, admin: str | None, exclude_lists: list[str]):
+def test_the_config_written_holds_what_was_given(
+    tmp_path: Path, admin: str | None, exclude_lists: list[str], jmap_url: str | None
+):
     config = tmp_path / 'calcify.toml'
 
     write_config(
@@ -29,6 +33,7 @@ def test_the_config_written_holds_what_was_given(tmp_path: Path, admin: str | No
         poll_interval_seconds=7,
         admin=admin,
         exclude_lists=exclude_lists,
+        jmap_url=jmap_url,
     )
 
     assert tomllib.loads(config.read_text()) == {
@@ -41,7 +46,8 @@ def test_the_config_written_holds_what_was_given(tmp_path: Path, admin: str | No
             'password': 'pass "word" \\',
             'exclude_lists': exclude_lists,
             'poll_interval_seconds': 7,
-        },
+        }
+        | ({} if jmap_url is None else {'jmap_url': jmap_url}),
         'oidc': {
             'issuer': 'http://127.0.0.1:9000',
             'client_id': 'calcify',

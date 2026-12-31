@@ -22,9 +22,11 @@ def write_config(
     poll_interval_seconds: int,
     admin: str | None = None,
     exclude_lists: Sequence[str] = (),
+    jmap_url: str | None = None,
 ):
     """Write calcify's config file to `config`."""
     admin_line = '' if admin is None else f'admin = {json.dumps(admin)}'
+    jmap_line = '' if jmap_url is None else f'jmap_url = {json.dumps(jmap_url)}'
     # A JSON string or list of strings is written the same way in TOML.
     _ = config.write_text(f"""\
 database = {json.dumps(str(database))}
@@ -38,6 +40,7 @@ username = {json.dumps(caldav.username)}
 password = {json.dumps(caldav.password)}
 exclude_lists = {json.dumps(list(exclude_lists))}
 poll_interval_seconds = {poll_interval_seconds}
+{jmap_line}
 
 [oidc]
 issuer = {json.dumps(identity_provider.issuer)}

@@ -204,8 +204,17 @@ class TaskActions:
     def _due_again(self, task: Task, template: Template) -> DueDate | None:
         """When an open instance is due by its template's schedule as it now is."""
         for previous in self._reader.tasks():
-            completed = previous.completed
-            if previous.uid == task.prev_uid and previous.status == TaskStatus.COMPLETED and completed is not None:
-                return scheduled_due(template, previous, at=completed, timezone=self._timezone)
+            if previous.uid != task.prev_uid:
+                continue
+            match previous.status:
+                case TaskStatus.COMPLETED:
+                    at = previous.completed
+                case TaskStatus.CANCELLED:
+                    # the time of a skip is not recorded, so the time of this try stands for it
+                    at = self._now()
+                case _:
+                    at = None
+            if at is not None:
+                return scheduled_due(template, previous, at=at, timezone=self._timezone)
         today = self._now().astimezone(self._timezone).date()
         return first_due(template.schedule, today=today, timezone=self._timezone)

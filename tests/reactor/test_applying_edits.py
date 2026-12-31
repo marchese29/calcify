@@ -12,7 +12,7 @@ from calcify.model.changes import TemplateAdded, TemplateChange, TemplateDeleted
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import TaskStatus, TaskUid
 from calcify.model.templates import AfterCompletionSchedule, InstanceChanges, UpdateAction
-from calcify.reactor import MAX_TRIES
+from calcify.reactor import COUNT_APART, MAX_TRIES
 from calcify.state import MAX_PENDING_CHANGES
 from tests.reactor.helpers import (
     EARLIER,
@@ -242,6 +242,7 @@ def test_an_edit_that_keeps_failing_is_given_up(caplog: pytest.LogCaptureFixture
             world.edit(RENAMED)
 
             for _ in range(MAX_TRIES + 1):
+                world.began += COUNT_APART
                 await world.sync()
 
             assert updates(store, 'one') == 1 + MAX_TRIES

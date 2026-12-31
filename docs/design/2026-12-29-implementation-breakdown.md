@@ -6,9 +6,10 @@ Status: agreed. Phases and epics are loaded into beads.
 ## 1. Purpose
 
 This proposes how to build calcify as described in [CalDAV as calcify's storage
-layer](2026-11-21-caldav-storage.md): six phases (0 to 5), four swim lanes, and
+layer](2026-11-21-caldav-storage.md): five phases (0 to 4), four swim lanes, and
 the epics, stories and tasks inside them. Dan agreed it on 2026-12-29, and its
-phases and epics are loaded into beads.
+phases and epics are loaded into beads. On 2026-12-30 the old phase 5 was
+folded into phase 4 as E4.4.
 
 Terms used throughout:
 
@@ -39,8 +40,7 @@ happen.
 | 1. Live read-only state | Calcify syncs every list into the local copy and streams it | A member signs in through the test identity provider and opens `/events`; the snapshot holds every open task. A task changed by a direct CalDAV write, standing in for Reminders, arrives on the stream within one poll |
 | 2. Shared to-do list | One-off tasks can be created, edited, completed, reopened, deleted, assigned and claimed through the API | Two members create, edit, assign, claim, complete, reopen and delete tasks. A stale `PATCH` after a direct CalDAV edit returns 412, and the CalDAV server ends up holding exactly the expected tasks |
 | 3. Chores | Templates, schedules, the completed trigger, Create and Update actions, rotation, and the un-complete and delete rules | Completing "Start dishwasher" by a direct CalDAV write creates both follow-ups with the right due dates and assignees. Rotation cycles. A restart mid-trigger or a repeated poll creates no duplicate. Un-completing removes untouched follow-ups |
-| 4. Overdue and history | Postpone, skip and history | Postpone with and without a schedule shift, skip, and a history that returns the whole chain across lists |
-| 5. Faster change notices | A JMAP push change source for Stalwart. Packaging and deployment are planned later | Against a Stalwart container, a CalDAV change reaches `/events` through JMAP push faster than the poll |
+| 4. Overdue, history and faster change notices | Postpone, skip and history, and a JMAP push change source for Stalwart. Packaging and deployment are planned later | Postpone, skip, and a history that returns the whole chain across lists. Against a Stalwart container, a CalDAV change reaches `/events` through JMAP push faster than the poll |
 
 Phase tests live in their own suite and run in CI against the CalDAV test
 server, driving calcify only through its HTTP API. A phase is done when its
@@ -108,6 +108,8 @@ is done.
 
 - Hold Stalwart's JMAP event stream open with an app password and change a task
   over CalDAV; confirm a change is announced for tasks. [11, risk 5]
+- Answered by reading Stalwart's source at v1.2.2: it is announced. The app
+  password is checked by E4.4's tests instead.
 
 **E0.4 Write up results** (Ops)
 
@@ -188,8 +190,8 @@ dependencies worth naming:
   CalDAV server from its first PR.
 - E3.5 Actions needs E3.3 Schedules for due dates, and E3.10 needs everything
   in phase 3.
-- E5.1 JMAP push depends on the result of E0.3, and may be dropped if Stalwart
-  doesn't announce task changes.
+- E4.4 JMAP push depended on the result of E0.3. Stalwart's source shows it
+  announces task changes, so E4.4 goes ahead.
 
 ## 6. Implementation workflow
 
@@ -358,12 +360,12 @@ design doc.
   no duplicate instance.
 - Un-complete after a follow-up was edited: the edited one is kept.
 
-### Phase 4: Overdue and history
+### Phase 4: Overdue, history and faster change notices
 
 **E4.1 Postpone** (Domain, Server)
 
-- `POST .../postpone` moves the due date, and optionally shifts the template's
-  schedule so later instances move too. [6.4]
+- `POST .../postpone` moves the due date. It never changes the template's
+  schedule. [6.4]
 
 **E4.2 Skip** (Domain, Server)
 
@@ -375,9 +377,9 @@ design doc.
 - `GET .../history` walks `X-CALCIFY-PREV` back through the local copy across
   lists, newest first. [6.5]
 
-### Phase 5: Faster change notices
-
-**E5.1 JMAP push source** (Storage)
+**E4.4 JMAP push source** (Storage)
 
 - A second change source on Stalwart's JMAP event stream, with a slow poll kept
-  on as a safety net. Only if E0.3 shows Stalwart announces task changes. [3]
+  on as a safety net. An announcement says only that calendar data changed for
+  an account, so calcify syncs when one arrives. The tests cover a change in a
+  shared list reaching each member. [3; 11, risk 5]

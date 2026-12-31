@@ -277,8 +277,15 @@ a person's choice, made in calcify's client:
 | Choice | Does |
 | --- | --- |
 | Leave it | The task stays open and shows as overdue |
-| Postpone | Moves the task to a new due date, and optionally shifts the template's schedule with it so later instances move too |
+| Postpone | Moves the task to a new due date |
 | Skip | Marks the task CANCELLED and creates the template's next instance at the following point of its schedule |
+
+Postponing never changes the template's schedule. On a calendar schedule the
+next instance is due at the first point after the postponed date, so
+postponing past a point does not leave two instances close together. On an
+after-completion schedule later instances already move, because each is due
+an interval after the one before it was done. To move a calendar schedule for
+good, edit the template (6.6).
 
 ### 6.5 History
 
@@ -402,7 +409,7 @@ soon as the server accepts them, with no wait for a sync.
 | `PATCH /lists/{list}/tasks/{uid}` | Change fields. Sends the task's ETag as `If-Match`; a stale ETag returns `412` |
 | `POST /lists/{list}/tasks/{uid}/complete` | Complete a task. Its template's actions run immediately instead of waiting for the next poll |
 | `POST /lists/{list}/tasks/{uid}/reopen` | Set a completed task back to open. Takes `If-Match`. The task returns to the stream with `task.upserted`, and the un-completing rule in 6.7 runs immediately |
-| `POST /lists/{list}/tasks/{uid}/postpone` | Move a task to a new due date, optionally shifting its template's schedule |
+| `POST /lists/{list}/tasks/{uid}/postpone` | Move a task to a new due date |
 | `POST /lists/{list}/tasks/{uid}/skip` | Cancel a task and create its template's next instance |
 | `DELETE /lists/{list}/tasks/{uid}` | Delete a task. Also takes `If-Match` |
 | `POST /templates`, `PATCH /templates/{id}`, `DELETE /templates/{id}` | Create, change or delete a template |
@@ -492,7 +499,12 @@ the next round.
    use.
 5. **Stalwart JMAP push.** Whether a task changed through CalDAV, by Reminders
    for example, makes Stalwart announce a change on its JMAP event stream, and
-   whether an app password works for JMAP.
+   whether an app password works for JMAP. The first part is answered by
+   reading Stalwart's source at v1.2.2, without running it: any calendar
+   object written over CalDAV, a task included, is announced as a
+   `CalendarEvent` state change for the account. The announcement does not
+   say which task or list changed. Still untested: the app password, and
+   whether a change in a shared list reaches every member's stream.
 6. **Due versus alert in Apple Reminders.** In iCalendar, `DUE` is when a task
    is due and a `VALARM` is its alert. Reminders seems to treat a set time as
    both, and other clients keep them apart. Check what Reminders writes, since

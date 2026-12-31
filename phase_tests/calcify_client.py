@@ -1,12 +1,12 @@
-"""calcify's HTTP API as a client sees it.
+"""calcify's HTTP API as a client sees it, and the tasks it leaves on the CalDAV server.
 
-Whatever calcify does wrong is an `AssertionError`, hanging up and answering nonsense included. Only calls to calcify
-are treated so: a failure of the CalDAV server or the identity provider stays what it was.
+Whatever calcify does wrong is an `AssertionError`, hanging up and answering nonsense included. A failure of the CalDAV
+server or the identity provider stays what it was.
 """
 
 import asyncio
 import json
-from collections.abc import AsyncGenerator, AsyncIterator, Generator
+from collections.abc import AsyncGenerator, AsyncIterator, Collection, Generator
 from contextlib import asynccontextmanager, contextmanager
 from dataclasses import dataclass
 from datetime import datetime
@@ -15,7 +15,7 @@ from typing import Any
 import httpx2
 from pydantic import BaseModel, TypeAdapter, ValidationError
 
-from tests.support.caldav_client import objects_by_uid
+from tests.support.caldav_client import lines_by_uid, object_lines, objects_by_uid, todo_properties
 from tests.support.identity_provider import DANA, IdentityProvider, Person
 
 REQUEST_TIMEOUT_SECONDS = 10
@@ -277,3 +277,116 @@ def object_url(dav: httpx2.Client, calendar: str, uid: str) -> str:
     found = objects_by_uid(dav, calendar)
     assert uid in found, f'no object with UID {uid} in {calendar}: {found}'
     return found[uid]
+
+
+type Lists = dict[str, str]
+"""The URL of each task list, by its id."""
+
+type Held = dict[tuple[str, str], dict[str, str]]
+"""The properties of tasks on the server, by list id and UID."""
+
+
+def task_url(dav: httpx2.Client, lists: Lists, list_id: str, uid: str) -> str:
+    return object_url(dav, lists[list_id], uid)
+
+
+def task_lines(dav: httpx2.Client, lists: Lists, list_id: str, uid: str) -> list[str]:
+    return object_lines(dav, task_url(dav, lists, list_id, uid))
+
+
+def held_tasks(dav: httpx2.Client, lists: Lists) -> Held:
+    """Every task in the lists."""
+    return {
+        (list_id, uid): todo_properties(lines)
+        for list_id, calendar in lists.items()
+        for uid, lines in lines_by_uid(dav, calendar).items()
+    }
+
+
+def status_of(properties: dict[str, str]) -> str:
+    return properties.get('STATUS', 'NEEDS-ACTION')
+
+
+def follow_ups_of(dav: httpx2.Client, lists: Lists, prev_uid: str, known: Collection[str] = ()) -> Held:
+    """The tasks that name `prev_uid` as their predecessor, but for those `known`."""
+    return {
+        (list_id, uid): properties
+        for (list_id, uid), properties in held_tasks(dav, lists).items()
+        if properties.get('X-CALCIFY-PREV') == prev_uid and uid not in known
+    }
+
+
+class _Action(BaseModel):
+    """What the steps read of a template's action."""
+
+    template_id: str
+    changes: dict[str, object] | None = None
+
+
+class Template(BaseModel):
+    """What the steps read of a template."""
+
+    id: str
+    on_completed: list[_Action]
+
+
+def parse_as[T: BaseModel](model: type[T], data: object) -> T:
+    try:
+        return model.model_validate(data)
+    except ValidationError as error:
+        raise AssertionError(f'calcify sent {data}, which has not the fields of {model.__name__}') from error
+
+
+async def save_template(
+    client: httpx2.AsyncClient,
+    streams: Streams,
+    wait: str,
+    method: str,
+    url: str,
+    status: int,
+    body: dict[str, object],
+) -> tuple[Template, dict[str, object]]:
+    """Create or change a template, and give it as read and as sent. Both streams must get it as sent."""
+    answer = await call(client, method, url, status, body)
+    sent = parse_json(answer.text)
+    event = await on_both(streams, f'{wait}: template.upserted')
+    assert event == Event('template.upserted', sent), event
+    return parse_as(Template, sent), sent
+
+
+async def new_template(client: httpx2.AsyncClient, streams: Streams, wait: str, body: dict[str, object]) -> Template:
+    template, _ = await save_template(client, streams, wait, 'POST', '/templates', 201, body)
+    return template
+
+
+async def start_instance(
+    client: httpx2.AsyncClient,
+    streams: Streams,
+    wait: str,
+    template_id: str,
+    assignee: str | None = None,
+) -> tuple[str, Event]:
+    """Start a template whose list is `home`, and give the new instance's UID and its event."""
+    body: dict[str, object] = {} if assignee is None else {'assignee': assignee}
+    answer = await call(client, 'POST', f'/templates/{template_id}/instances', 201, body)
+    uid, tag = written(answer, 'home')
+    event = await on_both(streams, f'{wait}: task.upserted for the started instance')
+    assert_upserted(event, uid=uid, etag=tag, list_id='home', template_id=template_id, assignee=assignee, prev_uid=None)
+    return uid, event
+
+
+async def complete_task(client: httpx2.AsyncClient, streams: Streams, wait: str, uid: str) -> float:
+    """Complete a task in `home` through the API, and give the time by which what follows must arrive."""
+    answer = await call(client, 'POST', f'/lists/home/tasks/{uid}/complete', 200)
+    deadline = deadline_in(EVENT_WITHIN_SECONDS)
+    _ = written(answer, 'home')
+    event = await on_both_by(streams, f'{wait}: task.removed', deadline)
+    assert event == task_removed('home', uid, 'completed'), event
+    return deadline
+
+
+async def next_upserted(streams: Streams, wait: str, deadline: float, **fields: object) -> tuple[EventTask, Event]:
+    """The next event of both streams, which must be a `task.upserted` with these fields."""
+    event = await on_both_by(streams, wait, deadline)
+    assert_upserted(event, **fields)
+    return parse_as(EventTask, event.data), event

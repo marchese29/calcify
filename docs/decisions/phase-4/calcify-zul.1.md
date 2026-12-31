@@ -12,10 +12,30 @@ Epic `calcify-zul.1`. This file ranks below the
   beside `MAX_TRIES`, which the reactor tests already import from the package,
   and the tests of the 30-second rule need the constant the same way.
   (decided by triage, 2026-12-31)
+- A `State.sync` pass that is cancelled leaves `last_pass_complete` at the
+  value it had. The epic plan (sections 2 and 4) names only a pass that was
+  incomplete or raised, and only shutdown cancels a pass, after which nothing
+  reads the property. A source that cancels a pass while calcify keeps running
+  has to settle this first. (decided by triage, 2026-12-31)
 
 ## Deferred
 
 ## Rework agreed
+
+- The docstring of `State.last_pass_complete` in
+  `src/calcify/state/local_copy.py` says that a cancelled pass leaves the
+  value as it was, because the docstring of `sync` names cancellation as a way
+  for a pass to end. (decided by triage, 2026-12-31)
+- `Syncs` in `tests/sources/test_polling.py` records when a call of it is
+  cancelled, and `test_cancelling_ends_it` asserts that the running sync was
+  cancelled in the "during a sync" case and that none was in the "while it
+  waits" case. A count of starts alone does not show a sync left running after
+  the source ended. (decided by triage, 2026-12-31)
+- The module docstring of `tests/state/test_sync_finished.py` names
+  `State.last_pass_complete` beside `SyncFinished`, and the first case of
+  `test_whether_the_last_pass_was_complete_does_not_change_during_one` has the
+  id "after the load", since no pass has run before it.
+  (decided by triage, 2026-12-31)
 
 - The docstrings of `COUNT_APART` and `Steps.retry` in
   `src/calcify/reactor/steps.py` say that a failed try counts only if its

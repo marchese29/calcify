@@ -112,6 +112,9 @@ class Steps:
     def waits_for(self, completion: Completion) -> bool:
         return any(step.completion is not None and step.completion.same_as(completion) for step in self._waiting)
 
+    def any_waits(self) -> bool:
+        return bool(self._waiting)
+
     def trigger_waits(self) -> bool:
         """Whether any trigger's step waits."""
         return any(step.completion is not None for step in self._waiting)

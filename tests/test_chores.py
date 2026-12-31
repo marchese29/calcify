@@ -1,18 +1,21 @@
 """What chores do, with calcify run as a process."""
 
 import signal
+import threading
 from contextlib import closing
 from dataclasses import replace
-from datetime import datetime, timedelta
+from datetime import timedelta
 from pathlib import Path
 
 import httpx2
+import pytest
 
 from calcify.db import Database
 from tests.support.account import put_task
 from tests.support.api import session_cookie
 from tests.support.caldav_client import (
     complete_object,
+    delete_object,
     lines_by_uid,
     object_lines,
     objects_by_uid,
@@ -22,6 +25,7 @@ from tests.support.caldav_client import (
 from tests.support.calcify_process import (
     LIMIT_SECONDS,
     Settings,
+    behind,
     calcify_process,
     checkpoint,
     eventually,
@@ -31,8 +35,10 @@ from tests.support.calcify_process import (
     snapshot_titles,
     snapshot_uids,
     stops,
+    wait_for_checkpoint_after,
 )
-from tests.support.chores import add_chores, follow_ups, followed_up, moment, the_follow_ups
+from tests.support.chores import add_chores, follow_up_etags, follow_ups, followed_up, moment, the_follow_ups
+from tests.support.stand_in import DROPPED, Proxy, Reply, Request
 
 
 def test_completing_a_chore_creates_its_follow_ups_once(
@@ -128,10 +134,6 @@ def test_a_deleted_or_cancelled_instance_stops_its_chore(
     def held() -> list[set[str]]:
         return [set(lines_by_uid(dav, url)) for url in calendars]
 
-    def saved_after(at: datetime) -> bool:
-        saved = checkpoint(settings)
-        return saved is not None and saved > at
-
     with calcify_process(port, str(config), tmp_path / 'log') as process:
         assert serves(port, process)
         eventually(lambda: checkpoint(settings) is not None)
@@ -141,7 +143,7 @@ def test_a_deleted_or_cancelled_instance_stops_its_chore(
         eventually(lambda: followed_up(dav, chores))
         start, empty = (todo_properties(lines)['UID'] for lines in the_follow_ups(dav, chores))
         completed = moment(object_lines(dav, chores.first), 'COMPLETED')
-        eventually(lambda: saved_after(completed))
+        wait_for_checkpoint_after(settings, completed)
         # Calcify holds both, so that their leaving the snapshot below is its handling of what is done to them.
         eventually(lambda: {start, empty} <= snapshot_uids(settings, token))
         before = held()
@@ -153,9 +155,7 @@ def test_a_deleted_or_cancelled_instance_stops_its_chore(
         rewrite_todo(dav, objects_by_uid(dav, chores.empty_list)[empty], {'STATUS': 'CANCELLED'})
 
         eventually(lambda: {start, empty}.isdisjoint(snapshot_uids(settings, token)))
-        saved = checkpoint(settings)
-        assert saved is not None
-        eventually(lambda: saved_after(saved))
+        wait_for_checkpoint_after(settings)
 
         assert held() == [before[0] - {start}, before[1]]
         assert todo_properties(lines_by_uid(dav, chores.empty_list)[empty])['STATUS'] == 'CANCELLED'
@@ -268,3 +268,135 @@ def test_the_due_day_is_a_day_in_the_timezone_of_the_config(
         _, empty = the_follow_ups(dav, chores)
 
     assert 'DUE;VALUE=DATE:20270116' in empty
+
+
+@pytest.mark.parametrize(
+    ('stored', 'stop_signal'),
+    [(False, signal.SIGTERM), (False, signal.SIGKILL), (True, signal.SIGKILL)],
+    ids=['lost-SIGTERM', 'lost-SIGKILL', 'stored-SIGKILL'],
+)
+def test_a_stop_between_the_two_creates_leaves_one_follow_up_of_each(
+    tmp_path: Path,
+    port: int,
+    settings: Settings,
+    dav: httpx2.Client,
+    proxy: Proxy,
+    stored: bool,
+    stop_signal: signal.Signals,
+):
+    chores = add_chores(settings, dav)
+    held = threading.Event()
+
+    def hold_the_create_of_empty(request: Request) -> Reply | None:
+        if request.method != 'PUT' or '/kitchen/' not in request.path:
+            return None
+        if stored:
+            assert proxy.forward(request).status == 201
+        held.set()
+        _ = proxy.stopping.wait()
+        return DROPPED
+
+    proxy.intercept = hold_the_create_of_empty
+    config = str(behind(proxy, settings).write(tmp_path / 'calcify.toml'))
+
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        complete_object(dav, chores.first)
+        assert held.wait(LIMIT_SECONDS)
+
+        assert len(follow_ups(dav, chores.start_list)) == 1
+        assert len(follow_ups(dav, chores.empty_list)) == (1 if stored else 0)
+        before = follow_up_etags(dav, chores)
+        _ = stops(process, stop_signal)
+
+    proxy.intercept = lambda _: None
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        wait_for_checkpoint_after(settings)
+
+        _ = the_follow_ups(dav, chores)
+        assert before.items() <= follow_up_etags(dav, chores).items()
+
+
+def test_un_completing_after_a_restart_takes_back_only_what_was_created_since(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    chores = add_chores(settings, dav)
+    config = str(settings.write(tmp_path / 'calcify.toml'))
+
+    def reopen():
+        """Reopens ``first``, and waits until the reactor has handled that."""
+        rewrite_todo(dav, chores.first, {'STATUS': 'NEEDS-ACTION', 'COMPLETED': None})
+        token = sign_in(settings)
+        # A snapshot holds only the open tasks.
+        eventually(lambda: 'first' in snapshot_uids(settings, token))
+        wait_for_checkpoint_after(settings)
+
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        complete_object(dav, chores.first)
+        eventually(lambda: followed_up(dav, chores))
+        completed = moment(object_lines(dav, chores.first), 'COMPLETED')
+        wait_for_checkpoint_after(settings, completed)
+        _ = stops(process, signal.SIGTERM)
+
+    before = follow_up_etags(dav, chores)
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        # The reactor follows changes again, so it sees the reopening as one.
+        wait_for_checkpoint_after(settings)
+
+        reopen()
+
+        assert follow_up_etags(dav, chores) == before
+
+        complete_object(dav, chores.first)
+        again = moment(object_lines(dav, chores.first), 'COMPLETED')
+        assert again != completed
+        wait_for_checkpoint_after(settings, again)
+
+        for calendar in (chores.start_list, chores.empty_list):
+            found = follow_ups(dav, calendar)
+            assert len(found) == 2
+            assert all('STATUS:COMPLETED' not in lines for lines in found)
+
+        reopen()
+
+        assert follow_up_etags(dav, chores) == before
+
+
+@pytest.mark.parametrize('running', [True, False], ids=['while running', 'while stopped'])
+def test_a_chore_stopped_by_a_delete_stays_stopped_after_a_restart(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client, running: bool
+):
+    chores = add_chores(settings, dav)
+    config = str(settings.write(tmp_path / 'calcify.toml'))
+
+    def delete_the_next_start() -> None:
+        [start] = follow_ups(dav, chores.start_list)
+        delete_object(dav, objects_by_uid(dav, chores.start_list)[todo_properties(start)['UID']])
+
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        complete_object(dav, chores.first)
+        eventually(lambda: followed_up(dav, chores))
+        wait_for_checkpoint_after(settings, moment(object_lines(dav, chores.first), 'COMPLETED'))
+        empty = lines_by_uid(dav, chores.empty_list)
+        if running:
+            delete_the_next_start()
+            # A sync that began after the delete has been handled.
+            wait_for_checkpoint_after(settings)
+        _ = stops(process, signal.SIGTERM)
+
+    if not running:
+        delete_the_next_start()
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        wait_for_checkpoint_after(settings)
+
+        # The completed one is all there is in its list.
+        assert set(lines_by_uid(dav, chores.start_list)) == {'first'}
+        assert lines_by_uid(dav, chores.empty_list) == empty

@@ -9,7 +9,7 @@ import time
 from collections.abc import Callable, Generator
 from contextlib import closing, contextmanager
 from dataclasses import dataclass, replace
-from datetime import datetime
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from urllib.parse import urljoin, urlsplit
@@ -129,3 +129,9 @@ def snapshot_uids(settings: Settings, token: str) -> set[str]:
 def checkpoint(settings: Settings) -> datetime | None:
     with closing(Database(settings.database)) as database:
         return database.load_checkpoint()
+
+
+def wait_for_checkpoint_after(settings: Settings, at: datetime | None = None):
+    """Waits until the reactor has handled a whole sync that began after ``at``, or after this call."""
+    at = at or datetime.now(UTC)
+    eventually(lambda: (saved := checkpoint(settings)) is not None and saved > at)

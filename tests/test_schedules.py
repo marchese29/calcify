@@ -1,11 +1,15 @@
-from datetime import UTC, date, datetime, time
+import re
+from dataclasses import replace
+from datetime import UTC, date, datetime, time, timedelta, timezone
 from zoneinfo import ZoneInfo
 
 import pytest
 
+from calcify import codec
 from calcify.model.duration import CalendarDuration
-from calcify.model.schedules import first_due, next_due, offset_due
-from calcify.model.tasks import DueDate
+from calcify.model.ports import UnwritableTask, WrongStatus
+from calcify.model.schedules import first_due, next_due, offset_due, postponed
+from calcify.model.tasks import Alarm, DueDate, Task, TaskStatus
 from calcify.model.templates import (
     AfterCompletionSchedule,
     CalendarSchedule,
@@ -190,3 +194,177 @@ def test_an_after_completion_schedule_that_cannot_give_due_dates_is_invalid(
 ):
     with pytest.raises(InvalidSchedule):
         AfterCompletionSchedule(interval, at)
+
+
+def held(due: DueDate | None, start: DueDate | None = None) -> Task:
+    return Task('chores', 'bin', '"1"', 'Bins', due=due, start=start)
+
+
+@pytest.mark.parametrize(
+    ('old', 'new'),
+    [
+        pytest.param(TUESDAY, date(2027, 1, 8), id='a later day'),
+        pytest.param(TUESDAY, date(2027, 1, 2), id='an earlier day'),
+        pytest.param(TUESDAY, noon(2027, 1, 5), id='a time for a day'),
+        pytest.param(noon(2027, 1, 5), TUESDAY, id='a day for a time'),
+        pytest.param(None, TUESDAY, id='a task with no due date'),
+    ],
+)
+def test_postponing_replaces_the_due_date_and_nothing_else(old: DueDate | None, new: DueDate):
+    task = replace(
+        held(old),
+        description='Both',
+        priority=1,
+        categories=('outside',),
+        alarm=None if old is None else Alarm(CalendarDuration()),
+        template_id='bins',
+        prev_uid='last',
+        assignee='a',
+    )
+
+    assert postponed(task, new, LA) == replace(task, due=new)
+
+
+@pytest.mark.parametrize('status', [TaskStatus.COMPLETED, TaskStatus.CANCELLED])
+@pytest.mark.parametrize(
+    'due',
+    [TUESDAY, date(2027, 1, 8), datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=5)))],
+    ids=['the same', 'another', 'unwritable'],
+)
+def test_only_an_open_task_is_postponed(status: TaskStatus, due: DueDate):
+    with pytest.raises(WrongStatus):
+        _ = postponed(replace(held(TUESDAY), status=status), due, LA)
+
+
+@pytest.mark.parametrize(
+    ('task', 'due'),
+    [
+        pytest.param(held(TUESDAY), TUESDAY, id='a day'),
+        pytest.param(held(noon(2027, 1, 5)), datetime(2027, 1, 5, 20, tzinfo=UTC), id='another offset'),
+        pytest.param(held(TUESDAY, date(2027, 1, 8)), TUESDAY, id='a day, the start after it'),
+        pytest.param(
+            held(noon(2027, 1, 5), noon(2027, 1, 8)),
+            datetime(2027, 1, 5, 20, tzinfo=UTC),
+            id='a time, the start after it',
+        ),
+    ],
+)
+def test_postponing_to_the_same_due_date_changes_nothing(task: Task, due: DueDate):
+    assert postponed(task, due, LA) == task
+
+
+def test_the_other_pass_of_a_repeated_hour_is_another_due_date():
+    first = datetime(2026, 11, 1, 1, 30, tzinfo=LA)
+
+    assert shown(postponed(held(first), first.replace(fold=1), LA).due) == '2026-11-01T01:30:00-08:00'
+
+
+@pytest.mark.parametrize(
+    ('old', 'start', 'new', 'expected'),
+    [
+        pytest.param(TUESDAY, None, date(2027, 1, 12), None, id='no start'),
+        pytest.param(TUESDAY, TUESDAY, date(2027, 1, 12), '2027-01-12', id='the due day, later'),
+        pytest.param(TUESDAY, TUESDAY, date(2027, 1, 1), '2027-01-01', id='the due day, earlier'),
+        pytest.param(TUESDAY, date(2027, 1, 3), date(2027, 1, 12), '2027-01-10', id='days before, later'),
+        pytest.param(TUESDAY, date(2027, 1, 3), date(2027, 1, 1), '2026-12-30', id='days before, earlier'),
+        pytest.param(
+            noon(2027, 1, 5), noon(2027, 1, 5), noon(2027, 1, 12), '2027-01-12T12:00:00-08:00', id='the due time'
+        ),
+        pytest.param(
+            noon(2027, 1, 5),
+            datetime(2027, 1, 5, 9, tzinfo=LA),
+            noon(2027, 1, 12),
+            '2027-01-12T09:00:00-08:00',
+            id='hours before',
+        ),
+        pytest.param(
+            noon(2027, 1, 5),
+            datetime(2027, 1, 5, 11, tzinfo=LA),
+            datetime(2027, 1, 12, 10, tzinfo=LA),
+            '2027-01-12T10:00:00-08:00',
+            id='moved past the new due time',
+        ),
+        pytest.param(TUESDAY, TUESDAY, noon(2027, 1, 12), '2027-01-12T12:00:00-08:00', id='a day beside a time'),
+        pytest.param(noon(2027, 1, 5), noon(2027, 1, 5), date(2027, 1, 12), '2027-01-12', id='a time beside a day'),
+        pytest.param(None, date(2027, 1, 3), TUESDAY, '2027-01-03', id='no old due date, a start that fits'),
+        pytest.param(None, date(2027, 1, 8), TUESDAY, '2027-01-05', id='no old due date, a start after'),
+        pytest.param(None, noon(2027, 1, 3), TUESDAY, '2027-01-05', id='no old due date, a start of the other kind'),
+        pytest.param(
+            noon(2027, 1, 5),
+            datetime(2027, 1, 5, 9, tzinfo=LA),
+            datetime(2027, 1, 5, 10, tzinfo=LA),
+            '2027-01-05T09:00:00-08:00',
+            id='the same day, a start before',
+        ),
+        pytest.param(
+            noon(2027, 1, 5),
+            datetime(2027, 1, 5, 9, tzinfo=LA),
+            datetime(2027, 1, 5, 9, tzinfo=LA),
+            '2027-01-05T09:00:00-08:00',
+            id='the same day, a start at the new time',
+        ),
+        pytest.param(
+            noon(2027, 1, 5),
+            datetime(2027, 1, 5, 9, tzinfo=LA),
+            datetime(2027, 1, 5, 8, tzinfo=LA),
+            '2027-01-05T08:00:00-08:00',
+            id='the same day, a start after',
+        ),
+        # the old due date is 4 January in the household
+        pytest.param(
+            datetime(2027, 1, 5, 2, tzinfo=UTC),
+            noon(2027, 1, 3),
+            noon(2027, 1, 6),
+            '2027-01-05T12:00:00-08:00',
+            id="the household's days",
+        ),
+    ],
+)
+def test_the_start_of_a_postponed_task(old: DueDate | None, start: DueDate | None, new: DueDate, expected: str | None):
+    task = held(old, start)
+
+    moved = postponed(task, new, LA)
+
+    assert shown(moved.start) == expected
+    # and the codec can write it
+    original = codec.create(task, now=noon(2027, 1, 1), timezone=LA)
+    written = codec.update(original, moved, now=noon(2027, 1, 1), timezone=LA)
+    read = codec.decode(written, list_id=task.list_id, etag=task.etag, timezone=LA)
+    assert (read.due, read.start) == (moved.due, moved.start)
+
+
+@pytest.mark.parametrize('zone', [LA, ZoneInfo('UTC')], ids=str)
+@pytest.mark.parametrize(
+    ('old', 'new'),
+    [(date(2027, 3, 12), date(2027, 3, 15)), (date(2027, 11, 5), date(2027, 11, 8))],
+    ids=['clocks forward', 'clocks back'],
+)
+def test_a_start_keeps_its_time_of_day_and_zone_across_a_clock_change(old: date, new: date, zone: ZoneInfo):
+    nine = datetime.combine(old, time(9), LA).astimezone(zone)
+
+    moved = postponed(held(nine, nine), datetime.combine(new, time(9), LA), LA)
+
+    assert moved.start == datetime.combine(new, time(9), LA)
+    assert isinstance(moved.start, datetime)
+    assert moved.start.tzinfo == zone
+
+
+@pytest.mark.parametrize('old', [TUESDAY, noon(2027, 1, 5)], ids=['held on a day', 'held at a time'])
+@pytest.mark.parametrize(
+    ('due', 'zone'),
+    [
+        (datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=5))), LA),
+        (datetime(9999, 12, 31, 23, 30, tzinfo=timezone(timedelta(hours=-5))), LA),
+        (date(1, 1, 1), ZoneInfo('Europe/Berlin')),
+    ],
+    ids=['before the first year', 'after the last year', 'a first day'],
+)
+def test_a_due_date_that_cannot_be_written_is_refused(old: DueDate, due: DueDate, zone: ZoneInfo):
+    with pytest.raises(UnwritableTask, match=f'years that can be written: {re.escape(str(due))}'):
+        _ = postponed(held(old), due, zone)
+
+
+def test_a_start_that_would_leave_the_calendar_becomes_the_due_date():
+    task = held(TUESDAY, date(1, 1, 2))
+
+    assert postponed(task, date(2026, 1, 5), LA).start == date(2026, 1, 5)

@@ -17,6 +17,20 @@ Epic `calcify-zul.1`. This file ranks below the
   incomplete or raised, and only shutdown cancels a pass, after which nothing
   reads the property. A source that cancels a pass while calcify keeps running
   has to settle this first. (decided by triage, 2026-12-31)
+- `JmapPush` times silence with `asyncio.timeout(60)`. A stream is closed as
+  dead once 60 seconds have passed with no event, which on a real clock is
+  always more than 60 seconds of silence, as the epic plan (section 6,
+  criterion 4) asks. On the virtual clock, an event due at the very instant
+  the timer is due meets it in a tie, and the timer wins: the stream is closed
+  and the event is not read. The plan's criteria name no such tie, a real
+  clock cannot produce one, and the sync of the next opening covers a lost
+  announcement. Reading the event first would take a margin on the timer or a
+  task for each event. (decided by triage, 2026-12-31)
+- S4 edits `tests/sources/test_polling.py` and adds
+  `tests/sources/helpers.py`, though the epic plan's file list for S4
+  (section 1) names only new tests in `tests/sources/`. The two source tests
+  share their virtual-clock helpers, and the polling test has to import them
+  from the new file. (decided by triage, 2026-12-31)
 
 ## Deferred
 
@@ -55,6 +69,23 @@ Epic `calcify-zul.1`. This file ranks below the
   `model_validate_json` in `_open`. `_failures` holds only the HTTP and URL
   errors that opening and reading share, so a message about opening cannot be
   given for a stream that is already open. (decided by triage, 2026-12-31)
+- `test_writes_reach_a_subscriber_without_polling` in
+  `tests/sources/test_jmap_push_stalwart.py` ends by asserting that calcify
+  logged no warning. `JmapPush` syncs on every opening and logs a warning
+  before each reconnect, so without the assertion a stream that kept dropping
+  would deliver both tasks with no announcement. (decided by triage,
+  2026-12-31)
+- `tests/sources/helpers.py` holds what the tests of the change sources share
+  on the virtual clock: `on_virtual_time`, `now`, the `Syncs` recorder and the
+  context manager that runs a source. `test_polling.py` and
+  `test_jmap_push.py` import them, and so does any later test that runs a
+  source on the virtual clock. (decided by triage, 2026-12-31)
+- The fake `Server` in `tests/sources/test_jmap_push.py` records each attempt
+  to connect and each close once, in `log`. `attempts` and `closed` are
+  read-only properties that read it. (decided by triage, 2026-12-31)
+- The docstring of `_DEAD_SECONDS` in `src/calcify/sources/jmap_push.py` says
+  that an event arriving at the very instant the time runs out may not be
+  read. (decided by triage, 2026-12-31)
 
 ## Review-pass rules
 

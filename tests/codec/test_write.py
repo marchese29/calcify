@@ -5,7 +5,7 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
-from calcify.codec import UnreadableTask, UnwritableTask, create
+from calcify.codec import UnreadableTask, UnwritableTask, create, decode, update
 from calcify.model.tasks import Task, TaskStatus
 from tests.codec.ics import (
     HOUSEHOLD,
@@ -487,6 +487,40 @@ def test_another_field_can_be_changed_beside_a_far_off_due(due: str):
 
     assert read(saved) == task
     assert due in lines(saved)
+
+
+def far_off(name: str) -> str:
+    """A date with no UTC form, nor one in the household's timezone."""
+    return f'{name};TZID=America/New_York:99991231T230000'
+
+
+def test_a_start_can_be_set_beside_a_due_date_with_no_utc_form():
+    ics = vtodo(far_off('DUE'))
+    task = replace(read(ics), start=TIME)
+
+    saved = save(ics, task)
+
+    assert read(saved) == task
+    assert far_off('DUE') in lines(saved)
+
+
+def test_a_due_date_before_a_start_with_no_utc_form_is_refused():
+    with pytest.raises(UnwritableTask, match='due is before start'):
+        change(vtodo(far_off('DTSTART')), due=TIME)
+
+
+# 9999-12-31T23:00Z has a UTC form, but none in a zone ahead of UTC
+@pytest.mark.parametrize(
+    ('due', 'household'),
+    [(far_off('DUE'), HOUSEHOLD), ('DUE:99991231T230000Z', BERLIN)],
+    ids=['no UTC form', 'no household form'],
+)
+def test_an_alarm_beside_a_far_off_due_is_refused(due: str, household: ZoneInfo):
+    ics = vtodo(due)
+    task = decode(ics, list_id='home', etag='"etag-1"', timezone=household)
+
+    with pytest.raises(UnwritableTask, match='no alarm can be written'):
+        update(ics, replace(task, alarm=alarm_before('P1D')), now=NOW, timezone=household)
 
 
 def test_a_vtimezone_written_beside_a_far_off_due_stops_at_2100():

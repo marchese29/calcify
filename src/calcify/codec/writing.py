@@ -242,10 +242,13 @@ def _check(task: Task, fields: Set[str], timezone: ZoneInfo) -> None:
             raise UnwritableTask('an alarm on a task with no due date')
         if task.alarm.before_due.is_negative:
             raise UnwritableTask(f'an alarm after the due date: {task.alarm.before_due}')
+        due_at = at_midnight(task.due, timezone)
         try:
-            (-task.alarm.before_due).after(at_midnight(task.due, timezone))
+            _ = due_at.astimezone(UTC).astimezone(timezone)  # both are needed to write a trigger and read it back
+            (-task.alarm.before_due).after(due_at)
         except OverflowError as error:
-            raise UnwritableTask(f'an alarm too long before the due date: {task.alarm.before_due}') from error
+            message = f'no alarm can be written {task.alarm.before_due} before the due date {task.due}'
+            raise UnwritableTask(message) from error
     if 'priority' in fields and not 0 <= task.priority <= 9:
         raise UnwritableTask(f'priority {task.priority} is not between 0 and 9')
     if fields & {'due', 'start'} and task.due is not None and task.start is not None:

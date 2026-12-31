@@ -8,10 +8,8 @@ from zoneinfo import ZoneInfo
 from calcify.model.duration import CalendarDuration
 from calcify.model.pattern import first_point
 from calcify.model.ports import UnwritableTask, WrongStatus
-from calcify.model.tasks import DueDate, Task, at_midnight, start_refusal
+from calcify.model.tasks import UTC_EPOCH, DueDate, Task, at_midnight, start_refusal
 from calcify.model.templates import AfterCompletionSchedule, CalendarSchedule, NoSchedule, Schedule
-
-_UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 
 
 def next_due(
@@ -87,7 +85,7 @@ def _is_same_due(held: DueDate, due: DueDate) -> bool:
     """Whether the two are one day, or one instant, also for a time with no UTC form."""
     if isinstance(held, datetime) and isinstance(due, datetime):
         # unlike `==` in one zone, this tells the two passes of a repeated hour apart
-        return held - _UTC_EPOCH == due - _UTC_EPOCH
+        return held - UTC_EPOCH == due - UTC_EPOCH
     return held == due
 
 

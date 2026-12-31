@@ -36,6 +36,10 @@ Never use this in a wire shape, where it would let the API accept times without 
 """
 
 
+UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
+"""A time minus this compares by instant: in the repeated hour, and for a time with no UTC form."""
+
+
 def at_midnight(value: DueDate, timezone: ZoneInfo) -> datetime:
     """``value`` as a time, a day meaning its midnight in ``timezone``."""
     return value if isinstance(value, datetime) else datetime.combine(value, time(), timezone)
@@ -44,12 +48,12 @@ def at_midnight(value: DueDate, timezone: ZoneInfo) -> datetime:
 def start_refusal(start: DueDate, due: DueDate, timezone: ZoneInfo) -> str | None:
     """Why ``start`` can't stand beside ``due``, or ``None`` if it can.
 
-    ``timezone`` is the household's. Raises ``OverflowError`` for a time with no UTC form.
+    ``timezone`` is the household's.
     """
     if isinstance(due, datetime) != isinstance(start, datetime):
         return 'one of due and start is a day and the other a time'
-    # in UTC, as `<` in one zone can't tell the two passes of a repeated hour apart
-    if at_midnight(due, timezone).astimezone(UTC) < at_midnight(start, timezone).astimezone(UTC):
+    # not `<`, which can't tell the two passes of a repeated hour apart in one zone
+    if at_midnight(due, timezone) - UTC_EPOCH < at_midnight(start, timezone) - UTC_EPOCH:
         return 'due is before start'
     return None
 

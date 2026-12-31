@@ -13,12 +13,11 @@ from zoneinfo import ZoneInfo
 from icalendar import Timezone, vDate, vDatetime
 from icalendar.timezone.tzp import TZP
 
-from calcify.model.tasks import DueDate
+from calcify.model.tasks import UTC_EPOCH, DueDate
 
 LAST_YEAR = 2100
 """The last year calcify writes a VTIMEZONE for, or a new due or start date in."""
 
-_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # `strptime` alone also takes fields with a digit missing
 _WRITTEN_FORM = re.compile(r'[0-9]{8}(T[0-9]{6}Z?)?')
 _UTC_KEYS = frozenset({'UTC', 'Etc/UTC'})
@@ -137,4 +136,4 @@ def instant(value: object) -> object:
     Plain ``==`` on times is wrong in the hour repeated when daylight saving ends, and another client's time at the
     end of the year 9999 has no UTC form.
     """
-    return value - _EPOCH if isinstance(value, datetime) else value
+    return value - UTC_EPOCH if isinstance(value, datetime) else value

@@ -150,6 +150,11 @@ def complete_object(client: httpx2.Client, url: str) -> None:
     rewrite_todo(client, url, {'STATUS': 'COMPLETED', 'COMPLETED': now})
 
 
+def reopen_object(client: httpx2.Client, url: str) -> None:
+    """Un-complete the task at `url`, by a direct write."""
+    rewrite_todo(client, url, {'STATUS': 'NEEDS-ACTION', 'COMPLETED': None})
+
+
 def _uid(lines: list[str]) -> str:
     """The UID of the object's task or event, not of an alarm inside it.
 

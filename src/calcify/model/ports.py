@@ -94,6 +94,9 @@ class TaskWriter(Protocol):
         self, list_id: ListId, uid: TaskUid, change: Callable[[Task], Task], *, if_match: ETag | None
     ) -> Task: ...
     async def delete(self, list_id: ListId, uid: TaskUid, *, if_match: ETag) -> None: ...
+    async def sync(self) -> None:
+        """Bring the copy up to date after a refused write. A list that can't be synced keeps what it had."""
+        ...
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,7 +118,7 @@ class TaskFeed(Protocol):
 
 
 class TaskReader(Protocol):
-    """Implemented by calcify.state. Used by the reactor."""
+    """Implemented by calcify.state. Used by the reactor and calcify.api."""
 
     def tasks(self) -> tuple[Task, ...]:
         """Every held task, finished ones included.

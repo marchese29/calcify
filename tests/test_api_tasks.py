@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
-from datetime import UTC, datetime, timedelta, timezone
+from datetime import UTC, date, datetime, timedelta, timezone
 from uuid import UUID
 
 import httpx2
@@ -18,14 +18,15 @@ from calcify.api.wire import TaskUpsertedEvent, change_event
 from calcify.app import app
 from calcify.db import Identity, NoSuchTemplate
 from calcify.model.assignment import UnknownMember
-from calcify.model.changes import TaskAdded, TaskDeleted, TaskUpdated
+from calcify.model.changes import TaskAdded, TaskDeleted, TaskUpdated, TemplateAdded
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import Conflict, NotFound, StoreError, UnwritableTask, WrongStatus
 from calcify.model.tasks import Alarm, Task, TaskStatus
-from calcify.model.templates import InvalidSchedule
+from calcify.model.templates import CalendarSchedule, InvalidSchedule
 from calcify.state import State
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending, task
-from tests.support.api import EVERY_FIELD, every_field_task, serving_tasks, session_cookie, sign_in
+from tests.support.account import TIMEZONE
+from tests.support.api import EVERY_FIELD, a_template, every_field_task, serving_tasks, session_cookie, sign_in
 from tests.support.clock import Clock
 from tests.support.task_store import InMemoryTaskStore
 
@@ -984,6 +985,225 @@ def test_deleting_with_a_dead_session_is_refused(attached: Context, dead_token: 
     headers = {'If-Match': '"1"', **session_cookie(dead_token)}
 
     response = TestClient(app).delete(f'{TASKS}/a', headers=headers)
+
+    assert response.status_code == 401
+
+
+LATER = '2027-01-12'
+UNWRITABLE = '0001-01-01T00:00:00+05:00'
+"""A valid body that names a time with no UTC form."""
+
+
+async def postpone(calcify: Calcify, held: Task, due: str, headers: dict[str, str] | None = None) -> httpx2.Response:
+    return await calcify.client.post(f'{TASKS}/{held.uid}/postpone', json={'due': due}, headers=headers)
+
+
+@pytest.mark.parametrize('template_id', [None, 'bins'], ids=['one-off', 'instance'])
+@pytest.mark.parametrize(
+    ('due', 'expected'),
+    [
+        (LATER, date(2027, 1, 12)),
+        ('2027-01-12T09:00:00-08:00', datetime(2027, 1, 12, 17, tzinfo=UTC)),
+    ],
+    ids=['to a day', 'to a time'],
+)
+def test_postponing_a_task_moves_its_due_date(
+    run: Callable[[Test], None], template_id: str | None, due: str, expected: date
+):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, replace(FULL, start=None, template_id=template_id))
+        async with calcify.state.subscribe() as subscription:
+            response = await postpone(calcify, held, due)
+
+            assert response.status_code == 200
+            (stored,) = await calcify.held()
+            assert response.json() == {'list_id': CHORES.id, 'uid': held.uid, 'etag': stored.etag}
+            assert stored.etag != held.etag
+            assert stored == replace(held, due=expected, etag=stored.etag)
+            (change,) = await pending(subscription)
+            assert change == TaskUpdated(held, stored)
+            assert isinstance(change_event(change), TaskUpsertedEvent)
+
+    run(test)
+
+
+def test_postponing_an_instance_leaves_its_template(run: Callable[[Test], None], attached: Context):
+    template = replace(a_template(), schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5)))
+    attached.database.add_template(template)
+
+    async def test(calcify: Calcify):
+        held = await holding(calcify, replace(task('a'), template_id=template.id))
+        async with attached.templates.subscribe() as templates:
+            response = await postpone(calcify, held, LATER)
+
+            assert response.status_code == 200
+            # The next template change is one made now, so none came before it.
+            marker = a_template('marker')
+            await attached.templates.add(marker)
+            assert await anext(templates.changes) == TemplateAdded(marker)
+        assert attached.database.template(template.id) == template
+
+    run(test)
+
+
+def test_a_postponed_start_follows_the_due_date_on_the_households_calendar(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        # 23:30 on 5 January for the household, and already 6 January in UTC. The move is one day back, not two.
+        held = await holding(
+            calcify,
+            replace(
+                task('a'),
+                due=datetime(2027, 1, 5, 23, 30, tzinfo=TIMEZONE),
+                start=datetime(2027, 1, 5, 8, tzinfo=TIMEZONE),
+            ),
+        )
+
+        response = await postpone(calcify, held, '2027-01-04T09:00:00-08:00')
+
+        assert response.status_code == 200
+        (stored,) = await calcify.held()
+        assert stored.start == datetime(2027, 1, 4, 8, tzinfo=TIMEZONE)
+
+    run(test)
+
+
+def test_postponing_to_the_due_date_it_has_writes_nothing(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, replace(task('a'), due=date(2027, 1, 12)))
+        async with calcify.state.subscribe() as subscription:
+            response = await postpone(calcify, held, LATER)
+
+            assert response.status_code == 200
+            assert response.json()['etag'] == held.etag
+            assert await pending(subscription) == []
+            assert await calcify.held() == (held,)
+
+    run(test)
+
+
+@pytest.mark.parametrize('due', [LATER, UNWRITABLE], ids=['valid', 'unwritable'])
+@pytest.mark.parametrize(
+    'finished', [DONE, task('a', status=TaskStatus.CANCELLED)], ids=['completed task', 'cancelled task']
+)
+def test_a_finished_task_cannot_be_postponed(run: Callable[[Test], None], finished: Task, due: str):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, finished)
+
+        response = await postpone(calcify, held, due)
+
+        assert response.status_code == 409
+        assert await calcify.held() == (held,)
+
+    run(test)
+
+
+@pytest.mark.parametrize('due', [LATER, UNWRITABLE], ids=['valid', 'unwritable'])
+@pytest.mark.parametrize('path', [f'{NOWHERE}/a', f'{TASKS}/nothing'], ids=['unknown list', 'unknown uid'])
+def test_postponing_an_unknown_task_is_not_found(run: Callable[[Test], None], path: str, due: str):
+    async def test(calcify: Calcify):
+        _ = await holding(calcify)
+
+        response = await calcify.client.post(f'{path}/postpone', json={'due': due})
+
+        assert response.status_code == 404
+
+    run(test)
+
+
+def test_a_postponement_that_cannot_be_written_is_not_published(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+        async with calcify.state.subscribe() as subscription:
+            response = await postpone(calcify, held, UNWRITABLE)
+
+            assert response.status_code == 422
+            assert await pending(subscription) == []
+            assert await calcify.held() == (held,)
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('refusal', 'code'),
+    [(UnwritableTask('no'), 422), (StoreError('down'), 502), (Conflict('changed again'), 409)],
+    ids=['unwritable', 'store error', 'refused three times'],
+)
+def test_a_postponement_the_store_refuses_is_not_published(attached: Context, refusal: Exception, code: int):
+    async def main():
+        store = WatchedStore()
+        async with serving_tasks(attached, store) as (client, state):
+            _ = await state.create(task('a'))
+            store.write_failure = refusal
+            async with state.subscribe() as subscription:
+                response = await client.post(f'{TASKS}/a/postpone', json={'due': LATER})
+
+                assert response.status_code == code
+                assert await pending(subscription) == []
+                attempts = 3 if isinstance(refusal, Conflict) else 1
+                assert store.writes == ['create', *['update'] * attempts]
+
+    asyncio.run(main())
+
+
+def test_postponing_ignores_if_match(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+
+        response = await postpone(calcify, held, LATER, {'If-Match': '"stale"'})
+
+        assert response.status_code == 200
+
+    run(test)
+
+
+def test_a_postponement_is_reapplied_to_another_clients_change(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, replace(task('a'), due=date(2027, 1, 5), start=date(2027, 1, 4)))
+        theirs = calcify.store.put(replace(held, summary='Theirs', start=date(2027, 1, 3)))
+
+        response = await postpone(calcify, held, LATER)
+
+        assert response.status_code == 200
+        (stored,) = await calcify.held()
+        expected = replace(theirs, due=date(2027, 1, 12), start=date(2027, 1, 10), etag=response.json()['etag'])
+        assert stored == expected
+
+    run(test)
+
+
+def test_a_task_another_client_completed_cannot_be_postponed(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+        theirs = calcify.store.put(replace(DONE, etag=held.etag))
+
+        response = await postpone(calcify, held, LATER)
+
+        assert response.status_code == 409
+        assert await calcify.held() == (theirs,)
+
+    run(test)
+
+
+def test_postponing_a_task_another_client_deleted_is_not_found(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+        calcify.store.remove(CHORES.id, held.uid)
+
+        response = await postpone(calcify, held, LATER)
+
+        assert response.status_code == 404
+
+    run(test)
+
+
+def test_postponing_needs_a_session():
+    response = TestClient(app).post(f'{TASKS}/a/postpone', json={'due': LATER})
+
+    assert response.status_code == 401
+
+
+def test_postponing_with_a_dead_session_is_refused(attached: Context, dead_token: str):
+    response = TestClient(app).post(f'{TASKS}/a/postpone', json={'due': LATER}, headers=session_cookie(dead_token))
 
     assert response.status_code == 401
 

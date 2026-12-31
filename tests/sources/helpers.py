@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 
+from calcify.model.changes import SyncCause
 from calcify.sources import ChangeSource
 from tests.support.virtual_time import VirtualTimeLoop
 
@@ -24,8 +25,10 @@ class Syncs:
         self.starts: list[float] = []
         self.ends: list[float] = []
         self.cancelled: list[float] = []
+        self.causes: list[SyncCause] = []
 
-    async def __call__(self):
+    async def __call__(self, cause: SyncCause):
+        self.causes.append(cause)
         self.starts.append(now())
         try:
             await asyncio.sleep(self.takes)
@@ -36,7 +39,7 @@ class Syncs:
 
 
 @asynccontextmanager
-async def running(source: ChangeSource, sync: Callable[[], Awaitable[None]]) -> AsyncGenerator[None]:
+async def running(source: ChangeSource, sync: Callable[[SyncCause], Awaitable[None]]) -> AsyncGenerator[None]:
     task = asyncio.create_task(source.run(sync))
     try:
         yield

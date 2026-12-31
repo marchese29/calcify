@@ -35,6 +35,7 @@ from calcify.model.changes import (
     ListChange,
     ListRemoved,
     ListUpdated,
+    SyncCause,
     SyncFinished,
     TaskAdded,
     TaskChange,
@@ -275,7 +276,9 @@ def test_each_list_change_gives_its_event(change: ListChange, event: Event):
 
 
 def test_the_end_of_a_sync_pass_gives_no_event():
-    assert change_event(SyncFinished(datetime(2027, 1, 6, tzinfo=UTC_MINUS_5), complete=True)) is None
+    finished = SyncFinished(datetime(2027, 1, 6, tzinfo=UTC_MINUS_5), complete=True, cause=SyncCause.POLL)
+
+    assert change_event(finished) is None
 
 
 @pytest.mark.parametrize(

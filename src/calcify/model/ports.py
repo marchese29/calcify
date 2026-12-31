@@ -6,7 +6,7 @@ from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from calcify.model.changes import Change, TemplateChange
+from calcify.model.changes import Change, SyncFinished, TemplateChange
 from calcify.model.tasks import ETag, ListId, Member, Task, TaskList, TaskUid, TemplateId
 from calcify.model.templates import Template
 
@@ -126,6 +126,34 @@ class TaskReader(Protocol):
         It does not wait, so subscribing and then calling it, with no ``await`` between, gives the tasks and the
         changes of one moment.
         """
+        ...
+
+
+class SyncRecord(Protocol):
+    """What has become of the sync passes. Implemented by calcify.state. Used by calcify.api."""
+
+    @property
+    def passes(self) -> int:
+        """How many passes have ended, those that raised included and cancelled ones not."""
+        ...
+
+    @property
+    def last_pass(self) -> SyncFinished | None:
+        """The last of them. ``None`` before the first."""
+        ...
+
+
+class PushStream(Protocol):
+    """How the push stream is. Implemented by calcify.sources. Used by calcify.api."""
+
+    @property
+    def connected(self) -> bool:
+        """Whether a stream is open now."""
+        ...
+
+    @property
+    def healthy(self) -> bool:
+        """Whether the stream that is open now has proved healthy."""
         ...
 
 

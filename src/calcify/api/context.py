@@ -13,7 +13,7 @@ from calcify.api.membership import Membership
 from calcify.api.template_catalog import TemplateCatalog
 from calcify.db import Database
 from calcify.model.config import OidcConfig
-from calcify.model.ports import TaskFeed, TaskReader, TaskWriter
+from calcify.model.ports import PushStream, SyncRecord, TaskFeed, TaskReader, TaskWriter
 from calcify.model.tasks import ListId, MemberId
 
 
@@ -29,6 +29,8 @@ class Context:
     """Writes tasks through the local copy."""
     reader: TaskReader
     """Reads every task of the local copy, finished ones included."""
+    syncs: SyncRecord
+    """The sync passes of the local copy."""
     membership: Membership
     """Changes the members of ``database``."""
     templates: TemplateCatalog
@@ -37,6 +39,8 @@ class Context:
     """The household's, which says what day it is."""
     admin: MemberId | None = None
     """The member who may manage members. ``None`` means nobody."""
+    push: PushStream | None = None
+    """``None`` means push is not set up."""
     keep_alive_seconds: float = 20
     """How often an event stream sends a comment and checks its session."""
     stopping: asyncio.Event = field(default_factory=asyncio.Event)

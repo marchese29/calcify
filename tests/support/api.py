@@ -1,10 +1,10 @@
 """Helpers for tests of the app's routes."""
 
 import threading
-from collections.abc import AsyncGenerator
+from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import datetime, timedelta, timezone
+from datetime import UTC, datetime, timedelta, timezone
 
 import httpx2
 import pytest
@@ -107,11 +107,20 @@ def session_cookie(token: str) -> dict[str, str]:
     return {'Cookie': f'{SESSION_COOKIE}={token}'}
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 @asynccontextmanager
-async def serving_tasks(context: Context, store: WritableTaskStore) -> AsyncGenerator[tuple[httpx2.AsyncClient, State]]:
-    """The app with a local copy of ``store``, and a signed-in client that runs it on this event loop."""
-    state = await load_state(store)
-    context = replace(context, feed=state, writer=state, reader=state)
+async def serving_tasks(
+    context: Context, store: WritableTaskStore, *, now: Callable[[], datetime] = _utc_now
+) -> AsyncGenerator[tuple[httpx2.AsyncClient, State]]:
+    """The app with a local copy of ``store``, and a signed-in client that runs it on this event loop.
+
+    ``now`` is the copy's clock.
+    """
+    state = await load_state(store, now=now)
+    context = replace(context, feed=state, writer=state, reader=state, syncs=state)
     attach(app, context)
     headers = session_cookie(sign_in(context))
     transport = httpx2.ASGITransport(app)

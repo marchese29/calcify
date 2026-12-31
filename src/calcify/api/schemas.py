@@ -12,6 +12,7 @@ from typing import Annotated, Any, Literal
 from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, ConfigDict, Field, model_serializer
 from pydantic import PlainSerializer, PlainValidator, SerializerFunctionWrapHandler, WithJsonSchema
 
+from calcify.model.changes import SyncCause
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import ETag, ListId, MemberId, TaskRemovedReason, TaskStatus, TaskUid, TemplateId
 
@@ -367,6 +368,36 @@ class TemplatePatch(Schema):
 
 class Template(TemplateCreate):
     id: TemplateId
+
+
+# --- Status (GET /status) ----------------------------------------------------------------------------------------
+
+
+class LastSync(Schema):
+    """The last sync pass to end."""
+
+    began: Time
+    complete: bool
+    """The lists were looked up and every one of them was synced."""
+    cause: SyncCause
+
+
+class PushStatus(Schema):
+    connected: bool
+    """The JMAP event stream is open."""
+    healthy: bool
+    """The open stream has proved healthy."""
+
+
+class SyncStatus(Schema):
+    """How syncing is going (design doc 7.3)."""
+
+    syncs: int
+    """How many sync passes have ended since calcify started."""
+    last_sync: LastSync | None
+    """``None`` before the first."""
+    push: PushStatus | None
+    """``None`` where push is not set up."""
 
 
 # --- Event stream (GET /events) ----------------------------------------------------------------------------------

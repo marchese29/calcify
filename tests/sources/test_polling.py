@@ -5,6 +5,7 @@ import logging
 
 import pytest
 
+from calcify.model.changes import SyncCause
 from calcify.sources import Polling
 from tests.sources.helpers import Syncs, on_virtual_time, running
 
@@ -35,6 +36,7 @@ def test_each_sync_starts_an_interval_after_the_last_ended(interval: float, give
             await asyncio.sleep(expected[-1] + 0.5)
 
         assert syncs.starts == expected
+        assert syncs.causes == [SyncCause.POLL] * 3
 
     on_virtual_time(run())
 
@@ -49,6 +51,7 @@ def test_while_quick_syncs_are_45_seconds_apart_or_the_interval_if_shorter(inter
             await asyncio.sleep(expected[-1] + 0.5)
 
         assert syncs.starts == expected
+        assert syncs.causes == [SyncCause.POLL] * 3
 
     on_virtual_time(run())
 
@@ -103,8 +106,8 @@ def test_an_error_is_logged_and_polling_goes_on(caplog: pytest.LogCaptureFixture
     error = RuntimeError('a bug in sync')
 
     class FailingOnce(Syncs):
-        async def __call__(self):
-            await super().__call__()
+        async def __call__(self, cause: SyncCause):
+            await super().__call__(cause)
             if len(self.starts) == 1:
                 raise error
 

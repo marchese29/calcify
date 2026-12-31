@@ -12,13 +12,13 @@ session. Sign-in through OpenID Connect, `GET /me`, `POST /auth/logout`, the
 `PATCH` and `DELETE /lists/{list}/tasks/{uid}`, `POST .../complete`,
 `POST .../reopen` and `POST .../postpone` on a task, `POST /templates`, `PATCH` and
 `DELETE /templates/{id}`, starting a template with
-`POST /templates/{id}/instances`, and skipping a task and reading its history are
-implemented. At startup calcify loads every task list before it listens, then
-polls the CalDAV server for changes. Completing an instance, in calcify or in
-another client, runs its template's actions. Un-completing it removes the
-follow-ups nobody has changed, except those made before the last restart. An
-edit of a template reaches its open instances, unless the template opts out. The
-server shows the schema at `/docs`.
+`POST /templates/{id}/instances`, skipping a task and reading its history, and
+`GET /status`, which says how syncing is going, are implemented. At startup
+calcify loads every task list before it listens, then polls the CalDAV server for
+changes. Completing an instance, in calcify or in another client, runs its
+template's actions. Un-completing it removes the follow-ups nobody has changed,
+except those made before the last restart. An edit of a template reaches its open
+instances, unless the template opts out. The server shows the schema at `/docs`.
 
 ## Configure
 

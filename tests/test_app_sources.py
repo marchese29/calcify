@@ -5,17 +5,15 @@ from collections.abc import AsyncGenerator
 from contextlib import AsyncExitStack, asynccontextmanager
 from dataclasses import replace
 from datetime import timedelta
-from functools import partial
 
 import pytest
 
 import calcify.app
-from calcify.model.changes import TaskAdded
+from calcify.model.changes import SyncCause, TaskAdded
 from calcify.model.config import CalDavConfig
 from calcify.model.ports import DeltaSync, FullSync, StoreError, SyncToken
 from calcify.model.tasks import ListId, Task, TaskStatus
 from calcify.model.templates import Template
-from calcify.sources import ChangeSource, Polling
 from calcify.sources.jmap_stream import EventName, JmapStreamError
 from tests.reactor.helpers import (
     BEGAN,
@@ -107,12 +105,12 @@ class Calcify:
         self.polls: list[float] = []
         """When each poll started."""
 
-    async def sync(self, source: ChangeSource):
-        if isinstance(source, Polling):
+    async def sync(self, cause: SyncCause):
+        if cause == SyncCause.POLL:
             self.polls.append(now())
         # The copy's clock, which giving up is timed by.
         self.world.began = BEGAN + timedelta(seconds=now())
-        await self.world.state.sync()
+        await self.world.state.sync(cause)
 
     def put(self, uid: str, **fields: object):
         """Add or change a task, as another client would."""
@@ -146,10 +144,11 @@ async def running(
             'https://dav.example/', 'household', 'secret', poll_interval_seconds=interval, jmap_url=jmap_url
         )
         app = Calcify(world, store, streams)
-        sources = calcify.app.change_sources(config, world.state, world.reactor)
+        push = calcify.app.push_source(config)
+        sources = calcify.app.change_sources(config, world.state, world.reactor, push)
         async with AsyncExitStack() as stack:
             for source in sources:
-                await stack.enter_async_context(running_source(source, partial(app.sync, source)))
+                await stack.enter_async_context(running_source(source, app.sync))
             yield app
 
 

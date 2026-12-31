@@ -9,6 +9,7 @@ from dataclasses import dataclass
 
 import pytest
 
+from calcify.model.changes import SyncCause
 from calcify.sources import JmapPush
 from calcify.sources.jmap_stream import EventName, JmapStreamError
 from tests.sources.helpers import Syncs, now, on_virtual_time, running
@@ -106,6 +107,7 @@ def test_each_opening_and_state_event_is_synced_and_no_ping():
     syncs = run_for(45, server)
 
     assert syncs.starts == [0, 20, 40]
+    assert syncs.causes == [SyncCause.STREAM_OPENED, SyncCause.ANNOUNCEMENT, SyncCause.ANNOUNCEMENT]
 
 
 def test_announcements_during_a_sync_lead_to_one_more():
@@ -119,6 +121,30 @@ def test_announcements_during_a_sync_lead_to_one_more():
     assert server.opened == [0, 14]
     assert syncs.starts == [0, 30]
     assert syncs.ends == [30, 60]
+    # The second is for an opening among the announcements.
+    assert syncs.causes == [SyncCause.STREAM_OPENED, SyncCause.STREAM_OPENED]
+
+
+@pytest.mark.parametrize(
+    'streams, second',
+    [
+        ((Stream(events=[(1, 'state'), (1, 'state')]),), SyncCause.ANNOUNCEMENT),
+        ((Stream(events=[(1, 'state')], ends_after=1), Stream(events=[(1, 'state')])), SyncCause.STREAM_OPENED),
+    ],
+    ids=['announcements only', 'an announcement and then an opening'],
+)
+def test_what_waits_for_a_sync_gives_it_one_cause(streams: tuple[Stream, ...], second: SyncCause):
+    syncs = run_for(45, Server(*streams), Syncs(takes=30))
+
+    assert syncs.causes == [SyncCause.STREAM_OPENED, second]
+
+
+def test_an_announcement_after_an_opening_was_synced_is_the_cause_of_its_own_sync():
+    server = Server(Stream(ends_after=5), Stream(events=[(5, 'state')]))
+
+    syncs = run_for(20, server)
+
+    assert syncs.causes == [SyncCause.STREAM_OPENED, SyncCause.STREAM_OPENED, SyncCause.ANNOUNCEMENT]
 
 
 def test_a_change_made_while_the_stream_was_down_is_synced_when_it_opens_again():
@@ -224,6 +250,26 @@ def test_a_server_that_refuses_every_stream_causes_no_sync():
     assert syncs.starts == []
 
 
+@pytest.mark.parametrize(
+    'stream, connected',
+    [(Stream(opens_after=10), False), (REFUSED, False), (SILENT, True), (CLOSED, False)],
+    ids=['while it opens', 'refused', 'open', 'ended'],
+)
+def test_connected_while_a_stream_is_open(stream: Stream, connected: bool):
+    async def run():
+        source = JmapPush(Server(stream))
+        assert not source.connected
+
+        async with running(source, Syncs()):
+            await asyncio.sleep(0.5)
+
+            assert source.connected == connected
+
+        assert not source.connected
+
+    on_virtual_time(run())
+
+
 def test_healthy_from_the_proof_until_the_stream_ends():
     server = Server(pings(2, ends_after=30), pings(2), SILENT)
 
@@ -258,8 +304,8 @@ def test_a_sync_that_raises_is_logged_and_the_next_announcement_syncs_again(capl
     error = RuntimeError('a bug in sync')
 
     class FailingOnce(Syncs):
-        async def __call__(self):
-            await super().__call__()
+        async def __call__(self, cause: SyncCause):
+            await super().__call__(cause)
             if len(self.starts) == 1:
                 raise error
 

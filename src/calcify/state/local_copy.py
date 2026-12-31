@@ -12,6 +12,7 @@ from calcify.model.changes import (
     ListAdded,
     ListRemoved,
     ListUpdated,
+    SyncCause,
     SyncFinished,
     TaskAdded,
     TaskChange,
@@ -97,7 +98,7 @@ def _changed(held: Task, change: Callable[[Task], Task]) -> Task:
 
 
 class State:
-    """The local copy, a ``TaskFeed``, a ``TaskReader`` and a ``TaskWriter``.
+    """The local copy, a ``TaskFeed``, a ``TaskReader``, a ``TaskWriter`` and a ``SyncRecord``.
 
     Get one from ``load_state``, so that it is never partly loaded.
     """
@@ -112,7 +113,16 @@ class State:
         self._subscribers: set[Changes[Change]] = set()
         # Held for a whole pass of `sync`, so that only one at a time adds, removes or walks the lists.
         self._pass_lock = asyncio.Lock()
-        self._last_pass_complete = True
+        self._passes = 0
+        self._last_pass: SyncFinished | None = None
+
+    @property
+    def passes(self) -> int:
+        return self._passes
+
+    @property
+    def last_pass(self) -> SyncFinished | None:
+        return self._last_pass
 
     @property
     def last_pass_complete(self) -> bool:
@@ -120,15 +130,16 @@ class State:
 
         A pass that raised was not complete. A cancelled pass leaves the value as it was.
         """
-        return self._last_pass_complete
+        return self._last_pass is None or self._last_pass.complete
 
-    async def sync(self):
+    async def sync(self, cause: SyncCause = SyncCause.REFUSED_WRITE):
         """Look up the task lists, bring every list up to date, and publish what changed.
 
         A lookup that fails is logged and the lists are kept. A list the lookup no longer gives is removed. A new list
         is loaded, and left out until it can be. A list the store can't sync is logged and keeps what it had. A pass
         that is running is waited for, and so is a list that is being written. ``SyncFinished`` follows the changes of
-        a pass, unless the pass raises or is cancelled.
+        a pass, unless the pass raises or is cancelled. ``cause`` is why the pass was asked for; its default is that of
+        ``TaskWriter.sync``.
         """
         async with self._pass_lock:
             began = self._now()
@@ -140,10 +151,15 @@ class State:
                             if not await self._sync_list_or_log(list_id):
                                 complete = False
             except Exception:
-                self._last_pass_complete = False
+                self._record_pass(SyncFinished(began, False, cause))
                 raise
-            self._last_pass_complete = complete
-            self._publish((SyncFinished(began, complete),))
+            finished = SyncFinished(began, complete, cause)
+            self._record_pass(finished)
+            self._publish((finished,))
+
+    def _record_pass(self, ended: SyncFinished):
+        self._passes += 1
+        self._last_pass = ended
 
     async def create(self, task: Task) -> Task:
         """Store a new task. A ``Conflict`` is passed on without a sync: the next poll brings the task in."""

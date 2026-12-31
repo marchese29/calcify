@@ -5,6 +5,7 @@ The local copy's changes describe every task, open or not, and the task lists, a
 
 from dataclasses import dataclass
 from datetime import datetime
+from enum import StrEnum
 
 from calcify.model.tasks import Task, TaskList
 from calcify.model.templates import Template
@@ -53,6 +54,18 @@ class ListRemoved:
 type ListChange = ListAdded | ListUpdated | ListRemoved
 
 
+class SyncCause(StrEnum):
+    """Why a sync pass was asked for."""
+
+    ANNOUNCEMENT = 'announcement'
+    """The push stream announced a change."""
+    STREAM_OPENED = 'stream-opened'
+    """The push stream opened, so anything may have changed while it was closed."""
+    POLL = 'poll'
+    REFUSED_WRITE = 'refused-write'
+    """A write was refused, and its maker needs the copy up to date."""
+
+
 @dataclass(frozen=True, slots=True)
 class SyncFinished:
     """A sync pass has ended. It follows every change of that pass."""
@@ -60,6 +73,7 @@ class SyncFinished:
     began: datetime
     complete: bool
     """The lists were looked up and every one of them was synced."""
+    cause: SyncCause
 
 
 type Change = TaskChange | ListChange | SyncFinished

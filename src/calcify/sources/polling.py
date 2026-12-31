@@ -5,6 +5,8 @@ import logging
 from collections.abc import Awaitable, Callable
 from typing import Never
 
+from calcify.model.changes import SyncCause
+
 _log = logging.getLogger(__name__)
 
 _QUICK_SECONDS = 45
@@ -18,12 +20,12 @@ class Polling:
         self._interval_seconds = interval_seconds
         self._quickly = quickly
 
-    async def run(self, sync: Callable[[], Awaitable[None]]) -> Never:
+    async def run(self, sync: Callable[[SyncCause], Awaitable[None]]) -> Never:
         """Wait, sync and repeat. The interval runs from the end of one sync to the start of the next."""
         while True:
             await self._wait()
             try:
-                await sync()
+                await sync(SyncCause.POLL)
             except Exception:
                 # Keep polling: stopping would leave calcify serving old tasks for good.
                 _log.exception('sync failed')

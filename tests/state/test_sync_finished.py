@@ -1,4 +1,4 @@
-"""The ``SyncFinished`` that ends a sync pass, and ``State.last_pass_complete``."""
+"""The ``SyncFinished`` that ends a sync pass, and what ``State`` keeps of the passes."""
 
 import asyncio
 from collections.abc import Callable
@@ -11,6 +11,7 @@ from calcify.model.changes import (
     ListAdded,
     ListRemoved,
     ListUpdated,
+    SyncCause,
     SyncFinished,
     TaskAdded,
     TaskDeleted,
@@ -23,6 +24,8 @@ from tests.state.helpers import CHORES, ERRANDS, WatchedStore, everything, task
 
 GARDEN = TaskList('garden', 'Garden')
 START = datetime(2027, 1, 6, 8, tzinfo=UTC)
+CAUSE = SyncCause.REFUSED_WRITE
+"""The cause of a ``sync`` that names none."""
 
 
 @pytest.fixture
@@ -56,7 +59,7 @@ def test_it_follows_every_change_of_the_pass(store: WatchedStore):
                 ListAdded(GARDEN),
                 TaskAdded(weed),
                 TaskUpdated(milk, oat_milk),
-                SyncFinished(START, complete=True),
+                SyncFinished(START, complete=True, cause=CAUSE),
             ]
 
     asyncio.run(run())
@@ -69,7 +72,7 @@ def test_a_pass_that_changes_nothing_publishes_only_it(lists: tuple[TaskList, ..
         async with state.subscribe() as subscription:
             await state.sync()
 
-            assert await everything(subscription) == [SyncFinished(START, complete=True)]
+            assert await everything(subscription) == [SyncFinished(START, complete=True, cause=CAUSE)]
 
     asyncio.run(run())
 
@@ -88,7 +91,7 @@ def test_it_began_before_the_lookup(store: WatchedStore):
             store.release_lookup()
             await syncing
 
-            assert await everything(subscription) == [SyncFinished(START, complete=True)]
+            assert await everything(subscription) == [SyncFinished(START, complete=True, cause=CAUSE)]
 
     asyncio.run(run())
 
@@ -104,15 +107,16 @@ def test_a_pass_that_waited_began_after_the_first_one_ended(store: WatchedStore)
             first = asyncio.create_task(state.sync())
             _ = await store.waiting.wait()
             second = asyncio.create_task(state.sync())
-            await asyncio.sleep(0.01)
+            # One turn of the loop, in which the second pass gets as far as waiting for the first.
+            await asyncio.sleep(0)
             store.release()
             await first
             await second
 
             # The first pass made two `sync` calls, one for each list.
             assert await everything(subscription) == [
-                SyncFinished(START, complete=True),
-                SyncFinished(START + timedelta(seconds=2), complete=True),
+                SyncFinished(START, complete=True, cause=CAUSE),
+                SyncFinished(START + timedelta(seconds=2), complete=True, cause=CAUSE),
             ]
 
     asyncio.run(run())
@@ -140,15 +144,51 @@ def test_a_pass_that_misses_something_is_not_complete(store: WatchedStore, fail:
             fail(store)
             await state.sync()
 
-            assert await everything(subscription) == [TaskAdded(milk), SyncFinished(START, complete=False)]
+            assert await everything(subscription) == [TaskAdded(milk), SyncFinished(START, complete=False, cause=CAUSE)]
             assert not state.last_pass_complete
 
             store.lookup_failure = None
             store.failures.clear()
             await state.sync()
 
-            assert (await everything(subscription))[-1] == SyncFinished(START, complete=True)
+            assert (await everything(subscription))[-1] == SyncFinished(START, complete=True, cause=CAUSE)
             assert state.last_pass_complete
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('cause', SyncCause)
+def test_the_last_pass_and_its_cause_are_kept_and_published(store: WatchedStore, cause: SyncCause):
+    async def run():
+        state = await load_state(store, now=_at_start)
+        assert (state.passes, state.last_pass) == (0, None)
+        async with state.subscribe() as subscription:
+            await state.sync(cause)
+
+            finished = SyncFinished(START, complete=True, cause=cause)
+            assert await everything(subscription) == [finished]
+            assert (state.passes, state.last_pass) == (1, finished)
+
+    asyncio.run(run())
+
+
+def test_a_pass_that_raises_is_counted_and_a_cancelled_one_is_not(store: WatchedStore):
+    async def run():
+        state = await load_state(store, now=_at_start)
+        store.lookup_failure = RuntimeError('a bug')
+        with pytest.raises(RuntimeError, match='a bug'):
+            await state.sync(SyncCause.POLL)
+        failed = SyncFinished(START, complete=False, cause=SyncCause.POLL)
+        assert (state.passes, state.last_pass) == (1, failed)
+
+        store.lookup_failure = None
+        store.hold()
+        syncing = asyncio.create_task(state.sync())
+        _ = await store.waiting.wait()
+        _ = syncing.cancel()
+        with pytest.raises(asyncio.CancelledError):
+            await syncing
+        assert (state.passes, state.last_pass) == (1, failed)
 
     asyncio.run(run())
 
@@ -165,7 +205,7 @@ def test_a_lookup_that_raises_publishes_none(store: WatchedStore):
 
             store.lookup_failure = None
             await state.sync()
-            assert await everything(subscription) == [SyncFinished(START, complete=True)]
+            assert await everything(subscription) == [SyncFinished(START, complete=True, cause=CAUSE)]
             assert state.last_pass_complete
 
     asyncio.run(run())
@@ -230,7 +270,7 @@ def test_a_cancelled_pass_publishes_none(store: WatchedStore):
 
             store.release()
             await state.sync()
-            assert await everything(subscription) == [SyncFinished(START, complete=True)]
+            assert await everything(subscription) == [SyncFinished(START, complete=True, cause=CAUSE)]
 
     asyncio.run(run())
 
@@ -249,14 +289,15 @@ def test_a_completion_being_written_is_published_before_it(store: WatchedStore):
             )
             _ = await store.writing.wait()
             syncing = asyncio.create_task(state.sync())
-            await asyncio.sleep(0.01)
+            # One turn of the loop, in which the pass gets as far as waiting for the write.
+            await asyncio.sleep(0)
             store.release_writes()
             completed = await writing
             await syncing
 
             assert await everything(subscription) == [
                 TaskUpdated(held, completed),
-                SyncFinished(START, complete=True),
+                SyncFinished(START, complete=True, cause=CAUSE),
             ]
 
     asyncio.run(run())

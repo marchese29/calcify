@@ -1,8 +1,8 @@
 """Phase 4: overdue, history and faster change notices. The steps are section 2 of docs/plans/phase-4/README.md."""
 
 import asyncio
-from collections.abc import Callable
-from contextlib import AbstractContextManager
+from collections.abc import AsyncGenerator, Callable
+from contextlib import AbstractContextManager, asynccontextmanager
 from functools import partial
 from pathlib import Path
 from urllib.parse import urljoin
@@ -60,11 +60,9 @@ from tests.support.process import free_port
 POLL_INTERVAL_SECONDS = 15
 POLLED_WITHIN_SECONDS = 20  # after a direct write: one poll and the time to sync
 
-SLOW_POLL_INTERVAL_SECONDS = 300  # with push on, so that no step can be carried by it
-PUSHED_WITHIN_SECONDS = 10  # after a direct write
-# How long calcify has been up before the first write. By then a stream that keeps breaking is opened, and so syncs, too
-# rarely to carry every step.
-SETTLED_AFTER_SECONDS = 20
+SLOW_POLL_INTERVAL_SECONDS = 300  # with push on, as in a household that uses it
+# Only bounds a failure: what proves push is the cause `/status` gives.
+FAILS_AFTER_SECONDS = 60
 
 
 class _Past(BaseModel):
@@ -231,6 +229,53 @@ async def _phase_4(
             assert held == expected, held
 
 
+class _LastSync(BaseModel):
+    cause: str
+
+
+class _Push(BaseModel):
+    connected: bool
+    healthy: bool
+
+
+class _Status(BaseModel):
+    """What the steps read of `/status`."""
+
+    syncs: int
+    last_sync: _LastSync | None
+    push: _Push | None
+
+
+async def _status(client: httpx2.AsyncClient) -> _Status:
+    answer = await call(client, 'GET', '/status', 200)
+    return parse_as(_Status, parse_json(answer.text))
+
+
+async def _status_when(client: httpx2.AsyncClient, wait: str, reached: Callable[[_Status], bool]) -> _Status:
+    """Asks for `/status`, again as soon as each answer is in, until one has `reached` what is waited for."""
+    status = None
+    try:
+        async with asyncio.timeout(FAILS_AFTER_SECONDS):
+            while True:
+                status = await _status(client)
+                if reached(status):
+                    return status
+    except TimeoutError:
+        raise AssertionError(f'{wait}: /status still gave {status}') from None
+
+
+@asynccontextmanager
+async def _by_announcement(client: httpx2.AsyncClient, step: str) -> AsyncGenerator[None]:
+    """Fails unless the last sync pass to have ended, once more have ended than when the block began, was for an
+    announcement."""
+    before = await _status(client)
+    yield
+    # An event is sent during its pass, which is counted only once it ends.
+    after = await _status_when(client, step, lambda status: status.syncs > before.syncs)
+    cause = after.last_sync and after.last_sync.cause
+    assert cause == 'announcement', f'{step}: the change came with a sync caused by {cause}'
+
+
 async def _jmap_push(
     dav: httpx2.Client,
     sharer: httpx2.Client,
@@ -244,45 +289,45 @@ async def _jmap_push(
         httpx2.AsyncClient(base_url=public_url, trust_env=False, timeout=10) as a,
         httpx2.AsyncClient(base_url=public_url, trust_env=False, timeout=10) as b,
     ):
-        loop = asyncio.get_running_loop()
-        started = loop.time()
         with calcify():
-            answered = loop.time()
             _ = await sign_in_member(a, identity_provider, DANA)
             _ = await sign_in_member(b, identity_provider, SAM)
             async with open_events(a) as a_response, open_events(b) as b_response:
                 streams = (read_events(a_response), read_events(b_response))
                 for events in streams:
                     _ = parse_snapshot(await next_event(events))
-                await asyncio.sleep(answered + SETTLED_AFTER_SECONDS - loop.time())
+                # The sync for the stream's opening is over, so that it can't be what brings step 1 in.
+                status = await _status_when(a, 'before step 1', lambda status: status.syncs > 0)
+                assert status.push is not None, 'calcify runs with jmap_url, and /status gave no push'
 
                 # 1. A new task by the owner.
                 url = urljoin(home, 'bins.ics')
-                put_object(dav, url, vtodo('bins', 'SUMMARY:Bins out'))
-                deadline = deadline_in(PUSHED_WITHIN_SECONDS)
-                _ = await next_upserted(
-                    streams, 'step 1: the new task', deadline, list_id='home', uid='bins', summary='Bins out'
-                )
+                async with _by_announcement(a, 'step 1'):
+                    put_object(dav, url, vtodo('bins', 'SUMMARY:Bins out'))
+                    deadline = deadline_in(FAILS_AFTER_SECONDS)
+                    _ = await next_upserted(
+                        streams, 'step 1: the new task', deadline, list_id='home', uid='bins', summary='Bins out'
+                    )
 
                 # 2. An edit by the second account.
-                rewrite_todo(sharer, url, {'SUMMARY': 'Recycling out'})
-                deadline = deadline_in(PUSHED_WITHIN_SECONDS)
-                _ = await next_upserted(
-                    streams, 'step 2: the edit', deadline, list_id='home', uid='bins', summary='Recycling out'
-                )
+                async with _by_announcement(a, 'step 2'):
+                    rewrite_todo(sharer, url, {'SUMMARY': 'Recycling out'})
+                    deadline = deadline_in(FAILS_AFTER_SECONDS)
+                    _ = await next_upserted(
+                        streams, 'step 2: the edit', deadline, list_id='home', uid='bins', summary='Recycling out'
+                    )
 
                 # 3. A completion by the second account.
-                complete_object(sharer, url)
-                event = await on_both(streams, 'step 3: task.removed', PUSHED_WITHIN_SECONDS)
-                assert event == task_removed('home', 'bins', 'completed'), event
+                async with _by_announcement(a, 'step 3'):
+                    complete_object(sharer, url)
+                    event = await on_both(streams, 'step 3: task.removed', FAILS_AFTER_SECONDS)
+                    assert event == task_removed('home', 'bins', 'completed'), event
 
                 # 4. A new list by the owner.
-                _ = make_calendar(dav, 'errands', name='Errands')
-                event = await on_both(streams, 'step 4: list.upserted', PUSHED_WITHIN_SECONDS)
-                assert event == Event('list.upserted', {'id': 'errands', 'name': 'Errands'}), event
-
-                took = loop.time() - started
-                assert took < SLOW_POLL_INTERVAL_SECONDS, f'the last event came {took:.0f} seconds after the start'
+                async with _by_announcement(a, 'step 4'):
+                    _ = make_calendar(dav, 'errands', name='Errands')
+                    event = await on_both(streams, 'step 4: list.upserted', FAILS_AFTER_SECONDS)
+                    assert event == Event('list.upserted', {'id': 'errands', 'name': 'Errands'}), event
 
 
 def test_postpone_skip_and_history(caldav_server: CalDavAccount, identity_provider: IdentityProvider, tmp_path: Path):

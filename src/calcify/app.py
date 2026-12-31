@@ -103,11 +103,19 @@ async def _keep_running(reactor: Reactor):
         await asyncio.sleep(REACTOR_RETRY_SECONDS)
 
 
-def change_sources(caldav: CalDavConfig, state: State, reactor: Reactor) -> tuple[ChangeSource, ...]:
-    """What decides when the copy syncs. With push, polling is quick while something is wrong."""
+def push_source(caldav: CalDavConfig) -> JmapPush | None:
+    """The push source, where ``jmap_url`` sets one up."""
     if caldav.jmap_url is None:
+        return None
+    return JmapPush(partial(open_jmap_stream, caldav.jmap_url, caldav.username, caldav.password))
+
+
+def change_sources(
+    caldav: CalDavConfig, state: State, reactor: Reactor, push: JmapPush | None
+) -> tuple[ChangeSource, ...]:
+    """What decides when the copy syncs. With push, polling is quick while something is wrong."""
+    if push is None:
         return (Polling(caldav.poll_interval_seconds),)
-    push = JmapPush(partial(open_jmap_stream, caldav.jmap_url, caldav.username, caldav.password))
 
     def quickly() -> bool:
         return not state.last_pass_complete or reactor.step_waits or not push.healthy
@@ -125,6 +133,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 state = await _unless_stopped(load_state(store), stopping)
                 membership = Membership(database)
                 templates = TemplateCatalog(database)
+                push = push_source(config.caldav)
                 context = Context(
                     database,
                     config.public_url,
@@ -132,10 +141,12 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                     state,
                     state,
                     state,
+                    state,
                     membership,
                     templates,
                     config.timezone,
                     config.admin,
+                    push=push,
                     stopping=stopping,
                 )
                 attach(app, context)
@@ -152,7 +163,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                     ),
                     now=now,
                 )
-                sources = change_sources(config.caldav, state, reactor)
+                sources = change_sources(config.caldav, state, reactor, push)
                 background = (
                     *(asyncio.create_task(source.run(state.sync)) for source in sources),
                     asyncio.create_task(_keep_running(reactor)),

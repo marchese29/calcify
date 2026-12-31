@@ -7,7 +7,7 @@ from urllib.parse import urljoin
 
 import pytest
 
-from calcify.model.changes import TaskAdded
+from calcify.model.changes import SyncCause, TaskAdded
 from calcify.sources import JmapPush, open_jmap_stream
 from calcify.state import load_state
 from calcify.store import open_store
@@ -39,8 +39,8 @@ def test_writes_reach_a_subscriber_without_polling(
                 state = await load_state(store)
                 opening_synced = asyncio.Event()
 
-                async def sync():
-                    await state.sync()
+                async def sync(cause: SyncCause):
+                    await state.sync(cause)
                     opening_synced.set()
 
                 push = JmapPush(partial(open_jmap_stream, jmap_url(account), account.username, account.password))

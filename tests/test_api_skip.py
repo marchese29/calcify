@@ -16,7 +16,7 @@ from calcify.api import Context
 from calcify.api.wire import TaskRemovedEvent, TaskUpsertedEvent, change_event
 from calcify.app import app
 from calcify.db import Identity, StoredCheckpoint, StoredDefinitions
-from calcify.model.changes import ListRemoved, TaskAdded, TaskUpdated
+from calcify.model.changes import ListRemoved, SyncCause, TaskAdded, TaskUpdated
 from calcify.model.instances import next_after_skip
 from calcify.model.ports import Conflict, StoreError, UnwritableTask
 from calcify.model.tasks import ListId, Task, TaskRemovedReason, TaskStatus
@@ -399,6 +399,7 @@ def test_a_conflict_for_an_instance_the_server_has_is_done(
 
         assert response.status_code == 200, response.text
         assert calcify.store.lookups == lookups + 1
+        assert calcify.state.last_pass is not None and calcify.state.last_pass.cause == SyncCause.REFUSED_WRITE
         held = (*await calcify.store.held(CHORES.id), *await calcify.store.held(ERRANDS.id))
         assert [task for task in held if task.uid != T.uid] == [theirs]
         assert next(task for task in held if task.uid == T.uid).status == TaskStatus.CANCELLED

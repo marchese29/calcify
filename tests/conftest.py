@@ -48,7 +48,7 @@ def attached(tmp_path: Path, clock: Clock, public_url: str, monkeypatch: pytest.
         oidc = OidcConfig('http://127.0.0.1:1', 'calcify', 'test-client-secret')
         state = asyncio.run(load_state(InMemoryTaskStore([])))
         membership, templates = Membership(database), TemplateCatalog(database)
-        context = Context(database, public_url, oidc, state, state, state, membership, templates, TIMEZONE)
+        context = Context(database, public_url, oidc, state, state, state, state, membership, templates, TIMEZONE)
         attach(app, context)
         yield context
 

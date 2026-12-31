@@ -1,4 +1,4 @@
-"""What the phase tests need the CalDAV server to do. Section 2 of the phase 2 and phase 3 plans in docs/plans/."""
+"""What the phase tests need the CalDAV server to do. Section 2 of the plans for phases 2, 3 and 4 in docs/plans/."""
 
 from collections.abc import Callable, Iterator
 from urllib.parse import urljoin, urlsplit
@@ -21,10 +21,12 @@ from tests.support.caldav_client import (
     put_object,
     rename_calendar,
     rewrite_todo,
+    share_calendar,
     sync,
     todo_properties,
     vtodo,
 )
+from tests.support.jmap import state_changes
 
 
 @pytest.fixture
@@ -130,6 +132,33 @@ def test_deleted_calendar_is_gone_from_the_calendar_home(client: httpx2.Client) 
     delete_calendar(client, deleted)
 
     assert list(calendars(client)) == [urlsplit(kept).path]
+
+
+@pytest.mark.usefixtures('stalwart_only')
+@pytest.mark.parametrize('by_the_owner', [True, False], ids=['by the owner', 'by an account it is shared with'])
+def test_a_direct_write_is_announced_on_the_owners_event_stream(
+    client: httpx2.Client,
+    caldav_server: CalDavAccount,
+    new_caldav_account: Callable[[], CalDavAccount],
+    by_the_owner: bool,
+) -> None:
+    calendar = make_calendar(client, 'home')
+    with dav_client(new_caldav_account()) as other:
+        share_calendar(client, calendar, other)
+        with state_changes(caldav_server, 'CalendarEvent') as changes:
+            put_object(client if by_the_owner else other, urljoin(calendar, 'task.ics'), vtodo('task'))
+
+            assert 'CalendarEvent' in next(changes)
+
+
+@pytest.mark.usefixtures('stalwart_only')
+def test_a_new_task_list_is_announced_on_the_owners_event_stream(
+    client: httpx2.Client, caldav_server: CalDavAccount
+) -> None:
+    with state_changes(caldav_server, 'Calendar') as changes:
+        _ = make_calendar(client, 'home')
+
+        assert 'Calendar' in next(changes)
 
 
 def _rename(client: httpx2.Client, url: str) -> None:

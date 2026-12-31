@@ -51,12 +51,17 @@ async def _serving(
             yield calcify, store
 
 
+@pytest.mark.parametrize(
+    'fields',
+    [{'alarm': {}}, {'due': '2101-01-01'}, {'due': '9999-12-31T23:00:00-12:00'}],
+    ids=['alarm without a due date', 'far-off due', 'due with no UTC form'],
+)
 def test_an_unwritable_task_is_refused_and_not_stored(
-    attached: Context, caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+    attached: Context, caldav_server: CalDavAccount, client: httpx2.Client, chores: str, fields: dict[str, object]
 ):
     async def run():
         async with _serving(attached, caldav_server) as (calcify, _):
-            response = await calcify.post(TASKS, json={'summary': 'Bins', 'alarm': {}})
+            response = await calcify.post(TASKS, json={'summary': 'Bins', **fields})
 
             assert response.status_code == 422
             assert objects_by_uid(client, chores) == {}

@@ -438,6 +438,16 @@ UNWRITABLE: list[dict[str, Any]] = [
     {'due': TIME.replace(microsecond=5)},
     {'due': TIME, 'start': TIME.replace(microsecond=5) - timedelta(days=1)},
     {'completed': TIME.replace(microsecond=5)},
+    *(
+        {field: value}
+        for field in ('start', 'due')
+        for year in (2101, 9999)
+        for value in (DAY.replace(year=year), TIME.replace(year=year))
+    ),
+    # 2101 where it is written, the household's timezone
+    {'due': datetime(2100, 12, 31, 23, tzinfo=timezone(timedelta(hours=-12)))},
+    # no UTC form
+    {'due': datetime(9999, 12, 31, 23, tzinfo=timezone(timedelta(hours=-12)))},
 ]
 
 
@@ -449,6 +459,44 @@ def test_a_value_that_cannot_be_written_is_refused(fields: dict[str, Any]):
         save(vtodo(), task)
     with pytest.raises(UnwritableTask):
         new(task)
+
+
+@pytest.mark.parametrize('field', ['start', 'due'])
+@pytest.mark.parametrize('value', [date(2100, 12, 31), TIME.replace(year=2100)], ids=['day', 'time'])
+def test_the_year_2100_can_be_written(field: str, value: date):
+    task = replace(read(vtodo()), **{field: value})
+
+    for ics in (save(vtodo(), task), new(task)):
+        assert getattr(read(ics), field) == value
+        assert len(ics) < 10_000
+
+
+@pytest.mark.parametrize(
+    'due',
+    [
+        'DUE;VALUE=DATE:99990701',
+        'DUE;TZID=Europe/Berlin:99990701T120000',
+        'DUE;TZID=America/New_York:99991231T230000',
+    ],
+)
+def test_another_field_can_be_changed_beside_a_far_off_due(due: str):
+    ics = vtodo(due)
+    task = replace(read(ics), summary='New', status=TaskStatus.COMPLETED)
+
+    saved = save(ics, task)
+
+    assert read(saved) == task
+    assert due in lines(saved)
+
+
+def test_a_vtimezone_written_beside_a_far_off_due_stops_at_2100():
+    ics = vtodo('DUE;TZID=Europe/Berlin:99990701T120000')
+
+    saved = change(ics, start=TIME)
+
+    assert read(saved).start == TIME
+    assert 'BEGIN:VTIMEZONE' in lines(saved)
+    assert len(saved) < 10_000
 
 
 def test_update_refuses_another_uid():

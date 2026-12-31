@@ -11,6 +11,7 @@ from icalendar import Timezone
 from calcify.codec.lines import edit, join, scan, split
 from calcify.codec.reading import Reading, read, read_status, read_text, readable_alarms
 from calcify.codec.times import (
+    LAST_YEAR,
     ZonedTime,
     as_read,
     at_midnight,
@@ -176,7 +177,12 @@ def _properties(task: Task, timezone: ZoneInfo) -> dict[str, _Property]:
     """The property that holds each field of ``task``. The alarm has none: it is a ``VALARM``."""
 
     def time(name: str, value: DueDate | None) -> _Property:
-        return _Property(name, None) if value is None else _Property(name, *write_time(value, timezone))
+        if value is None:
+            return _Property(name, None)
+        try:
+            return _Property(name, *write_time(value, timezone))
+        except OverflowError as error:
+            raise UnwritableTask(f'a time outside the years that can be written: {value}') from error
 
     def text(name: str, value: str | None) -> _Property:
         return _Property(name, None if value is None else f':{_escape(value)}')
@@ -228,6 +234,10 @@ def _check(task: Task, fields: Set[str], timezone: ZoneInfo) -> None:
     for field, value in (('start', task.start), ('due', task.due), ('completed', task.completed)):
         if field in fields and isinstance(value, datetime) and value.microsecond:
             raise UnwritableTask(f'a fraction of a second in {field}: {value}')
+    for field, value in (('start', task.start), ('due', task.due)):
+        written = as_read(value, timezone)  # the year on the line, which may not be the year of a fixed offset
+        if field in fields and written is not None and written.year > LAST_YEAR:
+            raise UnwritableTask(f'{field} is after the year {LAST_YEAR}: {value}')
     if fields & {'alarm', 'due'} and task.alarm is not None:
         if task.due is None:
             raise UnwritableTask('an alarm on a task with no due date')

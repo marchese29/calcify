@@ -7,7 +7,7 @@ raw value and ``TZID`` are resolved against the object's own ``VTIMEZONE`` compo
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import MAXYEAR, UTC, date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, time, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 
 from icalendar import Timezone, vDate, vDatetime
@@ -15,6 +15,10 @@ from icalendar.timezone.tzp import TZP
 
 from calcify.model.tasks import DueDate
 
+LAST_YEAR = 2100
+"""The last year calcify writes a VTIMEZONE for, or a new due or start date in."""
+
+_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 # `strptime` alone also takes fields with a digit missing
 _WRITTEN_FORM = re.compile(r'[0-9]{8}(T[0-9]{6}Z?)?')
 _UTC_KEYS = frozenset({'UTC', 'Etc/UTC'})
@@ -111,9 +115,9 @@ def covers(vtimezone: Timezone, written: ZonedTime) -> bool:
 
 
 def make_vtimezone(zone: ZoneInfo, years: Sequence[int]) -> Timezone:
-    """A VTIMEZONE for ``zone`` from 1970 to 2038, widened to take in ``years``."""
+    """A VTIMEZONE for ``zone`` from 1970 to 2038, widened to take in ``years``, up to ``LAST_YEAR``."""
     first = min(Timezone.DEFAULT_FIRST_DATE, date(min(years), 1, 1))
-    last = max(Timezone.DEFAULT_LAST_DATE, date(min(max(years) + 1, MAXYEAR), 1, 1))
+    last = max(Timezone.DEFAULT_LAST_DATE, date(min(max(years), LAST_YEAR) + 1, 1, 1))
     # not `from_tzid`, which leaves a lookup cached for the whole process
     return Timezone.from_tzinfo(zone, zone.key, first, last)
 
@@ -128,11 +132,12 @@ def _wall_time(value: datetime) -> str:
 
 
 def instant(value: object) -> object:
-    """``value`` ready to compare: a time in UTC, anything else as it is.
+    """``value`` ready to compare: a time as how long after a fixed moment, anything else as it is.
 
-    Plain ``==`` on times is wrong in the hour repeated when daylight saving ends.
+    Plain ``==`` on times is wrong in the hour repeated when daylight saving ends, and another client's time at the
+    end of the year 9999 has no UTC form.
     """
-    return value.astimezone(UTC) if isinstance(value, datetime) else value
+    return value - _EPOCH if isinstance(value, datetime) else value
 
 
 def at_midnight(value: DueDate, timezone: ZoneInfo) -> datetime:

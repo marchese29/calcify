@@ -28,7 +28,7 @@ from calcify.model.templates import (
 
 
 class UnknownId(ValueError):
-    """A body names a list, member or template that there is none of."""
+    """A request body or a stored template names a list, member or template that there is none of."""
 
 
 @dataclass(frozen=True, slots=True)

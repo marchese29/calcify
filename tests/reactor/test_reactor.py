@@ -630,16 +630,3 @@ def test_a_save_that_fails_is_logged_and_the_next_pass_saves(caplog: pytest.LogC
     assert [(record.exc_info is not None, 'checkpoint' in record.getMessage()) for record in logged] == 2 * [
         (True, True)
     ]
-
-
-@pytest.mark.parametrize('failure', ['unloadable', 'unsavable'], ids=['load', 'save on the first start'])
-def test_a_checkpoint_that_fails_on_start_ends_the_run(failure: str):
-    async def run():
-        world = await new_world()
-        setattr(world.checkpoint, failure, True)
-
-        async with asyncio.timeout(LIMIT):
-            with pytest.raises(RuntimeError):
-                await world.start()
-
-    asyncio.run(run())

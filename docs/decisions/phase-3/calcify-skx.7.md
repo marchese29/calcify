@@ -1,0 +1,50 @@
+# E3.7 Template edits reach open instances: review decisions
+
+Epic `calcify-skx.7`. This file ranks below the
+[design](../../design/2026-11-21-caldav-storage.md), the
+[phase plan](../../plans/phase-3/README.md) and the
+[epic plan](../../plans/phase-3/calcify-skx.7.md).
+
+## Accepted as is
+
+- A write to an open instance ends, with no write and no warning, when the
+  copy holds the instance's UID nowhere, also on a try made after an
+  incomplete sync pass. So an instance that another client moved is not
+  changed when the copy had not seen the move at the first try and the next
+  pass fails to sync the list it moved to: the first try syncs the old list,
+  the copy then holds the task nowhere, and `Steps.retry` runs after every
+  pass. `TaskActions._change_instance` in `src/calcify/reactor/actions.py`
+  does what the table in section 2 of the epic plan says for "the task
+  nowhere". It is a known limit of the same kind as the one in section 5 of
+  that plan: an instance in a list that could not be loaded is not changed.
+  The copy can't tell a deleted task from one in a list it has not synced,
+  and making a write depend on whether the pass was complete would put the
+  failure rule of `Steps` into every write. (decided by triage, 2026-12-30)
+- When the list an instance was in no longer holds its UID and several other
+  lists do, `TaskActions._change_instance` changes the first of them in the
+  order of the copy, whatever its status or template. The epic plan covers
+  one other list. A wrong pick needs the same UID in three lists, or a
+  finished duplicate in one list and a move of the open instance to a later
+  one. One UID in several lists is already a fault of another client, and
+  code that ranks the candidates would handle a state that is not expected
+  to happen. (decided by triage, 2026-12-30)
+
+## Deferred
+
+None.
+
+## Rework agreed
+
+- The test of an instance that a waiting Update leaves alone, in
+  `tests/reactor/test_actions.py`, is two tests and not one with a branch on
+  a `moved` parameter. One is criterion 5 of section 2 of the epic plan: the
+  instance is finished or off the template in its own list while another
+  list holds an open task with its UID. The other is the instance moved to
+  another list and finished or off the template there. Each name says which
+  rule a failure breaks. The tests of a moved and of a deleted instance keep
+  their `seen` parameter: its two ids are criteria 1 and 2, and both end in
+  the same assertions. (decided by triage, 2026-12-30)
+
+## Review-pass rules
+
+None.

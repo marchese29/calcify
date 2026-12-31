@@ -17,8 +17,9 @@ and its history, are still stubs that raise `NotImplementedError`. At startup
 calcify loads every task list before it listens, then polls the CalDAV server for
 changes. Completing an instance, in calcify or in another client, runs its
 template's actions. Un-completing it removes the follow-ups nobody has changed,
-except those made before the last restart. Template edits do not reach open
-instances yet. The server shows the schema at `/docs`.
+except those made before the last restart. An edit of a template reaches its
+open instances, unless the template opts out. The server shows the schema at
+`/docs`.
 
 ## Configure
 

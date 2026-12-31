@@ -733,6 +733,50 @@ def test_a_chore_completed_while_stopped_is_followed_up_once(
         _ = the_follow_ups(dav, chores)
 
 
+def test_a_template_edit_reaches_the_open_instances_unless_opted_out(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    settings = replace(settings, poll_interval_seconds=60)
+    chores = add_chores(settings, dav)
+    with closing(Database(settings.database)) as database:
+        empty = database.template('empty')
+        assert empty is not None
+        database.replace_template(replace(empty, apply_edits_to_open_instances=True))
+    put_task(dav, f'{chores.empty_list}second.ics', 'second', 'X-CALCIFY-TEMPLATE:empty')
+    config = settings.write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        token = sign_in(settings)
+
+        def patch(template_id: str, body: dict[str, object]):
+            url = f'{settings.public_url}/templates/{template_id}'
+            headers = session_cookie(token)
+            response = httpx2.patch(url, json=body, headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+            assert response.status_code == 200
+
+        # First, so that the edit of "Empty" being applied shows that this one was too.
+        patch('start', {'summary': 'Started'})
+        patch(
+            'empty',
+            {
+                'summary': 'Emptied',
+                'schedule': {'kind': 'after_completion', 'interval': 'P1D'},
+                'alarm': {'before_due': 'PT15M'},
+            },
+        )
+
+        def edited() -> list[str]:
+            return lines_by_uid(dav, chores.empty_list)['second']
+
+        eventually(lambda: 'SUMMARY:Emptied' in edited(), seconds=5)
+        assert any(line.startswith('DUE') for line in edited())
+        assert 'BEGIN:VALARM' in edited()
+        eventually(lambda: snapshot_titles(settings, token)['second'] == 'Emptied', seconds=5)
+        assert 'SUMMARY:first' in object_lines(dav, chores.first)
+
+
 def test_the_due_day_is_a_day_in_the_timezone_of_the_config(
     tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
 ):

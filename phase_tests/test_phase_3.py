@@ -10,7 +10,6 @@ from urllib.parse import urljoin
 from zoneinfo import ZoneInfo
 
 import httpx2
-import pytest
 from pydantic import BaseModel, ValidationError
 
 from phase_tests.calcify_client import (
@@ -487,7 +486,6 @@ async def _phase_3(
             assert held == expected, held
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='phase 3 is not built yet')
 def test_phase_3(caldav_server: CalDavAccount, identity_provider: IdentityProvider, tmp_path: Path):
     port = free_port()
     public_url = f'http://127.0.0.1:{port}'

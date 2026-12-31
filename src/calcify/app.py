@@ -129,6 +129,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 now = partial(datetime.now, UTC)
                 reactor = Reactor(
                     feed=state,
+                    templates=templates,
                     reader=state,
                     definitions=definitions,
                     checkpoint=StoredCheckpoint(database),

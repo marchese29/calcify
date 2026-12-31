@@ -1,4 +1,4 @@
-"""What calcify does when tasks change."""
+"""What calcify does when tasks change and templates are edited."""
 
 from calcify.reactor.actions import TaskActions
 from calcify.reactor.happened import Completed, Reopened, what_happened

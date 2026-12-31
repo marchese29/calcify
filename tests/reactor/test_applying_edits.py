@@ -1,0 +1,461 @@
+"""The reactor applies template edits as they are told, between the task changes, on a real local copy."""
+
+import asyncio
+import logging
+from dataclasses import replace
+from datetime import date
+
+import pytest
+
+from calcify.api.template_catalog import MAX_PENDING_TEMPLATE_CHANGES
+from calcify.model.changes import TemplateAdded, TemplateChange, TemplateDeleted, TemplateUpdated
+from calcify.model.duration import CalendarDuration
+from calcify.model.tasks import TaskStatus, TaskUid
+from calcify.model.templates import AfterCompletionSchedule, InstanceChanges, UpdateAction
+from calcify.reactor import MAX_TRIES
+from calcify.state import MAX_PENDING_CHANGES
+from tests.reactor.helpers import (
+    EARLIER,
+    LIMIT,
+    NOON,
+    SAVED,
+    RefusingStore,
+    World,
+    complete_bin,
+    create,
+    follow_ups,
+    made_from,
+    real_world,
+    started,
+)
+from tests.state.helpers import ERRANDS
+from tests.support.account import warnings
+
+BINS = replace(made_from('bins', create('bins')), apply_edits_to_open_instances=True)
+RENAMED = replace(BINS, summary='New')
+
+OTHER = replace(made_from('other'), apply_edits_to_open_instances=True)
+RENAMED_OTHER = replace(OTHER, summary='New')
+
+
+async def bins_world() -> tuple[World, RefusingStore]:
+    return await real_world(BINS)
+
+
+def title(world: World, uid: TaskUid) -> str:
+    return world.held(uid).summary
+
+
+def updates(store: RefusingStore, uid: TaskUid) -> int:
+    return store.updates.count(uid)
+
+
+async def reached(store: RefusingStore):
+    async with asyncio.timeout(LIMIT):
+        _ = await store.reached.wait()
+
+
+async def idle():
+    """Give the reactor the time to do what it should not."""
+    await asyncio.sleep(0.05)
+
+
+def test_an_edit_rewrites_the_open_instances_without_a_sync():
+    async def run():
+        world, store = await bins_world()
+        async with started(world):
+            _ = await world.add('here', 'bins')
+            _ = await world.add('there', 'bins')
+
+            world.edit(RENAMED)
+            await world.settle()
+
+            assert [title(world, 'here'), title(world, 'there')] == ['New', 'New']
+            assert (updates(store, 'here'), updates(store, 'there')) == (1, 1)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    'told',
+    [
+        pytest.param(TemplateAdded(RENAMED), id='added'),
+        pytest.param(TemplateDeleted(RENAMED), id='deleted'),
+        pytest.param(
+            TemplateUpdated(BINS, replace(RENAMED, apply_edits_to_open_instances=False)), id='the setting off'
+        ),
+    ],
+)
+def test_what_writes_nothing(told: TemplateChange):
+    async def run():
+        world, store = await bins_world()
+        async with started(world):
+            _ = await world.add('one', 'bins')
+
+            world.templates.tell(told)
+            await world.settle()
+
+            assert updates(store, 'one') == 0
+
+    asyncio.run(run())
+
+
+def test_an_edit_waits_for_a_trigger_and_reaches_what_it_made():
+    async def run():
+        world, store = await bins_world()
+        async with started(world):
+            _ = await world.add('open', 'bins')
+            _ = await world.add('bin', 'bins')
+            store.stuck = {'bins'}
+            _ = await world.complete('bin')
+            await reached(store)
+
+            world.edit(RENAMED)
+            await idle()
+            assert updates(store, 'open') == 0
+
+            store.let_go.set()
+            await world.settle()
+
+            assert title(world, 'open') == 'New'
+            assert follow_ups(world)['bins'].summary == 'New'
+
+    asyncio.run(run())
+
+
+def test_a_completion_waits_for_an_edit():
+    async def run():
+        world, store = await real_world(OTHER, made_from('bins', create('bins')))
+        async with started(world):
+            _ = await world.state.create(replace(await world.add('one', 'other'), list_id=ERRANDS.id, uid='held'))
+            _ = await world.add('bin', 'bins')
+            store.held = {'held'}
+            world.edit(RENAMED_OTHER)
+            await reached(store)
+
+            _ = await world.complete('bin')
+            await idle()
+            assert follow_ups(world) == {}
+
+            store.let_go.set()
+            await world.settle()
+
+            assert list(follow_ups(world)) == ['bins']
+
+    asyncio.run(run())
+
+
+def test_an_edit_made_during_the_catch_up_waits_for_it():
+    async def run():
+        world, store = await bins_world()
+        _ = await world.add('open', 'bins')
+        _ = await world.add('bin', 'bins', status=TaskStatus.COMPLETED, completed=NOON)
+        store.stuck = {'bins'}
+
+        async with started(world):
+            await reached(store)
+
+            world.edit(RENAMED)
+            await idle()
+            assert updates(store, 'open') == 0
+
+            store.let_go.set()
+            await world.settle()
+
+            assert title(world, 'open') == 'New'
+            assert follow_ups(world)['bins'].summary == 'New'
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('succeeds', [True, False], ids=['succeeds', 'fails again'])
+def test_a_write_that_fails_is_tried_once_at_the_next_pass(succeeds: bool):
+    async def run():
+        world, store = await bins_world()
+        async with started(world):
+            _ = await world.add('one', 'bins')
+            _ = await world.add('two', 'bins')
+            store.down = {'one'}
+            world.edit(RENAMED)
+            await world.settle()
+            assert [title(world, 'one'), title(world, 'two')] == ['one', 'New']
+
+            if succeeds:
+                store.down.clear()
+            await world.sync()
+
+            assert title(world, 'one') == ('New' if succeeds else 'one')
+            assert (updates(store, 'one'), updates(store, 'two')) == (2, 1)
+            assert world.checkpoint.saves == [SAVED]
+
+    asyncio.run(run())
+
+
+def test_a_waiting_edit_of_a_template_edited_again_ends_with_the_newest_values():
+    async def run():
+        world, store = await bins_world()
+        async with started(world):
+            _ = await world.add('one', 'bins')
+            store.down = {'one'}
+            world.edit(RENAMED)
+            await world.settle()
+
+            store.down.clear()
+            world.edit(replace(RENAMED, summary='Newer'))
+            await world.sync()
+            await world.sync()
+
+            assert title(world, 'one') == 'Newer'
+            assert updates(store, 'one') == 2
+
+    asyncio.run(run())
+
+
+def test_a_waiting_edit_of_a_template_since_deleted_is_dropped(caplog: pytest.LogCaptureFixture):
+    async def run():
+        world, store = await bins_world()
+        async with started(world):
+            _ = await world.add('one', 'bins')
+            store.down = {'one'}
+            world.edit(RENAMED)
+            await world.settle()
+
+            store.down.clear()
+            del world.definitions.templates['bins']
+            world.templates.tell(TemplateDeleted(RENAMED))
+            await world.sync()
+            await world.sync()
+
+            assert title(world, 'one') == 'one'
+            assert updates(store, 'one') == 1
+
+    asyncio.run(run())
+    assert ['dropped' in message for message in warnings(caplog)] == [False, True]
+
+
+def test_an_edit_that_keeps_failing_is_given_up(caplog: pytest.LogCaptureFixture):
+    async def run():
+        world, store = await bins_world()
+        async with started(world):
+            _ = await world.add('one', 'bins')
+            store.down = {'one'}
+            world.edit(RENAMED)
+
+            for _ in range(MAX_TRIES + 1):
+                await world.sync()
+
+            assert updates(store, 'one') == 1 + MAX_TRIES
+
+    asyncio.run(run())
+    [error] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert error.getMessage().startswith('gave up on the rewrite')
+
+
+async def made_follow_up(world: World) -> TaskUid:
+    """Complete an instance of ``bins``, and return what it made of ``other``."""
+    await complete_bin(world)
+    return follow_ups(world)['other'].uid
+
+
+def add_priority_update(world: World):
+    world.definitions.add(made_from('prioritizing', UpdateAction('other', InstanceChanges(priority=5))))
+
+
+async def run_update(world: World):
+    _ = await world.add('prioritizer', 'prioritizing')
+    _ = await world.complete('prioritizer')
+    await world.settle()
+
+
+async def reopen_bin(world: World):
+    _ = await world.reopen('bin')
+    await world.settle()
+
+
+@pytest.mark.parametrize('changes', [('edit',), ('edit', 'update'), ('update', 'edit')], ids='-'.join)
+def test_reopening_deletes_a_follow_up_that_only_calcify_changed(changes: tuple[str, ...]):
+    async def run():
+        world, _ = await real_world(OTHER, made_from('bins', create('other')))
+        add_priority_update(world)
+        async with started(world):
+            made = await made_follow_up(world)
+            for change in changes:
+                if change == 'edit':
+                    world.edit(RENAMED_OTHER)
+                    await world.settle()
+                else:
+                    await run_update(world)
+            assert world.held(made).summary == 'New'
+            assert world.held(made).priority == (5 if changes == ('edit', 'update') else 0)
+
+            await reopen_bin(world)
+
+            assert follow_ups(world) == {}
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('seen', [True, False], ids=['before the edit', 'refusing the first write'])
+def test_reopening_keeps_a_follow_up_that_a_person_edited(seen: bool):
+    async def run():
+        world, store = await real_world(OTHER, made_from('bins', create('other')))
+        async with started(world):
+            made = await made_follow_up(world)
+            _ = store.put(replace(world.held(made), start=date(2026, 12, 1)))
+            if seen:
+                await world.sync()
+
+            world.edit(RENAMED_OTHER)
+            await world.settle()
+            assert world.held(made).summary == 'New'
+            assert updates(store, made) == (1 if seen else 2)
+
+            await reopen_bin(world)
+
+            assert follow_ups(world)['other'].uid == made
+
+    asyncio.run(run())
+
+
+def test_a_completion_after_an_edit_follows_the_edited_template():
+    async def run():
+        world, _ = await bins_world()
+        async with started(world):
+            _ = await world.add('bin', 'bins')
+            world.edit(replace(RENAMED, schedule=AfterCompletionSchedule(CalendarDuration(days=3))))
+            await world.settle()
+
+            _ = await world.complete('bin')
+            await world.settle()
+
+            made = follow_ups(world)['bins']
+            assert (made.summary, made.due) == ('New', date(2027, 1, 2))
+
+    asyncio.run(run())
+
+
+def test_after_falling_behind_the_edits_the_next_is_applied(caplog: pytest.LogCaptureFixture):
+    async def run():
+        world, store = await real_world(OTHER, made_from('bins', create('bins')), checkpoint=EARLIER)
+        async with started(world):
+            await complete_bin(world)
+            made = follow_ups(world)['bins']
+            await world.state.delete(made.list_id, made.uid, if_match=made.etag)
+            _ = await world.add('one', 'other')
+            store.held = {'one'}
+            world.edit(RENAMED_OTHER)
+            await reached(store)
+
+            world.templates.subscribed.clear()
+            for _ in range(MAX_PENDING_TEMPLATE_CHANGES + 1):
+                world.templates.tell(TemplateAdded(OTHER))
+            store.let_go.set()
+            async with asyncio.timeout(LIMIT):
+                _ = await world.templates.subscribed.wait()
+            world.edit(replace(RENAMED_OTHER, summary='Newer'))
+            await world.settle()
+
+            assert title(world, 'one') == 'Newer'
+            assert store.creates.count('bins') == 2  # the instance, and what its one trigger made
+            assert follow_ups(world) == {}
+
+    asyncio.run(run())
+    assert ['fell behind' in message for message in warnings(caplog)] == [True]
+
+
+def test_after_falling_behind_the_tasks_an_edit_is_still_applied():
+    async def run():
+        world, store = await real_world(OTHER)
+        async with started(world):
+            _ = await world.state.create(replace(await world.add('one', 'other'), list_id=ERRANDS.id, uid='held'))
+            _ = await world.add('noise', None)
+            store.held = {'held'}
+            world.edit(RENAMED_OTHER)
+            await reached(store)
+
+            world.subscribed.clear()
+            for number in range(MAX_PENDING_CHANGES + 2):
+                _ = await world.change('noise', summary=str(number))
+            store.let_go.set()
+            await world.wait_until_subscribed()
+            world.edit(replace(RENAMED_OTHER, summary='Newer'))
+            await world.settle()
+
+            assert title(world, 'held') == 'Newer'
+
+    asyncio.run(run())
+
+
+def test_an_edit_that_cannot_be_worked_out_is_logged_and_the_next_work(caplog: pytest.LogCaptureFixture):
+    texts = ('Secret title', 'Secret note', 'secret-tag')
+
+    async def run():
+        name, note, tag = texts
+        secret = replace(BINS, summary=name, description=note, categories=(tag,))
+        world, _ = await real_world(secret, OTHER)
+        world.actions.broken = {'bins'}
+        async with started(world):
+            _ = await world.add('one', 'other')
+
+            world.edit(replace(secret, priority=1))
+            world.edit(RENAMED_OTHER)
+            await world.settle()
+            assert title(world, 'one') == 'New'
+
+            _ = await world.add('bin', 'bins')
+            _ = await world.complete('bin')
+            await world.settle()
+            assert list(follow_ups(world)) == ['bins']
+
+    asyncio.run(run())
+    [error] = [record for record in caplog.records if record.levelno == logging.ERROR]
+    assert "'bins'" in error.getMessage()
+    assert [text for text in texts if text in caplog.text] == []
+
+
+def test_cancelling_during_the_write_of_an_edit_ends_both_subscriptions():
+    async def run():
+        world, store = await bins_world()
+        running = world.start()
+        await world.wait_until_subscribed()
+        _ = await world.add('one', 'bins')
+        store.held = {'one'}
+        world.edit(RENAMED)
+        await reached(store)
+
+        _ = running.cancel()
+        async with asyncio.timeout(LIMIT):
+            with pytest.raises(asyncio.CancelledError):
+                await running
+            assert world.subscription is not None
+            with pytest.raises(StopAsyncIteration):
+                _ = await anext(world.subscription.changes)
+        assert world.templates.subscribers == set()
+        assert asyncio.all_tasks() == {asyncio.current_task()}
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('failure', 'message'),
+    [
+        ('unloadable', 'the database is broken'),
+        ('unsavable', 'the disk is full'),
+        ('unsubscribable', 'the templates cannot be read'),
+    ],
+)
+def test_a_start_that_fails_raises_the_error_and_leaves_nothing_running(failure: str, message: str):
+    async def run():
+        world, _ = await real_world(checkpoint=None)
+        setattr(world.templates if failure == 'unsubscribable' else world.checkpoint, failure, True)
+
+        async with asyncio.timeout(LIMIT):
+            with pytest.raises(RuntimeError, match=message):
+                await world.start()
+        assert world.templates.subscribers == set()
+        if world.subscription is not None:
+            with pytest.raises(StopAsyncIteration):
+                _ = await anext(world.subscription.changes)
+        assert asyncio.all_tasks() == {asyncio.current_task()}
+
+    asyncio.run(run())

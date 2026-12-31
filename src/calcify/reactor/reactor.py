@@ -1,13 +1,17 @@
-"""Follows the local copy: runs a template's actions when an instance is completed, and takes them back."""
+"""Follows the local copy and the templates.
 
+It runs a template's actions when an instance is completed, takes them back, and applies a template's edits.
+"""
+
+import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Protocol
 
-from calcify.model.changes import Change, SyncFinished, TaskAdded, TaskDeleted, TaskUpdated
-from calcify.model.ports import Checkpoint, Definitions, TaskFeed, TaskReader
+from calcify.model.changes import Change, SyncFinished, TaskAdded, TaskDeleted, TaskUpdated, TemplateUpdated
+from calcify.model.ports import Checkpoint, Definitions, TaskFeed, TaskReader, TemplateFeed
 from calcify.model.tasks import Task
 from calcify.model.templates import Action
 from calcify.reactor.happened import Completed, Reopened, completed_since, what_happened
@@ -28,7 +32,7 @@ class Write:
 
 
 class Actions(Protocol):
-    """What completing an instance writes, and un-completing it."""
+    """What completing an instance writes, un-completing it, and editing a template."""
 
     async def writes(self, action: Action, position: int, completion: Completion) -> Sequence[Write]:
         """The writes that the action at ``position`` in ``on_completed`` needs. It makes none itself.
@@ -39,6 +43,10 @@ class Actions(Protocol):
 
     def deletes(self, instance: Task) -> Sequence[Write]:
         """The deletes of the untouched follow-ups of ``instance``, which was reopened. It makes none itself."""
+        ...
+
+    def rewrites(self, edit: TemplateUpdated) -> Sequence[Write]:
+        """The writes that bring the open instances of the edited template up to date. It makes none itself."""
         ...
 
 
@@ -57,12 +65,13 @@ def _whole_seconds(at: datetime) -> datetime:
 
 
 class Reactor:
-    """Handles each change to its end before it reads the next."""
+    """Handles one change at a time, of a task or of a template, and each to its end."""
 
     def __init__(
         self,
         *,
         feed: TaskFeed,
+        templates: TemplateFeed,
         reader: TaskReader,
         definitions: Definitions,
         checkpoint: Checkpoint,
@@ -70,6 +79,9 @@ class Reactor:
         now: Callable[[], datetime],
     ):
         self._feed = feed
+        self._templates = templates
+        self._one_at_a_time = asyncio.Lock()
+        """Held over everything done for a change of either feed, and over a catch-up."""
         self._reader = reader
         self._definitions = definitions
         self._checkpoint = checkpoint
@@ -82,26 +94,60 @@ class Reactor:
     async def run(self):
         """Catch up from the checkpoint, then follow the changes until cancelled.
 
-        A subscription that ends for falling behind is replaced, and the reactor catches up again. Raises if the
-        checkpoint can't be loaded, or can't be saved on the first start.
+        A subscription that ends for falling behind is replaced. For the tasks the reactor then catches up again, and
+        the template edits that were dropped are lost. Raises if the checkpoint can't be loaded, or can't be saved on
+        the first start, or a feed can't be subscribed to.
         """
         saved = await self._checkpoint.load()
-        first_start = saved is None
         self._handled_until = saved or _whole_seconds(self._now())
+        following_templates = asyncio.Event()
+        try:
+            async with asyncio.TaskGroup() as group:
+                _ = group.create_task(self._follow_templates(following_templates))
+                # Before the tasks: no edit is missed during the catch-up, or after the first checkpoint is saved.
+                _ = await following_templates.wait()
+                _ = group.create_task(self._follow_tasks(first_start=saved is None))
+        except ExceptionGroup as failed:
+            error = failed.exceptions[0]
+            raise error from error.__cause__
+
+    async def _follow_tasks(self, *, first_start: bool):
         while True:
             async with self._feed.subscribe() as subscription:
                 # No `await` since subscribing, so these and the changes are of one moment.
                 held = self._reader.tasks()
-                if first_start:
-                    await self._checkpoint.save(self._handled_until)
-                    first_start = False
-                else:
-                    await self._run_found(held)
+                async with self._one_at_a_time:
+                    if first_start:
+                        await self._checkpoint.save(self._handled_until)
+                        first_start = False
+                    else:
+                        await self._run_found(held)
                 async for change in subscription.changes:
-                    try:
-                        await self._handle(change)
-                    except Exception:
-                        _log.exception('could not handle %s', _named(change))
+                    async with self._one_at_a_time:
+                        try:
+                            await self._handle(change)
+                        except Exception:
+                            _log.exception('could not handle %s', _named(change))
+
+    async def _follow_templates(self, following: asyncio.Event):
+        """Apply each edit. ``following`` is set once subscribed."""
+        while True:
+            async with self._templates.subscribe() as subscription:
+                following.set()
+                async for change in subscription.changes:
+                    # an added or deleted template has no instances to bring up to date
+                    if not isinstance(change, TemplateUpdated):
+                        continue
+                    async with self._one_at_a_time:
+                        try:
+                            await self._apply(change)
+                        except Exception:
+                            _log.exception('could not apply an edit of template %r', change.after.id)
+            _log.warning('fell behind the template edits: those dropped do not reach the open instances')
+
+    async def _apply(self, edit: TemplateUpdated):
+        for write in self._actions.rewrites(edit):
+            await self._steps.run(Step(write.name, write.call))
 
     async def _handle(self, change: Change):
         match change:

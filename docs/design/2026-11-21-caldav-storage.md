@@ -422,7 +422,7 @@ soon as the server accepts them, with no wait for a sync.
 | `GET /lists/{list}/tasks/{uid}/history` | Earlier instances in the task's chain, newest first |
 | `POST /auth/logout`, OIDC callback | Sign-in. Sets a session cookie |
 | `GET /me` | The signed-in member |
-| `GET /status` | How syncing is going, for any member: how many sync passes have finished since calcify started; when the last one began, whether it was complete and what caused it (a push announcement, the push stream opening, or a poll); and, where JMAP push is set up, whether its stream is connected and has proved healthy |
+| `GET /status` | How syncing is going, for any member: how many sync passes have finished since calcify started; when the last one began, whether it was complete and what caused it (a push announcement, the push stream opening, a poll, or a write the server refused because calcify's copy was out of date); and, where JMAP push is set up, whether its stream is connected and has proved healthy |
 | `GET /members` | Every member. Admin only |
 | `PATCH /members/{id}` | Rename a member; the id does not change. Admin only |
 | `DELETE /members/{id}` | Remove a member; tasks assigned to them keep the id. Admin only |

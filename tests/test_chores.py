@@ -1,6 +1,7 @@
 """What chores do, with calcify run as a process."""
 
 import signal
+import subprocess
 import threading
 from contextlib import closing
 from dataclasses import replace
@@ -19,6 +20,7 @@ from tests.support.caldav_client import (
     lines_by_uid,
     object_lines,
     objects_by_uid,
+    reopen_object,
     rewrite_todo,
     todo_properties,
 )
@@ -37,7 +39,8 @@ from tests.support.calcify_process import (
     stops,
     wait_for_checkpoint_after,
 )
-from tests.support.chores import add_chores, follow_up_etags, follow_ups, followed_up, moment, the_follow_ups
+from tests.support.chores import Chores, add_chores, follow_up_etags, follow_ups, followed_up, moment, the_follow_ups
+from tests.support.outage import Outage
 from tests.support.stand_in import DROPPED, Proxy, Reply, Request
 
 
@@ -207,16 +210,38 @@ def test_a_chore_completed_while_stopped_is_followed_up_once(
         _ = the_follow_ups(dav, chores)
 
 
+def add_instance_that_takes_edits(settings: Settings, dav: httpx2.Client, chores: Chores) -> str:
+    """Turns on applying edits for "Empty" and gives it an open instance, ``second``, with no due date: its URL."""
+    with closing(Database(settings.database)) as database:
+        empty = database.template('empty')
+        assert empty is not None
+        database.replace_template(replace(empty, apply_edits_to_open_instances=True))
+    url = f'{chores.empty_list}second.ics'
+    put_task(dav, url, 'second', 'X-CALCIFY-TEMPLATE:empty')
+    return url
+
+
+EMPTY_EDIT: dict[str, object] = {
+    'summary': 'Emptied',
+    'schedule': {'kind': 'after_completion', 'interval': 'P1D'},
+    'alarm': {'before_due': 'PT15M'},
+}
+"""A new title, a schedule and an alarm."""
+
+
+def patch_template(settings: Settings, token: str, template_id: str, body: dict[str, object]):
+    url = f'{settings.public_url}/templates/{template_id}'
+    headers = session_cookie(token)
+    response = httpx2.patch(url, json=body, headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+    assert response.status_code == 200
+
+
 def test_a_template_edit_reaches_the_open_instances_unless_opted_out(
     tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
 ):
     settings = replace(settings, poll_interval_seconds=60)
     chores = add_chores(settings, dav)
-    with closing(Database(settings.database)) as database:
-        empty = database.template('empty')
-        assert empty is not None
-        database.replace_template(replace(empty, apply_edits_to_open_instances=True))
-    put_task(dav, f'{chores.empty_list}second.ics', 'second', 'X-CALCIFY-TEMPLATE:empty')
+    add_instance_that_takes_edits(settings, dav, chores)
     config = settings.write(tmp_path / 'calcify.toml')
 
     with calcify_process(port, str(config), tmp_path / 'log') as process:
@@ -224,22 +249,9 @@ def test_a_template_edit_reaches_the_open_instances_unless_opted_out(
         eventually(lambda: checkpoint(settings) is not None)
         token = sign_in(settings)
 
-        def patch(template_id: str, body: dict[str, object]):
-            url = f'{settings.public_url}/templates/{template_id}'
-            headers = session_cookie(token)
-            response = httpx2.patch(url, json=body, headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
-            assert response.status_code == 200
-
         # First, so that the edit of "Empty" being applied shows that this one was too.
-        patch('start', {'summary': 'Started'})
-        patch(
-            'empty',
-            {
-                'summary': 'Emptied',
-                'schedule': {'kind': 'after_completion', 'interval': 'P1D'},
-                'alarm': {'before_due': 'PT15M'},
-            },
-        )
+        patch_template(settings, token, 'start', {'summary': 'Started'})
+        patch_template(settings, token, 'empty', EMPTY_EDIT)
 
         def edited() -> list[str]:
             return lines_by_uid(dav, chores.empty_list)['second']
@@ -327,7 +339,7 @@ def test_un_completing_after_a_restart_takes_back_only_what_was_created_since(
 
     def reopen():
         """Reopens ``first``, and waits until the reactor has handled that."""
-        rewrite_todo(dav, chores.first, {'STATUS': 'NEEDS-ACTION', 'COMPLETED': None})
+        reopen_object(dav, chores.first)
         token = sign_in(settings)
         # A snapshot holds only the open tasks.
         eventually(lambda: 'first' in snapshot_uids(settings, token))
@@ -400,3 +412,151 @@ def test_a_chore_stopped_by_a_delete_stays_stopped_after_a_restart(
         # The completed one is all there is in its list.
         assert set(lines_by_uid(dav, chores.start_list)) == {'first'}
         assert lines_by_uid(dav, chores.empty_list) == empty
+
+
+def stops_after_a_clean_run(process: subprocess.Popen[bytes], log: Path):
+    """Stops a calcify that must still be running, and must have logged no traceback."""
+    assert process.poll() is None
+    _ = stops(process, signal.SIGTERM)
+    assert 'Traceback' not in log.read_text()
+
+
+@pytest.mark.parametrize('stored', [False, True], ids=['lost', 'answer-lost'])
+def test_a_trigger_during_an_outage_creates_one_follow_up_of_each(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client, proxy: Proxy, stored: bool
+):
+    chores = add_chores(settings, dav)
+    outage = Outage(proxy, settings, lambda request: request.method == 'PUT', stored=stored)
+    proxy.intercept = outage.intercept
+    config = str(behind(proxy, settings).write(tmp_path / 'calcify.toml'))
+
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        complete_object(dav, chores.first)
+        completed = moment(object_lines(dav, chores.first), 'COMPLETED')
+        eventually(outage.outlasted_a_second_try)
+
+        assert len(follow_ups(dav, chores.start_list)) == (1 if stored else 0)
+        assert not follow_ups(dav, chores.empty_list)
+        assert checkpoint(settings) == outage.saved
+        proxy.intercept = lambda _: None
+        wait_for_checkpoint_after(settings)
+
+        _, empty = the_follow_ups(dav, chores)
+        assert moment(empty, 'DUE') == completed + timedelta(hours=4)
+        stops_after_a_clean_run(process, tmp_path / 'log')
+
+
+@pytest.mark.parametrize('stored', [False, True], ids=['lost', 'answer-lost'])
+def test_an_un_completing_during_an_outage_takes_both_follow_ups_back(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client, proxy: Proxy, stored: bool
+):
+    chores = add_chores(settings, dav)
+    outage = Outage(proxy, settings, lambda request: request.method == 'DELETE', stored=stored)
+    proxy.intercept = outage.intercept
+    config = str(behind(proxy, settings).write(tmp_path / 'calcify.toml'))
+
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        complete_object(dav, chores.first)
+        eventually(lambda: followed_up(dav, chores))
+        reopen_object(dav, chores.first)
+        eventually(outage.outlasted_a_second_try)
+
+        left = follow_ups(dav, chores.start_list) + follow_ups(dav, chores.empty_list)
+        assert len(left) == (1 if stored else 2)
+        proxy.intercept = lambda _: None
+        wait_for_checkpoint_after(settings)
+
+        assert set(lines_by_uid(dav, chores.start_list)) == {'first'}
+        assert not lines_by_uid(dav, chores.empty_list)
+        assert 'STATUS:NEEDS-ACTION' in object_lines(dav, chores.first)
+        stops_after_a_clean_run(process, tmp_path / 'log')
+
+
+def test_a_follow_up_renamed_during_an_outage_is_not_taken_back(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client, proxy: Proxy
+):
+    chores = add_chores(settings, dav)
+    outage = Outage(proxy, settings, lambda request: request.method == 'DELETE')
+    proxy.intercept = outage.intercept
+    config = str(behind(proxy, settings).write(tmp_path / 'calcify.toml'))
+
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        complete_object(dav, chores.first)
+        eventually(lambda: followed_up(dav, chores))
+        uid = todo_properties(the_follow_ups(dav, chores)[1])['UID']
+        reopen_object(dav, chores.first)
+        eventually(outage.outlasted_a_second_try)
+
+        rewrite_todo(dav, objects_by_uid(dav, chores.empty_list)[uid], {'SUMMARY': 'Renamed'})
+        proxy.intercept = lambda _: None
+        wait_for_checkpoint_after(settings)
+
+        assert not follow_ups(dav, chores.start_list)
+        [kept] = follow_ups(dav, chores.empty_list)
+        assert todo_properties(kept)['SUMMARY'] == 'Renamed'
+        stops_after_a_clean_run(process, tmp_path / 'log')
+
+
+def test_a_template_edit_during_an_outage_reaches_the_instance_as_it_then_is(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client, proxy: Proxy
+):
+    chores = add_chores(settings, dav)
+    instance = add_instance_that_takes_edits(settings, dav, chores)
+
+    def reads_to_write(request: Request) -> bool:
+        # The write of an instance begins by reading it. A poll that fails gets no further than its sync report.
+        return request.method == 'REPORT' and '/kitchen/' in request.path and 'calendar-multiget' in request.body
+
+    # Begun by hand: the polls before it read the instance in the same way.
+    outage = Outage(proxy, settings, reads_to_write)
+    config = str(behind(proxy, settings).write(tmp_path / 'calcify.toml'))
+
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        token = sign_in(settings)
+        outage.begin()
+        proxy.intercept = outage.intercept
+        patch_template(settings, token, 'empty', EMPTY_EDIT)
+        eventually(outage.outlasted_a_second_try)
+
+        rewrite_todo(dav, instance, {'LOCATION': 'Kitchen'})
+        proxy.intercept = lambda _: None
+        wait_for_checkpoint_after(settings)
+
+        edited = object_lines(dav, instance)
+        assert {'SUMMARY:Emptied', 'LOCATION:Kitchen', 'BEGIN:VALARM'} <= set(edited)
+        assert any(line.startswith('DUE') for line in edited)
+        stops_after_a_clean_run(process, tmp_path / 'log')
+
+
+def test_a_follow_up_calcify_knows_to_be_renamed_is_not_taken_back(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    chores = add_chores(settings, dav)
+    config = str(settings.write(tmp_path / 'calcify.toml'))
+
+    with calcify_process(port, config, tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        token = sign_in(settings)
+        complete_object(dav, chores.first)
+        eventually(lambda: followed_up(dav, chores))
+        uid = todo_properties(the_follow_ups(dav, chores)[1])['UID']
+        # Calcify holds it, so it has read back what it wrote and the edit below is someone else's.
+        eventually(lambda: uid in snapshot_titles(settings, token))
+        rewrite_todo(dav, objects_by_uid(dav, chores.empty_list)[uid], {'SUMMARY': 'Renamed'})
+        eventually(lambda: snapshot_titles(settings, token)[uid] == 'Renamed')
+        reopen_object(dav, chores.first)
+        wait_for_checkpoint_after(settings)
+
+        assert not follow_ups(dav, chores.start_list)
+        # `follow_ups` finds it by its X-CALCIFY-PREV.
+        [kept] = follow_ups(dav, chores.empty_list)
+        assert todo_properties(kept)['SUMMARY'] == 'Renamed'

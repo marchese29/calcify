@@ -78,11 +78,11 @@ def test_the_etag_returned_is_the_servers(
     asyncio.run(run())
 
 
-def _seed_water(client: httpx2.Client, chores: str) -> str:
-    """The URL of the task `water`, which has an alarm and a line calcify doesn't model."""
+def _seed_water(client: httpx2.Client, chores: str, *lines: str, trigger: str = '-PT5M') -> str:
+    """The URL of the task `water`, which has an alarm, a line calcify doesn't model, and `lines`."""
     url = f'{chores}water.ics'
-    alarm = ('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Due', 'TRIGGER;RELATED=END:-PT5M', 'END:VALARM')
-    put_object(client, url, vtodo('water', 'SUMMARY:Water', 'DUE:20270105T090000Z', 'X-OTHER:kept', *alarm))
+    alarm = ('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Due', f'TRIGGER;RELATED=END:{trigger}', 'END:VALARM')
+    put_object(client, url, vtodo('water', 'SUMMARY:Water', 'DUE:20270105T090000Z', 'X-OTHER:kept', *lines, *alarm))
     return url
 
 
@@ -155,6 +155,46 @@ def test_completing_and_reopening_write_and_clear_the_completion(
             again = await calcify.post(f'{TASKS}/bins/reopen', headers={'If-Match': completed_etag})
 
             assert again.status_code == 412
+
+    asyncio.run(run())
+
+
+def test_postponing_moves_due_and_start_and_keeps_the_rest(
+    attached: Context, caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    url = _seed_water(client, chores, 'DTSTART:20270105T090000Z')
+
+    async def run():
+        async with _serving(attached, caldav_server) as (calcify, _):
+            response = await calcify.post(f'{TASKS}/water/postpone', json={'due': '2027-01-12T09:00:00Z'})
+
+            assert response.status_code == 200
+            assert response.json()['etag'] == etag(client, url)
+            lines = object_lines(client, url)
+            assert {
+                'DUE:20270112T090000Z',
+                'DTSTART:20270112T090000Z',
+                'TRIGGER;RELATED=END:-PT5M',
+                'X-OTHER:kept',
+            } <= set(lines)
+
+    asyncio.run(run())
+
+
+def test_a_postponement_the_alarm_cannot_follow_leaves_the_object(
+    attached: Context, caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    url = _seed_water(client, chores, trigger='-P400D')
+    before = object_lines(client, url)
+
+    async def run():
+        async with _serving(attached, caldav_server) as (calcify, _):
+            # a due date that can be written, less than 400 days after the first one that can
+            response = await calcify.post(f'{TASKS}/water/postpone', json={'due': '0001-06-01T12:00:00Z'})
+
+            assert response.status_code == 422
+            assert 'alarm' in response.json()['detail']
+            assert object_lines(client, url) == before
 
     asyncio.run(run())
 

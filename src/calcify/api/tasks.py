@@ -15,6 +15,7 @@ from calcify.api.schemas import ETag, ListId, PostponeRequest, TaskCreate, TaskP
 from calcify.api.wire import wire_write_result
 from calcify.model.assignment import UnknownMember, assign
 from calcify.model.ports import NotFound, TaskFeed, WrongStatus
+from calcify.model.schedules import postponed
 from calcify.model.tasks import Alarm, Member, Task, TaskStatus
 
 router = APIRouter(prefix='/lists/{list_id}/tasks', tags=['tasks'])
@@ -130,9 +131,13 @@ async def reopen_task(list_id: ListId, uid: TaskUid, if_match: IfMatch, context:
 
 
 @router.post('/{uid}/postpone')
-async def postpone_task(list_id: ListId, uid: TaskUid, body: PostponeRequest) -> WriteResult:
-    """Move a task to a new due date. Its template's schedule is not changed."""
-    raise NotImplementedError
+async def postpone_task(list_id: ListId, uid: TaskUid, body: PostponeRequest, context: AttachedContext) -> WriteResult:
+    """Move a task to a new due date. Its template's schedule is not changed. No ``If-Match``, as on completing."""
+    with answering_refusals(takes_if_match=False):
+        task = await context.writer.change(
+            list_id, uid, lambda held: postponed(held, body.due, context.timezone), if_match=None
+        )
+        return wire_write_result(task)
 
 
 @router.post('/{uid}/skip')

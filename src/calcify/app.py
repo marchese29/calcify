@@ -6,6 +6,7 @@ import threading
 from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
 from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import UTC, datetime
+from functools import partial
 from pathlib import Path
 from types import FrameType
 from typing import Any
@@ -125,13 +126,16 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 )
                 attach(app, context)
                 definitions = StoredDefinitions(database)
+                now = partial(datetime.now, UTC)
                 reactor = Reactor(
                     feed=state,
                     reader=state,
                     definitions=definitions,
                     checkpoint=StoredCheckpoint(database),
-                    actions=TaskActions(writer=state, reader=state, definitions=definitions, timezone=config.timezone),
-                    now=lambda: datetime.now(UTC),
+                    actions=TaskActions(
+                        writer=state, reader=state, definitions=definitions, timezone=config.timezone, now=now
+                    ),
+                    now=now,
                 )
                 background = (
                     asyncio.create_task(Polling(config.caldav.poll_interval_seconds).run(state.sync)),

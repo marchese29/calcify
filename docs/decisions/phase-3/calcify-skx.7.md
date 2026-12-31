@@ -31,7 +31,19 @@ Epic `calcify-skx.7`. This file ranks below the
 
 ## Deferred
 
-None.
+- The five fields an instance copies from its template (title, notes,
+  priority, tags, alarm) are named in three places: `new_instance` in
+  `src/calcify/model/instances.py` creates with them, and in
+  `src/calcify/reactor/actions.py` `_copied_fields` compares them and
+  `TaskActions._rewrite` writes them. A field added to templates and to only
+  some of the three gives an edit that writes nothing or leaves the field
+  stale, and neither the type checker nor a test reports it. One definition
+  belongs in `calcify.model`, beside `new_instance`, with the rule that an
+  instance without a due date gets no alarm, used for creating, comparing
+  and rewriting. The epic plan keeps `calcify.model` unchanged in this epic
+  (section 1), and sharing only within `actions.py` would leave
+  `new_instance` as a second list and pass the fields to `replace` as
+  untyped keywords. The lists agree today. (decided by triage, 2026-12-30)
 
 ## Rework agreed
 

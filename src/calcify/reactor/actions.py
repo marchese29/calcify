@@ -1,19 +1,23 @@
-"""What a completed trigger's actions write, and what un-completing deletes (design doc 5.3, 5.6 and 6.7)."""
+"""What a completed trigger's actions and a template edit write, and what un-completing deletes.
+
+Design doc sections 5.3, 5.6, 6.6 and 6.7.
+"""
 
 import logging
 from collections.abc import Callable, Collection, Sequence
 from contextlib import suppress
 from dataclasses import replace
-from datetime import UTC
+from datetime import UTC, datetime
 from functools import partial
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo
 
 from calcify.model.assignment import UnknownMember, assign, next_assignee
+from calcify.model.changes import TemplateUpdated
 from calcify.model.instances import new_instance
 from calcify.model.ports import Conflict, Definitions, NotFound, TaskReader, TaskWriter
-from calcify.model.schedules import next_due, offset_due
-from calcify.model.tasks import DueDate, ListId, Member, Task, TaskUid, TemplateId
+from calcify.model.schedules import first_due, next_due, offset_due
+from calcify.model.tasks import DueDate, ListId, Member, Task, TaskStatus, TaskUid, TemplateId
 from calcify.model.templates import (
     KEEP,
     Action,
@@ -47,6 +51,11 @@ def _is_open_instance(task: Task, template_id: TemplateId) -> bool:
     return task.is_open and task.template_id == template_id
 
 
+def _copied_fields(template: Template) -> tuple[object, ...]:
+    """What an instance copies from its template, whatever its due date is."""
+    return (template.summary, template.description, template.priority, template.categories, template.alarm)
+
+
 def _updated(task: Task, changes: InstanceChanges, members: Collection[Member]) -> Task:
     """``task`` with as much of ``changes`` as it can take."""
     updated = replace(
@@ -68,11 +77,20 @@ def _updated(task: Task, changes: InstanceChanges, members: Collection[Member]) 
 class TaskActions:
     """``Actions`` that writes tasks."""
 
-    def __init__(self, *, writer: TaskWriter, reader: TaskReader, definitions: Definitions, timezone: ZoneInfo):
+    def __init__(
+        self,
+        *,
+        writer: TaskWriter,
+        reader: TaskReader,
+        definitions: Definitions,
+        timezone: ZoneInfo,
+        now: Callable[[], datetime],
+    ):
         self._follow_ups = FollowUps(writer)
         self._reader = reader
         self._definitions = definitions
         self._timezone = timezone
+        self._now = now
 
     async def writes(self, action: Action, position: int, completion: Completion) -> Sequence[Write]:
         match action:
@@ -91,6 +109,22 @@ class TaskActions:
             )
             for task in self._reader.tasks()
             if task.prev_uid == instance.uid and self._follow_ups.completion_if_untouched(task) is not None
+        )
+
+    def rewrites(self, edit: TemplateUpdated) -> Sequence[Write]:
+        """A write for each instance of the edited template that is open now, if the edit reaches them."""
+        before, after = edit.before, edit.after
+        fields = _copied_fields(before) != _copied_fields(after)
+        schedule = before.schedule != after.schedule
+        if not after.apply_edits_to_open_instances or not (fields or schedule):
+            return ()
+        return tuple(
+            Write(
+                f'the rewrite of task {task.uid!r} after an edit of template {after.id!r}',
+                partial(self._rewrite, task.list_id, task.uid, after.id, fields=fields, schedule=schedule),
+            )
+            for task in self._reader.tasks()
+            if _is_open_instance(task, after.id)
         )
 
     async def _updates(self, action: UpdateAction, completion: Completion) -> Sequence[Write]:
@@ -129,6 +163,31 @@ class TaskActions:
         except NotFound as error:
             # It left the list during the write. A later try looks it up again.
             raise Conflict(str(error)) from error
+
+    async def _rewrite(self, list_id: ListId, uid: TaskUid, template_id: TemplateId, *, fields: bool, schedule: bool):
+        """Give an open instance what an edit changed, as its template is now on each try."""
+        template = await self._definitions.template(template_id)
+        if template is None:
+            raise NotFound(f'there is no template {template_id!r}')
+        # these values may come from an edit made after it was turned off
+        if not template.apply_edits_to_open_instances:
+            return
+
+        def rewritten(task: Task) -> Task:
+            if schedule:
+                task = replace(task, due=self._due_again(task, template))
+            if fields:
+                task = replace(
+                    task,
+                    summary=template.summary,
+                    description=template.description,
+                    priority=template.priority,
+                    categories=template.categories,
+                )
+            # an alarm is relative to the due date, and the codec refuses one without it
+            return replace(task, alarm=None if task.due is None else template.alarm)
+
+        await self._change_instance(list_id, uid, template_id, rewritten)
 
     async def _create(self, action: CreateAction, uid: TaskUid, completion: Completion):
         """Create the follow-up, unless its UID is held. Everything is read again on each try."""
@@ -172,9 +231,20 @@ class TaskActions:
         instance = completion.instance
         match action.due:
             case ScheduleDue():
-                previous_due = instance.due if instance.template_id == template.id else None
-                return next_due(
-                    template.schedule, completed=completion.at, previous_due=previous_due, timezone=self._timezone
-                )
+                return self._next_due(template, instance, completion.at)
             case OffsetDue(offset=offset):
                 return offset_due(offset, completed=completion.at, timezone=self._timezone)
+
+    def _due_again(self, task: Task, template: Template) -> DueDate | None:
+        """When an open instance is due by its template's schedule as it now is."""
+        for previous in self._reader.tasks():
+            completed = previous.completed
+            if previous.uid == task.prev_uid and previous.status == TaskStatus.COMPLETED and completed is not None:
+                return self._next_due(template, previous, completed)
+        today = self._now().astimezone(self._timezone).date()
+        return first_due(template.schedule, today=today, timezone=self._timezone)
+
+    def _next_due(self, template: Template, previous: Task, completed: datetime) -> DueDate | None:
+        """When an instance of ``template`` is due that follows ``previous``."""
+        previous_due = previous.due if previous.template_id == template.id else None
+        return next_due(template.schedule, completed=completed, previous_due=previous_due, timezone=self._timezone)

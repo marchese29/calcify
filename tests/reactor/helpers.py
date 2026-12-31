@@ -353,7 +353,13 @@ class RealActions(FakeActions):
 
 
 def task_actions(world: World, timezone: ZoneInfo = TIMEZONE) -> TaskActions:
-    return TaskActions(writer=world.state, reader=world.state, definitions=world.definitions, timezone=timezone)
+    return TaskActions(
+        writer=world.state,
+        reader=world.state,
+        definitions=world.definitions,
+        timezone=timezone,
+        now=lambda: world.now,
+    )
 
 
 async def real_world(*templates: Template, checkpoint: datetime | None = NOON) -> tuple[World, RefusingStore]:

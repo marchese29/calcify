@@ -71,6 +71,21 @@ def test_a_new_title_leaves_every_other_line_as_it_was(newline: str):
     assert saved == expected.replace('\n', '\r\n')
 
 
+@pytest.mark.parametrize('name', ['renamed', 'due-set', 'completed', 'reopened'])
+def test_a_new_title_leaves_every_other_line_of_a_captured_reminder(name: str):
+    ics = sample(f'reminders-captured-{name}')
+    rewritten = {'SUMMARY': 'New title', 'DTSTAMP': STAMP, 'LAST-MODIFIED': STAMP}
+    expected = [
+        f'{key}:{rewritten[key]}' if (key := line.partition(':')[0]) in rewritten else line for line in ics.split('\n')
+    ]
+    task = replace(read(ics), summary='New title')
+
+    saved = save(ics, task)
+
+    assert read(saved) == task
+    assert lines(saved) == expected
+
+
 def test_missing_timestamps_are_added_and_sequence_is_left_alone():
     saved = change(vtodo('SEQUENCE:7'), summary='New')
 

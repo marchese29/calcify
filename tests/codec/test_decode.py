@@ -66,6 +66,39 @@ def test_a_timed_reminder_is_read_with_its_alarm():
     )
 
 
+LOS_ANGELES = ZoneInfo('America/Los_Angeles')
+# one test task as Reminders (iOS 27.3.1) left it after each action on it
+RENAMED = Task(
+    list_id='home',
+    uid='1798744432439-ypzmuzup1@tsdav-mcp',
+    etag='"etag-1"',
+    summary='calcify phase 0 test edited',
+    description='Test task for the phase 0 Reminders checks. Safe to ignore; it is deleted at the end.',
+    template_id='phase0-template',
+    prev_uid='phase0-previous-task',
+    assignee='phase0-member',
+)
+DUE_SET = replace(
+    RENAMED,
+    start=datetime(2027, 1, 1, 9, tzinfo=LOS_ANGELES),
+    due=datetime(2027, 1, 1, 9, tzinfo=LOS_ANGELES),
+    alarm=alarm_before('PT0S'),
+)
+COMPLETED = replace(DUE_SET, status=TaskStatus.COMPLETED, completed=datetime(2026, 12, 31, 19, 16, 9, tzinfo=UTC))
+
+
+@pytest.mark.parametrize(
+    ('name', 'expected'),
+    [('renamed', RENAMED), ('due-set', DUE_SET), ('completed', COMPLETED), ('reopened', DUE_SET)],
+)
+def test_a_captured_reminder_is_read(name: str, expected: Task):
+    task = read(sample(f'reminders-captured-{name}'))
+
+    assert task == expected
+    for value in (task.start, task.due):
+        assert not isinstance(value, datetime) or value.tzinfo == LOS_ANGELES
+
+
 def test_the_vtodo_without_a_recurrence_id_is_read_and_its_rrule_ignored():
     task = read(sample('reminders-repeating'))
 

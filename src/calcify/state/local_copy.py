@@ -112,6 +112,15 @@ class State:
         self._subscribers: set[Changes[Change]] = set()
         # Held for a whole pass of `sync`, so that only one at a time adds, removes or walks the lists.
         self._pass_lock = asyncio.Lock()
+        self._last_pass_complete = True
+
+    @property
+    def last_pass_complete(self) -> bool:
+        """Whether the last ``sync`` pass to end was complete. True after the load.
+
+        A pass that raised was not complete. A cancelled pass leaves the value as it was.
+        """
+        return self._last_pass_complete
 
     async def sync(self):
         """Look up the task lists, bring every list up to date, and publish what changed.
@@ -123,12 +132,17 @@ class State:
         """
         async with self._pass_lock:
             began = self._now()
-            added, complete = await self._follow_lists()
-            for list_id, record in self._records.items():
-                if list_id not in added:
-                    async with record.lock:
-                        if not await self._sync_list_or_log(list_id):
-                            complete = False
+            try:
+                added, complete = await self._follow_lists()
+                for list_id, record in self._records.items():
+                    if list_id not in added:
+                        async with record.lock:
+                            if not await self._sync_list_or_log(list_id):
+                                complete = False
+            except Exception:
+                self._last_pass_complete = False
+                raise
+            self._last_pass_complete = complete
             self._publish((SyncFinished(began, complete),))
 
     async def create(self, task: Task) -> Task:

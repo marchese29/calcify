@@ -222,7 +222,7 @@ class World:
         self.subscribed = asyncio.Event()
 
     def start(self) -> asyncio.Task[None]:
-        reactor = Reactor(
+        self.reactor = Reactor(
             feed=self,
             templates=self.templates,
             reader=self.state,
@@ -232,7 +232,7 @@ class World:
             now=lambda: self.now,
         )
         self.subscribed.clear()
-        self.running = asyncio.create_task(reactor.run())
+        self.running = asyncio.create_task(self.reactor.run())
         return self.running
 
     async def wait_until_subscribed(self):

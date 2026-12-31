@@ -3,12 +3,13 @@
 import asyncio
 import logging
 from dataclasses import replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, time, timedelta
 
 import pytest
 
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import Conflict, StoreError, UnwritableTask
+from calcify.model.schedules import postponed
 from calcify.model.tasks import Alarm, DueDate, Member, Task, TaskStatus, TemplateId
 from calcify.model.templates import (
     Action,
@@ -206,6 +207,33 @@ def test_a_calendar_schedule_skips_the_previous_due_day_of_its_own_template(crea
         task = await made(create(created), instance, made_from(created, schedule=tuesdays))
 
         assert task.due == expected
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('postponed_to', 'completed', 'expected'),
+    [
+        (date(2027, 1, 27), date(2027, 1, 20), date(2027, 2, 2)),
+        (date(2027, 1, 21), date(2027, 1, 21), date(2027, 1, 26)),
+    ],
+    ids=['past the next point', 'short of the next point'],
+)
+def test_the_next_instance_counts_from_a_postponed_due_date(postponed_to: date, completed: date, expected: date):
+    async def run():
+        tuesdays = CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5))
+        bins = made_from('bins', create('bins'), schedule=tuesdays)
+        world, _ = await real_world(bins)
+        async with started(world):
+            _ = await world.add('bin', 'bins', due=date(2027, 1, 19))
+            _ = await world.state.change(
+                CHORES.id, 'bin', lambda task: postponed(task, postponed_to, TIMEZONE), if_match=None
+            )
+            _ = await world.complete('bin', datetime.combine(completed, time(12), TIMEZONE))
+            await world.settle()
+
+            assert follow_ups(world)['bins'].due == expected
+            assert world.definitions.templates['bins'] == bins
 
     asyncio.run(run())
 

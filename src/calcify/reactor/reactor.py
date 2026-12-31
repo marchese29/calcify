@@ -91,6 +91,11 @@ class Reactor:
         self._handled_until: datetime
         """The checkpoint as last loaded or saved. Set by ``run``."""
 
+    @property
+    def step_waits(self) -> bool:
+        """Whether any step waits to be tried again, of a trigger, an un-completing or a template edit."""
+        return self._steps.any_waits()
+
     async def run(self):
         """Catch up from the checkpoint, then follow the changes until cancelled.
 

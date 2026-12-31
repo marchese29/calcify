@@ -1,4 +1,4 @@
-"""The ``SyncFinished`` that ends a sync pass."""
+"""The ``SyncFinished`` that ends a sync pass, and ``State.last_pass_complete``."""
 
 import asyncio
 from collections.abc import Callable
@@ -141,12 +141,14 @@ def test_a_pass_that_misses_something_is_not_complete(store: WatchedStore, fail:
             await state.sync()
 
             assert await everything(subscription) == [TaskAdded(milk), SyncFinished(START, complete=False)]
+            assert not state.last_pass_complete
 
             store.lookup_failure = None
             store.failures.clear()
             await state.sync()
 
             assert (await everything(subscription))[-1] == SyncFinished(START, complete=True)
+            assert state.last_pass_complete
 
     asyncio.run(run())
 
@@ -159,10 +161,57 @@ def test_a_lookup_that_raises_publishes_none(store: WatchedStore):
             with pytest.raises(RuntimeError, match='a bug'):
                 await state.sync()
             assert await everything(subscription) == []
+            assert not state.last_pass_complete
 
             store.lookup_failure = None
             await state.sync()
             assert await everything(subscription) == [SyncFinished(START, complete=True)]
+            assert state.last_pass_complete
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('before', [True, False], ids=['after the load', 'after an incomplete one'])
+def test_whether_the_last_pass_was_complete_does_not_change_during_one(store: WatchedStore, before: bool):
+    async def run():
+        state = await load_state(store)
+        assert state.last_pass_complete
+        if not before:
+            _fail_the_lookup(store)
+            await state.sync()
+            store.lookup_failure = None
+        else:
+            _fail_a_held_list(store)
+
+        store.hold_lookup()
+        syncing = asyncio.create_task(state.sync())
+        _ = await store.looking.wait()
+        assert state.last_pass_complete == before
+
+        store.release_lookup()
+        await syncing
+        assert state.last_pass_complete != before
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('complete', [True, False], ids=['after a complete pass', 'after an incomplete one'])
+def test_writes_do_not_change_whether_the_last_pass_was_complete(store: WatchedStore, complete: bool):
+    async def run():
+        state = await load_state(store)
+        if not complete:
+            _fail_the_lookup(store)
+            await state.sync()
+
+        created = await state.create(task('a'))
+        _ = store.put(replace(created, summary='Theirs'))
+        # Refused, so the list is synced.
+        with pytest.raises(Conflict):
+            await state.delete(CHORES.id, 'a', if_match=created.etag)
+        changed = await state.change(CHORES.id, 'a', lambda held: replace(held, priority=1), if_match=None)
+        await state.delete(CHORES.id, 'a', if_match=changed.etag)
+
+        assert state.last_pass_complete == complete
 
     asyncio.run(run())
 

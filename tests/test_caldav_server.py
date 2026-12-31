@@ -24,6 +24,7 @@ from tests.support.caldav_client import (
 )
 from tests.support.process import free_port
 from tests.support.radicale import radicale_process, radicale_server
+from tests.support.stand_in import Reply, stand_in
 from tests.support.stalwart import StalwartServer, stalwart_server
 
 
@@ -162,11 +163,50 @@ esac
 
 
 def test_setting_that_stalwart_refuses_names_the_command(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    _stand_in_docker(tmp_path, "#!/bin/sh\necho 'domainId: required' >&2\nexit 1\n")
+    _stand_in_docker(
+        tmp_path,
+        """\
+#!/bin/sh
+case "$1" in
+    inspect) echo true ;;
+    run) echo 'hostname: required' >&2; exit 1 ;;
+esac
+""",
+    )
     monkeypatch.setenv('PATH', str(tmp_path))
-    server = StalwartServer('http://127.0.0.1/dav/cal/', 'container', 'domain', 'password')
 
-    with pytest.raises(CalDavServerError, match='Stalwart refused `create Account/User`:\ndomainId: required'):
+    with stand_in({'/': Reply(200, '')}) as answering:
+        monkeypatch.setattr('tests.support.stalwart.free_port', lambda: answering.server_port)
+        with pytest.raises(CalDavServerError, match='Stalwart refused `update Bootstrap`:\nhostname: required'):
+            with stalwart_server():
+                pass
+
+
+@pytest.mark.parametrize(
+    ('status', 'answer', 'reason'),
+    [
+        (
+            200,
+            '{"methodResponses":[["x:Account/set",{"notCreated":{"new":{"description":"Password is too weak"}}},"0"]]}',
+            'Password is too weak',
+        ),
+        (200, '{"methodResponses":[["error",{"type":"forbidden"},"0"]]}', 'forbidden'),
+        (401, '{"detail":"You have to authenticate first."}', 'authenticate first'),
+    ],
+    ids=['account', 'method', 'credentials'],
+)
+def test_account_that_stalwart_refuses_says_why(status: int, answer: str, reason: str) -> None:
+    with stand_in({'/jmap': Reply(status, answer, 'application/json')}) as api:
+        server = StalwartServer(urljoin(api.url, '/dav/cal/'), 'container', 'domain', 'password')
+
+        with pytest.raises(CalDavServerError, match=rf'refused to create an account \({status}\):\n.*{reason}'):
+            _ = server.add_account()
+
+
+def test_account_from_a_stalwart_that_is_gone_says_so() -> None:
+    server = StalwartServer(f'http://127.0.0.1:{free_port()}/dav/cal/', 'container', 'domain', 'password')
+
+    with pytest.raises(CalDavServerError, match='Stalwart could not be asked for an account'):
         _ = server.add_account()
 
 

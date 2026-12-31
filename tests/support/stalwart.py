@@ -1,4 +1,4 @@
-"""Stalwart, run in Docker and set up with its command line tool."""
+"""Stalwart, run in Docker, set up with its command line tool and given accounts over its management API."""
 
 import json
 import secrets
@@ -6,6 +6,10 @@ import subprocess
 from collections.abc import Generator
 from contextlib import contextmanager
 from dataclasses import dataclass, field
+from urllib.parse import urljoin
+
+import httpx2
+from pydantic import BaseModel, Field, ValidationError
 
 from tests.support.caldav import CalDavAccount, CalDavServerError, wait_until_answering
 from tests.support.process import free_port
@@ -64,6 +68,20 @@ def _admin(container: str, password: str, *args: str) -> str:
     return done.stdout
 
 
+class _Created(BaseModel):
+    new: object
+
+
+class _SetResult(BaseModel):
+    created: _Created
+
+
+class _AccountCreated(BaseModel):
+    """The management API's answer when it has made the account. A refusal, which is also a 200, doesn't parse."""
+
+    method_responses: tuple[tuple[str, _SetResult, str]] = Field(alias='methodResponses')
+
+
 @dataclass(frozen=True)
 class StalwartServer:
     url: str
@@ -74,16 +92,33 @@ class StalwartServer:
     def add_account(self) -> CalDavAccount:
         name = f'user-{secrets.token_hex(4)}'
         password = secrets.token_hex(16)
-        credentials = json.dumps({'0': {'@type': 'Password', 'secret': password}})
-        _ = _admin(
-            self.container,
-            self.admin_password,
-            'create',
-            'Account/User',
-            f'--field=name={name}',
-            f'--field=domainId={self.domain_id}',
-            f'--field=credentials={credentials}',
-        )
+        account = {
+            '@type': 'User',
+            'name': name,
+            'domainId': self.domain_id,
+            'credentials': {'0': {'@type': 'Password', 'secret': password}},
+        }
+        # The request the command line tool sends for `create Account/User`, without starting a container.
+        request = {
+            'using': ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'],
+            'methodCalls': [['x:Account/set', {'create': {'new': account}}, '0']],
+        }
+        try:
+            response = httpx2.post(
+                urljoin(self.url, '/jmap'),
+                auth=('admin', self.admin_password),
+                json=request,
+                timeout=30,
+                trust_env=False,
+            )
+        except httpx2.TransportError as error:
+            raise CalDavServerError(f'Stalwart could not be asked for an account: {error}') from error
+        try:
+            _ = _AccountCreated.model_validate_json(response.content)
+        except ValidationError as error:
+            raise CalDavServerError(
+                f'Stalwart refused to create an account ({response.status_code}):\n{response.text}'
+            ) from error
         return CalDavAccount(self.url, f'{name}@{DOMAIN}', password)
 
 

@@ -1,4 +1,4 @@
-"""A small HTTP server that gives the answers a real CalDAV server won't give on request."""
+"""A small HTTP server that gives the answers a real CalDAV server, or its management API, won't give on request."""
 
 import threading
 from collections.abc import Callable, Generator, Mapping
@@ -125,6 +125,9 @@ class _Handler(BaseHTTPRequestHandler):
         self.send_header('Content-Length', str(len(body)))
         self.end_headers()
         _ = self.wfile.write(body)
+
+    def do_POST(self):
+        self.do_PROPFIND()
 
     def do_REPORT(self):
         self.do_PROPFIND()

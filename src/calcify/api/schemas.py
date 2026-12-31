@@ -160,8 +160,6 @@ class PostponeRequest(Schema):
     """Body of ``POST /lists/{list}/tasks/{uid}/postpone`` (design doc 6.4)."""
 
     due: DueDate
-    shift_schedule: bool = False
-    """Also shift the template's schedule, so later instances move too."""
 
 
 class InstanceCreate(Schema):

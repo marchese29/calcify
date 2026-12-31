@@ -24,6 +24,7 @@ CALDAV = {
     'password': f'"{PASSWORD}"',
     'exclude_lists': '["work", "old"]',
     'poll_interval_seconds': '30',
+    'jmap_url': '"https://mail.example/.well-known/jmap"',
 }
 OIDC = {
     'issuer': '"https://id.example/"',
@@ -81,7 +82,14 @@ def test_a_file_with_every_key(path: Path):
         database=Path('/var/lib/calcify/calcify.db'),
         public_url='https://calcify.example',
         timezone=ZoneInfo('America/Los_Angeles'),
-        caldav=CalDavConfig('https://dav.example/', 'household', PASSWORD, ('work', 'old'), 30),
+        caldav=CalDavConfig(
+            'https://dav.example/',
+            'household',
+            PASSWORD,
+            ('work', 'old'),
+            30,
+            'https://mail.example/.well-known/jmap',
+        ),
         oidc=OidcConfig('https://id.example/', 'calcify', CLIENT_SECRET),
         admin='dana-2',
     )
@@ -90,11 +98,27 @@ def test_a_file_with_every_key(path: Path):
 def test_defaults(path: Path):
     tables = without('caldav.exclude_lists')
     del tables['caldav']['poll_interval_seconds']
+    del tables['caldav']['jmap_url']
     del tables['']['admin']
 
     config = load(path, tables)
 
     assert (config.caldav.exclude_lists, config.caldav.poll_interval_seconds, config.admin) == ((), 45, None)
+    assert config.caldav.jmap_url is None
+
+
+def test_the_poll_is_slow_by_default_with_push(path: Path):
+    assert load(path, without('caldav.poll_interval_seconds')).caldav.poll_interval_seconds == 300
+
+
+def test_an_http_jmap_url(path: Path):
+    config = load(path, changed('caldav.jmap_url', '"http://mail.example:8080/jmap/session"'))
+
+    assert config.caldav.jmap_url == 'http://mail.example:8080/jmap/session'
+
+
+def test_a_poll_interval_without_push_is_used_as_given(path: Path):
+    assert load(path, without('caldav.jmap_url')).caldav.poll_interval_seconds == 30
 
 
 @pytest.mark.parametrize(
@@ -144,6 +168,8 @@ def test_a_poll_interval_of_one_second(path: Path):
         ('caldav.poll_interval_seconds', '"45"'),
         ('caldav.poll_interval_seconds', 'true'),
         ('caldav.password', '12345'),
+        ('caldav.jmap_url', '1'),
+        ('caldav.jmap_url', 'true'),
         ('database', '""'),
         ('caldav.username', '""'),
         ('caldav.password', '""'),
@@ -163,7 +189,7 @@ def test_a_refused_value(path: Path, key: str, value: str):
     assert f'{key}: ' in refusal_of(path, changed(key, value))
 
 
-@pytest.mark.parametrize('key', ['public_url', 'caldav.url', 'oidc.issuer'])
+@pytest.mark.parametrize('key', ['public_url', 'caldav.url', 'caldav.jmap_url', 'oidc.issuer'])
 @pytest.mark.parametrize(
     'url',
     [

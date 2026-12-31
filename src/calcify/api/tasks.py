@@ -131,7 +131,7 @@ async def reopen_task(list_id: ListId, uid: TaskUid, if_match: IfMatch, context:
 
 @router.post('/{uid}/postpone')
 async def postpone_task(list_id: ListId, uid: TaskUid, body: PostponeRequest) -> WriteResult:
-    """Move a task to a new due date, optionally shifting its template's schedule."""
+    """Move a task to a new due date. Its template's schedule is not changed."""
     raise NotImplementedError
 
 

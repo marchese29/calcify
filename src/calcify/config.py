@@ -59,7 +59,19 @@ class _CalDavTable(_Table):
     username: _NonEmpty
     password: _NonEmpty
     exclude_lists: list[str] = []
-    poll_interval_seconds: int = Field(default=45, ge=1)
+    poll_interval_seconds: int | None = Field(default=None, ge=1)
+    jmap_url: _HttpUrl | None = None
+
+    def to_config(self) -> CalDavConfig:
+        return CalDavConfig(
+            url=self.url,
+            username=self.username,
+            password=self.password,
+            exclude_lists=tuple(self.exclude_lists),
+            # With push, polling only catches what was never announced, so it is slow.
+            poll_interval_seconds=self.poll_interval_seconds or (45 if self.jmap_url is None else 300),
+            jmap_url=self.jmap_url,
+        )
 
 
 class _OidcTable(_Table):
@@ -83,13 +95,7 @@ class _ConfigFile(_Table):
             database=Path(self.database),
             public_url=self.public_url,
             timezone=ZoneInfo(self.timezone),
-            caldav=CalDavConfig(
-                url=self.caldav.url,
-                username=self.caldav.username,
-                password=self.caldav.password,
-                exclude_lists=tuple(self.caldav.exclude_lists),
-                poll_interval_seconds=self.caldav.poll_interval_seconds,
-            ),
+            caldav=self.caldav.to_config(),
             oidc=OidcConfig(
                 issuer=self.oidc.issuer,
                 client_id=self.oidc.client_id,

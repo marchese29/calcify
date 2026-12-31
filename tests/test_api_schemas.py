@@ -89,6 +89,13 @@ def test_due_time_without_a_timezone_is_rejected(signed_in: TestClient):
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
+@pytest.mark.parametrize('body', [{'due': '2027-01-02', 'shift_schedule': False}, {'due': None}, {}])
+def test_a_postpone_body_of_the_wrong_shape_is_rejected(signed_in: TestClient, body: dict[str, object]):
+    response = signed_in.post('/lists/home/tasks/abc-123/postpone', json=body)
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+
+
 TEMPLATE_BODIES = [schemas.TemplateCreate, schemas.TemplatePatch, schemas.InstanceChanges]
 
 

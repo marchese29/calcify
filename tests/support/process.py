@@ -37,6 +37,16 @@ def free_port() -> int:
         return sock.getsockname()[1]
 
 
+@contextmanager
+def held_port() -> Generator[int]:
+    """A free port that no one else is given until the block ends. A server can still listen on it by number."""
+    with socket.socket() as sock:
+        # Lets a server that sets this too, as asyncio's do, bind the port as well.
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        sock.bind(('127.0.0.1', 0))
+        yield sock.getsockname()[1]
+
+
 def answers(url: str, running: Callable[[], bool], timeout: float = STARTUP_TIMEOUT_SECONDS) -> bool:
     """Wait for any HTTP answer from `url`. False when none comes in time, or once `running` returns false."""
     deadline = time.monotonic() + timeout

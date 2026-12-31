@@ -10,9 +10,10 @@ from fastapi import APIRouter, Header, status
 
 from calcify.api import schemas
 from calcify.api.context import AttachedContext
+from calcify.api.history import earlier_instances
 from calcify.api.refusals import answering_refusals
 from calcify.api.schemas import ETag, ListId, PostponeRequest, TaskCreate, TaskPatch, TaskUid, WriteResult
-from calcify.api.wire import wire_write_result
+from calcify.api.wire import wire_task, wire_write_result
 from calcify.model.assignment import UnknownMember, assign
 from calcify.model.ports import NotFound, TaskFeed, WrongStatus
 from calcify.model.schedules import postponed
@@ -147,6 +148,7 @@ async def skip_task(list_id: ListId, uid: TaskUid) -> WriteResult:
 
 
 @router.get('/{uid}/history')
-async def task_history(list_id: ListId, uid: TaskUid) -> list[schemas.Task]:
+async def task_history(list_id: ListId, uid: TaskUid, context: AttachedContext) -> list[schemas.Task]:
     """Earlier instances in the task's chain, newest first."""
-    raise NotImplementedError
+    with answering_refusals(takes_if_match=False):
+        return [wire_task(task) for task in earlier_instances(context.reader.tasks(), list_id, uid)]

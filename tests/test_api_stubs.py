@@ -35,7 +35,6 @@ MEMBER = '/members/{member_id}'
 CASES = [
     # Tasks
     Case('POST', f'{TASK}/skip', '/lists/home/tasks/abc-123/skip'),
-    Case('GET', f'{TASK}/history', '/lists/home/tasks/abc-123/history'),
 ]
 
 # Routes that are implemented and so are not stubs.
@@ -55,6 +54,7 @@ IMPLEMENTED = {
     ('POST', f'{TASK}/complete'),
     ('POST', f'{TASK}/reopen'),
     ('POST', f'{TASK}/postpone'),
+    ('GET', f'{TASK}/history'),
     ('POST', '/templates'),
     ('PATCH', TEMPLATE),
     ('DELETE', TEMPLATE),
@@ -94,6 +94,7 @@ def _body(content: dict[str, Any]) -> Any:
     ('method', 'route', 'headers', 'request_body', 'success', 'response_body'),
     [
         ('post', f'{TASK}/reopen', ['if-match'], None, '200', _ref('WriteResult')),
+        ('get', f'{TASK}/history', [], None, '200', {'type': 'array', 'items': _ref('Task')}),
         ('get', '/members', [], None, '200', {'type': 'array', 'items': _ref('Member')}),
         ('patch', MEMBER, [], _ref('MemberPatch'), '200', _ref('Member')),
         ('delete', MEMBER, [], None, '204', None),

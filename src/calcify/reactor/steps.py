@@ -3,13 +3,16 @@
 import logging
 from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 
 from calcify.model.ports import Conflict, NotFound, StoreError, UnwritableTask, WrongStatus
 from calcify.model.tasks import Task, TaskStatus, TaskUid
 
 MAX_TRIES = 10
-"""How many complete sync passes a waiting step may fail at before it is given up."""
+"""How many counted tries a waiting step may fail at before it is given up."""
+COUNT_APART = timedelta(seconds=30)
+"""A failed try counts only if its complete sync pass began at least this long after the last pass that
+counted for that step."""
 
 _log = logging.getLogger(__name__)
 
@@ -51,22 +54,38 @@ class Step:
     completion: Completion | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class _Tries:
+    """The counted tries of a waiting step."""
+
+    count: int = 0
+    last_began: datetime | None = None
+    """When the pass of the last counted try began."""
+
+    def counts(self, began: datetime) -> bool:
+        return self.last_began is None or began - self.last_began >= COUNT_APART
+
+
 class Steps:
     """Runs steps, and keeps the ones that wait."""
 
     def __init__(self, still_completed: Callable[[Completion], bool]):
         self._still_completed = still_completed
-        self._waiting: dict[Step, int] = {}
-        """The complete passes each step has failed at, in the order the steps were first run."""
+        self._waiting: dict[Step, _Tries] = {}
+        """In the order the steps were first run."""
 
     async def run(self, step: Step) -> None:
         error = await _attempt(step)
         if error is not None:
             _log.warning('%s failed and waits to be tried again: %r', step.name, error)
-            self._waiting[step] = 0
+            self._waiting[step] = _Tries()
 
-    async def retry(self, *, complete: bool) -> None:
-        """Try the waiting steps again. Only a ``complete`` sync pass counts towards giving up."""
+    async def retry(self, *, began: datetime, complete: bool) -> None:
+        """Try the waiting steps again. ``began`` is when the sync pass began.
+
+        A failed try counts towards giving up only if the pass is ``complete`` and began at least ``COUNT_APART``
+        after the last pass that counted for that step.
+        """
         for step, tries in list(self._waiting.items()):
             if step.completion is not None and not self._still_completed(step.completion):
                 del self._waiting[step]
@@ -74,13 +93,13 @@ class Steps:
             error = await _attempt(step)
             if error is None:
                 del self._waiting[step]
-            elif complete:
-                tries += 1
-                if tries == MAX_TRIES:
-                    _log.error('gave up on %s after %d tries: %r', step.name, tries, error)
+            elif complete and tries.counts(began):
+                count = tries.count + 1
+                if count == MAX_TRIES:
+                    _log.error('gave up on %s after %d tries: %r', step.name, count, error)
                     del self._waiting[step]
                 else:
-                    self._waiting[step] = tries
+                    self._waiting[step] = _Tries(count, began)
 
     def drop(self, uid: TaskUid) -> None:
         """Forget what waits for a completion of this instance."""

@@ -14,7 +14,9 @@ class CalDavConfig:
     password: str = field(repr=False)
     exclude_lists: tuple[ListId, ...] = ()
     poll_interval_seconds: int = 45
-    """At least 1, so tests can poll quickly. 30 to 60 is the normal range."""
+    """At least 1, so tests can poll quickly. 30 to 60 is the normal range without push, and 300 with it."""
+    jmap_url: str | None = None
+    """The URL of the server's JMAP session resource. ``None`` means no push."""
 
 
 @dataclass(frozen=True, slots=True)

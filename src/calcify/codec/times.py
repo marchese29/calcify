@@ -7,7 +7,7 @@ raw value and ``TZID`` are resolved against the object's own ``VTIMEZONE`` compo
 import re
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
-from datetime import UTC, date, datetime, time, timedelta, tzinfo
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from zoneinfo import ZoneInfo
 
 from icalendar import Timezone, vDate, vDatetime
@@ -138,8 +138,3 @@ def instant(value: object) -> object:
     end of the year 9999 has no UTC form.
     """
     return value - _EPOCH if isinstance(value, datetime) else value
-
-
-def at_midnight(value: DueDate, timezone: ZoneInfo) -> datetime:
-    """``value`` as a time, a day meaning its midnight in ``timezone``."""
-    return value if isinstance(value, datetime) else datetime.combine(value, time(), timezone)

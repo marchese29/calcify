@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 from calcify.model.duration import CalendarDuration
 from calcify.model.pattern import first_point
 from calcify.model.ports import UnwritableTask, WrongStatus
-from calcify.model.tasks import DueDate, Task
+from calcify.model.tasks import DueDate, Task, at_midnight, start_refusal
 from calcify.model.templates import AfterCompletionSchedule, CalendarSchedule, NoSchedule, Schedule
 
 _UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
@@ -76,7 +76,7 @@ def postponed(task: Task, due: DueDate, timezone: ZoneInfo) -> Task:
     if task.due is not None and _is_same_due(task.due, due):
         return task
     try:
-        _ = _in_utc(due, timezone).astimezone(timezone)
+        _ = at_midnight(due, timezone).astimezone(UTC).astimezone(timezone)
     except OverflowError as error:
         raise UnwritableTask(f'a due date outside the years that can be written: {due}') from error
     start = None if task.start is None else _moved_start(task.start, task.due, due, timezone)
@@ -96,10 +96,7 @@ def _moved_start(start: DueDate, old_due: DueDate | None, due: DueDate, timezone
     try:
         days = 0 if old_due is None else (_day(due, timezone) - _day(old_due, timezone)).days
         moved = _days_later(start, days, timezone)
-        # what the codec accepts
-        fits = isinstance(moved, datetime) == isinstance(due, datetime) and _in_utc(moved, timezone) <= _in_utc(
-            due, timezone
-        )
+        fits = start_refusal(moved, due, timezone) is None
     except OverflowError:  # a date left the calendar on the way, the held due date included, so it does not fit
         return due
     return moved if fits else due
@@ -112,12 +109,6 @@ def _days_later(moment: DueDate, days: int, timezone: ZoneInfo) -> DueDate:
     if not isinstance(moment, datetime):
         return moment + timedelta(days=days)
     return CalendarDuration(days=days).after(moment.astimezone(timezone)).astimezone(moment.tzinfo)
-
-
-def _in_utc(moment: DueDate, timezone: ZoneInfo) -> datetime:
-    """``moment`` in UTC, a day meaning its midnight in ``timezone``. Raises ``OverflowError`` if it has no UTC form."""
-    local = moment if isinstance(moment, datetime) else datetime.combine(moment, TimeOfDay(), timezone)
-    return local.astimezone(UTC)
 
 
 def _day(moment: DueDate, timezone: ZoneInfo) -> date:

@@ -14,7 +14,6 @@ from calcify.codec.times import (
     LAST_YEAR,
     ZonedTime,
     as_read,
-    at_midnight,
     covers,
     instant,
     make_vtimezone,
@@ -23,7 +22,7 @@ from calcify.codec.times import (
 )
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import UnwritableTask
-from calcify.model.tasks import DueDate, Task
+from calcify.model.tasks import DueDate, Task, at_midnight, start_refusal
 
 _PRODID = '-//calcify//calcify//EN'
 
@@ -250,7 +249,5 @@ def _check(task: Task, fields: Set[str], timezone: ZoneInfo) -> None:
     if 'priority' in fields and not 0 <= task.priority <= 9:
         raise UnwritableTask(f'priority {task.priority} is not between 0 and 9')
     if fields & {'due', 'start'} and task.due is not None and task.start is not None:
-        if isinstance(task.due, datetime) != isinstance(task.start, datetime):
-            raise UnwritableTask('one of due and start is a day and the other a time')
-        if at_midnight(task.due, timezone).astimezone(UTC) < at_midnight(task.start, timezone).astimezone(UTC):
-            raise UnwritableTask('due is before start')
+        if (refusal := start_refusal(task.start, task.due, timezone)) is not None:
+            raise UnwritableTask(refusal)

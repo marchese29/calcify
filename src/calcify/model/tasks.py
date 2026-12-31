@@ -1,8 +1,9 @@
 """Tasks, task lists and members."""
 
 from dataclasses import dataclass
-from datetime import date, datetime
+from datetime import UTC, date, datetime, time
 from enum import StrEnum
+from zoneinfo import ZoneInfo
 
 from calcify.model.duration import CalendarDuration
 
@@ -33,6 +34,24 @@ type DueDate = date | datetime
 A time another client wrote with no usable timezone is read in the configured ``timezone``.
 Never use this in a wire shape, where it would let the API accept times without a timezone.
 """
+
+
+def at_midnight(value: DueDate, timezone: ZoneInfo) -> datetime:
+    """``value`` as a time, a day meaning its midnight in ``timezone``."""
+    return value if isinstance(value, datetime) else datetime.combine(value, time(), timezone)
+
+
+def start_refusal(start: DueDate, due: DueDate, timezone: ZoneInfo) -> str | None:
+    """Why ``start`` can't stand beside ``due``, or ``None`` if it can.
+
+    ``timezone`` is the household's. Raises ``OverflowError`` for a time with no UTC form.
+    """
+    if isinstance(due, datetime) != isinstance(start, datetime):
+        return 'one of due and start is a day and the other a time'
+    # in UTC, as `<` in one zone can't tell the two passes of a repeated hour apart
+    if at_midnight(due, timezone).astimezone(UTC) < at_midnight(start, timezone).astimezone(UTC):
+        return 'due is before start'
+    return None
 
 
 class TaskStatus(StrEnum):

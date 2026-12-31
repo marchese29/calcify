@@ -13,9 +13,9 @@ from icalendar.parser import Contentline, Parameters
 from icalendar.parser.ical.component import ComponentIcalParser
 from icalendar.prop import VPROPERTY
 
-from calcify.codec.times import at_midnight, in_zoneinfo, read_time
+from calcify.codec.times import in_zoneinfo, read_time
 from calcify.model.duration import CalendarDuration
-from calcify.model.tasks import Alarm, DueDate, ETag, ListId, Task, TaskStatus
+from calcify.model.tasks import Alarm, DueDate, ETag, ListId, Task, TaskStatus, at_midnight
 
 _AS_WRITTEN = {
     'VTODO': ('DUE', 'DTSTART', 'DURATION', 'COMPLETED', 'X-CALCIFY-TEMPLATE', 'X-CALCIFY-PREV', 'X-CALCIFY-ASSIGNEE'),

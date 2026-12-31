@@ -87,6 +87,7 @@ Contract rules in the phase plan (1.1) apply and aren't repeated.
 | A malformed `TRIGGER` | That `VALARM` is not readable (section 6) |
 | A line in a VTODO or `VALARM` that `icalendar` can't split into name and value | Skipped, and kept as written |
 | A `VTIMEZONE` without a `TZID` | Ignored |
+| A malformed value in a `VTIMEZONE` or its `STANDARD` or `DAYLIGHT` parts, such as `TZOFFSETTO:junk` or an empty `LAST-MODIFIED` | The task is read, whether or not a time refers to that `VTIMEZONE`. If the `VTIMEZONE` still gives an offset for a time that refers to it, it is used as usual. If it doesn't, the time resolves as if the object had no `VTIMEZONE` for that `TZID` (steps 1 and 3 below). The lines are kept as written |
 | Several VTODOs with one UID | The one without `RECURRENCE-ID`. If all have one, the first |
 | A single-value property appears twice | The first |
 | No `SUMMARY` | `''` |
@@ -112,8 +113,9 @@ Contract rules in the phase plan (1.1) apply and aren't repeated.
 If a Windows name comes with its own `VTIMEZONE`, either 1 or 2 is acceptable.
 
 **Malformed values** are tolerated by `icalendar`'s own error-tolerant mode
-(`Component.ignore_exceptions`), turned on for VTODO and `VALARM` in calcify's
-parser only, not on the library's classes.
+(`Component.ignore_exceptions`), turned on for VTODO, `VALARM`, `VTIMEZONE`,
+`STANDARD` and `DAYLIGHT` in calcify's parser only, not on the library's
+classes.
 
 `icalendar` caches custom timezones by `TZID` for the whole process. In the
 check, a second object with the same `TZID` but a different `VTIMEZONE` got the
@@ -167,9 +169,11 @@ not depend on what was decoded before; S1 has a criterion for this.
   That happens in the second pass through the hour repeated when daylight
   saving ends, in a named zone as well as the household one.
 - **`VTIMEZONE` range.** One that calcify writes covers 1970 to 2038, widened
-  to take in the years of the task's times in that zone. One already in the
-  object is kept if it puts each time being written at the right instant, and
-  is replaced otherwise.
+  to take in the years of the task's times in that zone, up to 2100. One
+  already in the object is kept if it puts each time being written at the
+  right instant, and is replaced otherwise. Calcify never writes one that
+  covers a year after 2100: a later `due` or `start` is refused (below), since
+  one for the year 9999 is 268 KB and still does not cover the time.
 - **`COMPLETED`** is always written in UTC.
 - **`X-CALCIFY-*` values** are read and written exactly as they are, with no
   escaping.
@@ -189,6 +193,9 @@ not depend on what was decoded before; S1 has a criterion for this.
   - when `due` or `start` changes: one a day and the other a time, or a due
     before the start
   - a `due`, `start` or `completed` with a fraction of a second
+  - when `due` or `start` changes: one in a year after 2100, whether a day or a
+    time. An object another client gave such a date can still be read, and its
+    other fields edited
 - **`create`** writes a `VCALENDAR` with `VERSION`, `PRODID` and one VTODO,
   following the same rules. It always writes `STATUS`.
 

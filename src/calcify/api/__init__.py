@@ -1,4 +1,4 @@
-"""The HTTP API (design doc section 7). Handlers that aren't implemented yet are typed stubs."""
+"""The HTTP API (design doc section 7)."""
 
 from fastapi import APIRouter, Depends
 

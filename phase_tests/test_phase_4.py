@@ -285,7 +285,6 @@ async def _jmap_push(
                 assert took < SLOW_POLL_INTERVAL_SECONDS, f'the last event came {took:.0f} seconds after the start'
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='phase 4 is not built yet')
 def test_postpone_skip_and_history(caldav_server: CalDavAccount, identity_provider: IdentityProvider, tmp_path: Path):
     port = free_port()
     public_url = f'http://127.0.0.1:{port}'

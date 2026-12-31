@@ -14,7 +14,7 @@ from calcify.api.template_catalog import TemplateCatalog
 from calcify.db import Database
 from calcify.model.config import OidcConfig
 from calcify.model.ports import TaskFeed, TaskReader, TaskWriter
-from calcify.model.tasks import MemberId
+from calcify.model.tasks import ListId, MemberId
 
 
 @dataclass(frozen=True, slots=True)
@@ -43,6 +43,11 @@ class Context:
     """Set once calcify has been told to stop, which ends the event streams."""
     clock: Callable[[], float] = time.time
     """The current time in seconds since the epoch."""
+
+
+async def holds_list(feed: TaskFeed, list_id: ListId) -> bool:
+    async with feed.subscribe() as subscription:
+        return any(task_list.id == list_id for task_list in subscription.lists)
 
 
 def attach(app: FastAPI, context: Context):

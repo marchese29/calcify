@@ -1,9 +1,19 @@
-"""New instances of templates, and what an instance copies from its template."""
+"""New instances of templates, when they are due, and what they copy from their template."""
 
+from collections.abc import Collection
 from dataclasses import dataclass, replace
+from datetime import datetime
+from uuid import UUID, uuid5
+from zoneinfo import ZoneInfo
 
-from calcify.model.tasks import Alarm, DueDate, ListId, MemberId, Task, TaskUid
-from calcify.model.templates import Template
+from calcify.model.assignment import next_assignee
+from calcify.model.ports import UnwritableTask
+from calcify.model.schedules import next_due, offset_due
+from calcify.model.tasks import Alarm, DueDate, ListId, Member, MemberId, Task, TaskUid
+from calcify.model.templates import CalendarSchedule, CreateAction, OffsetDue, ScheduleDue, Template
+
+# Neither this nor the name, the skipped task's UID, may change: a repeated skip would make a second next instance.
+_SKIP_NAMESPACE = UUID('1b0216de-2a4e-44e9-bce3-abb0fbd32e2d')
 
 
 @dataclass(frozen=True, slots=True)
@@ -62,3 +72,70 @@ def new_instance(
         assignee=assignee,
     )
     return with_copied(blank, copied(template))
+
+
+def scheduled_due(template: Template, previous: Task, *, at: datetime, timezone: ZoneInfo) -> DueDate | None:
+    """When an instance of ``template`` is due by its schedule, if it follows ``previous`` at ``at``.
+
+    Raises ``OverflowError`` as ``next_due`` does.
+    """
+    previous_due = previous.due if previous.template_id == template.id else None
+    return next_due(template.schedule, completed=at, previous_due=previous_due, timezone=timezone)
+
+
+def instance_after(
+    previous: Task,
+    action: CreateAction,
+    template: Template,
+    members: Collection[Member],
+    *,
+    uid: TaskUid,
+    at: datetime,
+    timezone: ZoneInfo,
+) -> Task:
+    """The instance of ``template``, the one ``action`` creates, that follows ``previous`` at ``at``. Not yet written.
+
+    Raises ``OverflowError`` as ``next_due`` and ``offset_due`` do.
+    """
+    match action.due:
+        case ScheduleDue():
+            due = scheduled_due(template, previous, at=at, timezone=timezone)
+        case OffsetDue(offset=offset):
+            due = offset_due(offset, completed=at, timezone=timezone)
+    return new_instance(
+        template,
+        uid=uid,
+        list_id=template.list_id if action.list_id is None else action.list_id,
+        due=due,
+        assignee=next_assignee(action.assignee, previous.assignee, members),
+        prev_uid=previous.uid,
+    )
+
+
+def next_after_skip(
+    instance: Task, template: Template, members: Collection[Member], *, skipped: datetime, timezone: ZoneInfo
+) -> Task | None:
+    """The instance that follows ``instance``, one of ``template``, when it is skipped at ``skipped``.
+
+    ``None`` if the template does not create itself. Raises ``UnwritableTask`` if the due date is past the last year.
+    """
+    action = next(
+        (
+            action
+            for action in template.on_completed
+            if isinstance(action, CreateAction) and action.template_id == template.id
+        ),
+        None,
+    )
+    if action is None:
+        return None
+    uid = str(uuid5(_SKIP_NAMESPACE, instance.uid))
+    past_the_last_year = f'the instance after task {instance.uid!r} would be due past the year 9999'
+    try:
+        task = instance_after(instance, action, template, members, uid=uid, at=skipped, timezone=timezone)
+    except OverflowError as error:
+        raise UnwritableTask(past_the_last_year) from error
+    # a calendar schedule gives no due date only when it has no point left
+    if task.due is None and isinstance(template.schedule, CalendarSchedule):
+        raise UnwritableTask(past_the_last_year)
+    return task

@@ -3,9 +3,9 @@
 import json
 import secrets
 import subprocess
-from collections.abc import Generator
+from collections.abc import Generator, Mapping
 from contextlib import contextmanager
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from urllib.parse import urljoin
 
 import httpx2
@@ -68,18 +68,56 @@ def _admin(container: str, password: str, *args: str) -> str:
     return done.stdout
 
 
-class _Created(BaseModel):
-    new: object
+class _Created[New](BaseModel):
+    new: New
 
 
-class _SetResult(BaseModel):
-    created: _Created
+class _SetResult[New](BaseModel):
+    created: _Created[New]
 
 
-class _AccountCreated(BaseModel):
-    """The management API's answer when it has made the account. A refusal, which is also a 200, doesn't parse."""
+class _SetAnswer[New](BaseModel):
+    """The management API's answer when it has made the object. A refusal, which is also a 200, doesn't parse."""
 
-    method_responses: tuple[tuple[str, _SetResult, str]] = Field(alias='methodResponses')
+    method_responses: tuple[tuple[str, _SetResult[New], str]] = Field(alias='methodResponses')
+
+
+class _AppPassword(BaseModel):
+    secret: str = Field(repr=False)
+
+
+def _create[New](
+    url: str, auth: tuple[str, str], kind: str, properties: Mapping[str, object], answer: type[_SetAnswer[New]]
+) -> New:
+    """Ask the management API of the server at `url` to make a `kind` with `properties`, and return what it made."""
+    # The request the command line tool sends for `create`, without starting a container.
+    request = {
+        'using': ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'],
+        'methodCalls': [[f'x:{kind}/set', {'create': {'new': properties}}, '0']],
+    }
+    try:
+        response = httpx2.post(urljoin(url, '/jmap'), auth=auth, json=request, timeout=30, trust_env=False)
+    except httpx2.TransportError as error:
+        raise CalDavServerError(f'Stalwart could not be asked for an {kind.lower()}: {error}') from error
+    try:
+        made = answer.model_validate_json(response.content)
+    except ValidationError as error:
+        raise CalDavServerError(
+            f'Stalwart refused to create an {kind.lower()} ({response.status_code}):\n{response.text}'
+        ) from error
+    return made.method_responses[0][1].created.new
+
+
+def app_password(account: CalDavAccount) -> CalDavAccount:
+    """The same Stalwart account, with a new app password in place of its password."""
+    made = _create(
+        account.url,
+        (account.username, account.password),
+        'AppPassword',
+        {'description': 'calcify test'},
+        _SetAnswer[_AppPassword],
+    )
+    return replace(account, password=made.secret)
 
 
 @dataclass(frozen=True)
@@ -98,27 +136,7 @@ class StalwartServer:
             'domainId': self.domain_id,
             'credentials': {'0': {'@type': 'Password', 'secret': password}},
         }
-        # The request the command line tool sends for `create Account/User`, without starting a container.
-        request = {
-            'using': ['urn:ietf:params:jmap:core', 'urn:stalwart:jmap'],
-            'methodCalls': [['x:Account/set', {'create': {'new': account}}, '0']],
-        }
-        try:
-            response = httpx2.post(
-                urljoin(self.url, '/jmap'),
-                auth=('admin', self.admin_password),
-                json=request,
-                timeout=30,
-                trust_env=False,
-            )
-        except httpx2.TransportError as error:
-            raise CalDavServerError(f'Stalwart could not be asked for an account: {error}') from error
-        try:
-            _ = _AccountCreated.model_validate_json(response.content)
-        except ValidationError as error:
-            raise CalDavServerError(
-                f'Stalwart refused to create an account ({response.status_code}):\n{response.text}'
-            ) from error
+        _ = _create(self.url, ('admin', self.admin_password), 'Account', account, _SetAnswer[object])
         return CalDavAccount(self.url, f'{name}@{DOMAIN}', password)
 
 

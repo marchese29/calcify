@@ -44,6 +44,17 @@ Epic `calcify-zul.1`. This file ranks below the
   The code compares with `>=` and keeps the time for each step, and the
   wording without "at least" and "for that step" read as an exact gap shared
   by all steps. (decided by triage, 2026-12-31)
+- In `tests/sources/test_jmap_stream.py`, a redirect of the session resource
+  to a second server and a redirect of the event stream to a second server are
+  two tests, each with its answers and expected paths written out. They guard
+  where the credentials go, and one test that branched on its own parameter
+  hid what each case set up. (decided by triage, 2026-12-31)
+- In `src/calcify/sources/jmap_stream.py`, the `TimeoutError` of the limit on
+  opening is turned into `JmapStreamError` beside the `asyncio.timeout` in
+  `open_jmap_stream`, and the `ValidationError` of the session resource beside
+  `model_validate_json` in `_open`. `_failures` holds only the HTTP and URL
+  errors that opening and reading share, so a message about opening cannot be
+  given for a stream that is already open. (decided by triage, 2026-12-31)
 
 ## Review-pass rules
 

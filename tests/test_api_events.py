@@ -481,7 +481,7 @@ async def start_sign_in(calcify: Calcify, provider: IdentityProvider, person: Pe
 
 async def provider_sign_in(calcify: Calcify, provider: IdentityProvider, person: Person) -> str:
     response = await (await start_sign_in(calcify, provider, person))()
-    assert response.status_code == 302, response.text
+    assert (response.status_code, response.headers.get('location')) == (302, '/'), response.text
     return response.cookies[SESSION_COOKIE]
 
 
@@ -615,7 +615,8 @@ def test_a_join_while_the_snapshot_is_read_is_not_missed(
         joining = asyncio.create_task(finish())
         _ = await asyncio.wait((joining,), timeout=SETTLE_SECONDS)
         release.set()
-        assert (await joining).status_code == 302
+        joined = await joining
+        assert (joined.status_code, joined.headers['location']) == (302, '/')
         await assert_told_once(calcify, await opening)
 
     run(test)
@@ -635,7 +636,8 @@ def test_a_join_in_flight_when_a_stream_opens_is_not_repeated(
         opening = asyncio.create_task(calcify.client.send(request, stream=True))
         _ = await asyncio.wait((opening,), timeout=SETTLE_SECONDS)
         release.set()
-        assert (await joining).status_code == 302
+        joined = await joining
+        assert (joined.status_code, joined.headers['location']) == (302, '/')
         await assert_told_once(calcify, await opening)
 
     run(test)
@@ -656,7 +658,7 @@ def test_a_failed_sign_in_sends_nothing(
             _ = await stream.event()
             response = await finish()
 
-            assert response.status_code == 500
+            assert (response.status_code, response.headers['location']) == (302, '/sign-in-failed.html')
             assert await told_before_the_marker(calcify, stream) == []
 
     run(test)

@@ -123,3 +123,14 @@ def test_the_app_serves_the_front_end_of_the_package(path: str):
     response = TestClient(app).get(path)
 
     assert (response.status_code, response.content) == (200, index.read_bytes())
+
+
+# The link shows it isn't the index page. Neither a script nor a refresh may send the browser on by itself.
+def test_the_app_serves_the_page_for_a_failed_sign_in():
+    response = TestClient(app).get('/sign-in-failed.html')
+
+    assert response.status_code == 200
+    assert response.headers['content-type'].startswith('text/html')
+    assert 'href="/auth/login"' in response.text
+    assert '<script' not in response.text
+    assert 'http-equiv' not in response.text

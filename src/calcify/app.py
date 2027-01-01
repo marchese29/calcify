@@ -3,6 +3,7 @@ import logging
 import os
 import signal
 import threading
+import time
 from collections.abc import AsyncGenerator, Callable, Coroutine, Generator
 from contextlib import asynccontextmanager, closing, contextmanager
 from datetime import UTC, datetime
@@ -15,6 +16,7 @@ from fastapi import FastAPI
 
 from calcify.api import Context, Membership, TemplateCatalog, attach
 from calcify.api import router as api_router
+from calcify.clock import pinned_clock
 from calcify.config import ConfigError, load_config
 from calcify.db import Database, StoredCheckpoint, StoredDefinitions
 from calcify.frontend import serve_front_end
@@ -130,9 +132,18 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
     """Nothing is served until every list has loaded. Any failure up to then ends the process."""
     with _stop_signals() as stopping:
         config = load_config(_config_path())
+        clock = time.time
+        if config.pinned_today is not None:
+            _log.warning('FOR TESTS ONLY: today is pinned to %s', config.pinned_today)
+            clock = pinned_clock(config.pinned_today, config.timezone)
+
+        def now() -> datetime:
+            return datetime.fromtimestamp(clock(), UTC)
+
+        # Sessions stay on the real clock: how long one lasts is not about what day it is.
         with closing(Database(config.database)) as database:
-            async with open_store(config.caldav, config.timezone) as store:
-                state = await _unless_stopped(load_state(store), stopping)
+            async with open_store(config.caldav, config.timezone, now=now) as store:
+                state = await _unless_stopped(load_state(store, now=now), stopping)
                 membership = Membership(database)
                 templates = TemplateCatalog(database)
                 push = push_source(config.caldav)
@@ -152,10 +163,10 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                     config.admin,
                     push=push,
                     stopping=stopping,
+                    clock=clock,
                 )
                 attach(app, context)
                 definitions = StoredDefinitions(database)
-                now = partial(datetime.now, UTC)
                 reactor = Reactor(
                     feed=state,
                     templates=templates,

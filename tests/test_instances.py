@@ -6,7 +6,16 @@ import pytest
 
 from calcify.codec import create, decode
 from calcify.model.duration import CalendarDuration
-from calcify.model.instances import Copied, copied, new_instance, next_after_skip, skip_uid, with_copied
+from calcify.model.instances import (
+    Copied,
+    changed_fields,
+    changes_of,
+    copied,
+    new_instance,
+    next_after_skip,
+    skip_uid,
+    with_copied,
+)
 from calcify.model.ports import UnwritableTask
 from calcify.model.tasks import Alarm, DueDate, Member, Task, TaskStatus
 from calcify.model.templates import (
@@ -84,10 +93,31 @@ def test_every_copied_field_reaches_the_task():
         assert getattr(task, field.name) == getattr(values, field.name), field.name
 
 
-def test_only_the_alarm_is_applied_without_the_fields():
-    task = Task(list_id='kitchen', uid='new', etag='', summary='Recycling', due=date(2027, 1, 5))
+OTHER_VALUES = Copied(summary='Recycling', description=None, priority=1, categories=(), alarm=None)
 
-    assert with_copied(task, copied(TEMPLATE), fields=False) == replace(task, alarm=ALARM)
+
+def test_every_copied_field_can_be_found_changed_and_carried():
+    values = copied(TEMPLATE)
+
+    names = changed_fields(OTHER_VALUES, values)
+    changes = changes_of(values, names)
+
+    # the type checker can't tell that a field of `Copied` is missing from `changed_fields` or `changes_of`
+    for field in fields(Copied):
+        assert field.name in names, field.name
+        assert getattr(changes, field.name) == getattr(values, field.name), field.name
+
+
+@pytest.mark.parametrize('name', [field.name for field in fields(Copied)])
+def test_only_a_field_that_differs_is_changed(name: str):
+    before = copied(TEMPLATE)
+    after = replace(before, **{name: getattr(OTHER_VALUES, name)})
+
+    assert changed_fields(before, after) == {name}
+
+
+def test_the_changes_leave_every_field_not_named():
+    assert changes_of(copied(TEMPLATE), ('priority',)) == InstanceChanges(priority=5)
 
 
 @pytest.mark.parametrize('due', [date(2027, 1, 5), datetime(2027, 1, 5, 19, 30, tzinfo=LA), None])

@@ -15,7 +15,14 @@ from zoneinfo import ZoneInfo
 from calcify.model.assignment import UnknownMember, assign
 from calcify.model.changes import TemplateUpdated
 from calcify.model.first_dates import saved_first_date
-from calcify.model.instances import copied, instance_after, scheduled_occurrence, with_copied
+from calcify.model.instances import (
+    CopiedField,
+    changed_fields,
+    changes_of,
+    copied,
+    instance_after,
+    scheduled_occurrence,
+)
 from calcify.model.kept_etags import KeptETags
 from calcify.model.ports import Conflict, Definitions, FirstDates, NotFound, TaskReader, TaskWriter
 from calcify.model.schedules import due_of, first_occurrence, followed, started
@@ -60,6 +67,15 @@ def _updated(task: Task, changes: InstanceChanges, members: Collection[Member]) 
         with suppress(UnknownMember):
             updated = assign(updated, changes.assignee, members)
     return updated
+
+
+def _with_due(task: Task, due: DueDate | None, template: Template) -> Task:
+    """``task`` due at ``due``, with the alarm that comes or goes with a due date."""
+    # an alarm is relative to the due date, and the codec refuses one without it
+    if due is None:
+        return replace(task, due=None, alarm=None)
+    # a due date that only moves leaves the alarm, also another client's
+    return replace(task, due=due, alarm=template.alarm if task.due is None else task.alarm)
 
 
 class TaskActions:
@@ -108,7 +124,7 @@ class TaskActions:
         The one-time instances come last, so that the others have set the first date of a schedule without one.
         """
         before, after = edit.before, edit.after
-        fields = copied(before) != copied(after)
+        fields = changed_fields(copied(before), copied(after))
         schedule = before.schedule != after.schedule
         if not after.apply_edits_to_open_instances or not (fields or schedule):
             return ()
@@ -175,7 +191,15 @@ class TaskActions:
         held = [task for task in self._reader.tasks() if task.uid == uid]
         return next((task for task in held if task.list_id == list_id), held[0] if held else None)
 
-    async def _rewrite(self, list_id: ListId, uid: TaskUid, template_id: TemplateId, *, fields: bool, schedule: bool):
+    async def _rewrite(
+        self,
+        list_id: ListId,
+        uid: TaskUid,
+        template_id: TemplateId,
+        *,
+        fields: frozenset[CopiedField],
+        schedule: bool,
+    ):
         """Give an open instance what an edit changed, as its template is now on each try."""
         template = await self._template(template_id)
         if schedule and template.apply_edits_to_open_instances:
@@ -189,9 +213,9 @@ class TaskActions:
 
         def rewritten(task: Task) -> Task:
             if schedule:
-                task = replace(task, due=self._due_again(task, template))
-            # the alarm even if no field changed, as the due date may have come or gone
-            return with_copied(task, copied(template), fields=fields)
+                task = _with_due(task, self._due_again(task, template), template)
+            # no members, as these changes leave the assignee
+            return _updated(task, changes_of(copied(template), fields), members=())
 
         await self._change_instance(list_id, uid, template_id, rewritten)
 

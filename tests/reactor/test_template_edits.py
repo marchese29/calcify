@@ -94,43 +94,62 @@ async def add_instance(world: World, uid: str = 'one', **fields: object) -> Task
     return await world.add(uid, 'bins', **values | fields)
 
 
+async def add_their_instance(world: World, **fields: object) -> Task:
+    """An instance that another client changed all of, unless ``fields`` says otherwise."""
+    values: dict[str, object] = {
+        'summary': 'Theirs',
+        'description': 'Theirs',
+        'priority': 9,
+        'categories': ('theirs',),
+        'alarm': THEIR_ALARM,
+        'due': date(2027, 1, 19),
+        'start': date(2027, 1, 18),
+        'assignee': 'a',
+        'prev_uid': 'before',
+    }
+    return await add_instance(world, 'one', **values | fields)
+
+
 @pytest.mark.parametrize(
-    'after',
+    ('after', 'written'),
     [
-        pytest.param(RENAMED, id='title'),
-        pytest.param(replace(BINS, description=None), id='notes'),
-        pytest.param(replace(BINS, priority=5), id='priority'),
-        pytest.param(replace(BINS, categories=('inside',)), id='tags'),
-        pytest.param(replace(BINS, alarm=None), id='alarm'),
+        pytest.param(RENAMED, {'summary': 'New'}, id='title'),
+        pytest.param(replace(BINS, description='Just one'), {'description': 'Just one'}, id='notes'),
+        pytest.param(replace(BINS, priority=5), {'priority': 5}, id='priority'),
+        pytest.param(replace(BINS, categories=('inside',)), {'categories': ('inside',)}, id='tags'),
+        pytest.param(
+            replace(BINS, alarm=Alarm(CalendarDuration(seconds=60))),
+            {'alarm': Alarm(CalendarDuration(seconds=60))},
+            id='alarm',
+        ),
+        pytest.param(replace(RENAMED, priority=5), {'summary': 'New', 'priority': 5}, id='two fields'),
+        pytest.param(replace(BINS, description=None), {'description': None}, id='notes cleared'),
+        pytest.param(replace(BINS, categories=()), {'categories': ()}, id='tags cleared'),
+        pytest.param(replace(BINS, alarm=None), {'alarm': None}, id='alarm cleared'),
     ],
 )
-def test_an_edit_of_one_copied_field_writes_all_of_them(after: Template):
+def test_an_edit_writes_only_the_fields_it_changed(after: Template, written: dict[str, object]):
     async def run():
-        world, _ = await bins_world()
-        before = await add_instance(
-            world,
-            summary='Theirs',
-            description='Theirs',
-            priority=9,
-            categories=('theirs',),
-            alarm=THEIR_ALARM,
-            due=date(2027, 1, 19),
-            start=date(2027, 1, 18),
-            assignee='a',
-            prev_uid='before',
-        )
+        world, store = await bins_world()
+        before = await add_their_instance(world)
 
         await edit(world, BINS, after)
 
-        assert replace(world.held('one'), etag='') == replace(
-            before,
-            etag='',
-            summary=after.summary,
-            description=after.description,
-            priority=after.priority,
-            categories=after.categories,
-            alarm=after.alarm,
-        )
+        assert replace(world.held('one'), etag='') == replace(before, etag='', **written)
+        assert store.updates == ['one']
+
+    asyncio.run(run())
+
+
+def test_an_alarm_edit_gives_an_instance_without_a_due_date_no_alarm():
+    async def run():
+        world, store = await bins_world()
+        _ = await add_instance(world)
+
+        await edit(world, BINS, replace(BINS, alarm=THEIR_ALARM))
+
+        assert world.held('one').alarm is None
+        assert store.updates == []
 
     asyncio.run(run())
 
@@ -366,24 +385,25 @@ def test_an_instance_with_no_predecessor_is_due_from_today():
             (NoSchedule(), IN_THREE_DAYS), SameDay(), None, None, (date(2026, 12, 30), ALARM), id='gains a due date'
         ),
         pytest.param(
-            (IN_THREE_DAYS, NoSchedule()), NoDeadline(), OLD_DUE, ALARM, (None, None), id='loses its due date'
+            (IN_THREE_DAYS, NoSchedule()), NoDeadline(), OLD_DUE, THEIR_ALARM, (None, None), id='loses its due date'
         ),
         pytest.param(
             (IN_THREE_DAYS, NoSchedule()),
             DueWindow(CalendarDuration(days=7)),
             OLD_DUE,
-            ALARM,
-            (date(2027, 1, 6), ALARM),
-            id='due by the rule',
+            THEIR_ALARM,
+            (date(2027, 1, 6), THEIR_ALARM),
+            id='moves a due date',
         ),
         pytest.param(
             (NoSchedule(), IN_THREE_DAYS),
             SameDay(),
-            OLD_DUE,
+            date(2026, 12, 30),
             THEIR_ALARM,
-            (date(2026, 12, 30), ALARM),
-            id='keeps a due date',
+            (date(2026, 12, 30), THEIR_ALARM),
+            id='leaves a due date',
         ),
+        pytest.param((NoSchedule(), IN_THREE_DAYS), NoDeadline(), None, None, (None, None), id='stays undated'),
     ],
 )
 def test_a_schedule_edit_sets_the_alarm_with_the_due_date(
@@ -404,6 +424,28 @@ def test_a_schedule_edit_sets_the_alarm_with_the_due_date(
 
         new_due, new_alarm = expected
         assert replace(world.held('one'), etag='') == replace(before, etag='', due=new_due, alarm=new_alarm)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('alarm', 'due', 'written'),
+    [
+        pytest.param(THEIR_ALARM, OLD_DUE, THEIR_ALARM, id='moves a due date'),
+        pytest.param(None, None, None, id='clears it'),
+    ],
+)
+def test_an_edit_of_the_alarm_and_the_schedule_gives_the_templates_alarm(
+    alarm: Alarm | None, due: DueDate | None, written: Alarm | None
+):
+    async def run():
+        world, _ = await bins_world()
+        _ = await add_instance(world, due=due, alarm=ALARM if due else None)
+        after = replace(BINS, schedule=IN_THREE_DAYS, alarm=alarm, due_rule=SameDay())
+
+        await edit(world, BINS, after)
+
+        assert (world.held('one').due, world.held('one').alarm) == (date(2026, 12, 30), written)
 
     asyncio.run(run())
 
@@ -462,6 +504,11 @@ def test_an_instance_that_has_the_values_is_not_written():
             {'summary': 'Theirs', 'description': 'Theirs', 'priority': 9, 'categories': ('theirs',)},
             id='a schedule edit',
         ),
+        pytest.param(
+            RENAMED,
+            {'description': 'Theirs', 'priority': 9, 'categories': ('theirs',)},
+            id='a title edit, to the other fields',
+        ),
     ],
 )
 @pytest.mark.parametrize('seen', [True, False], ids=['seen', 'refused first'])
@@ -485,7 +532,7 @@ def test_another_clients_change_to_what_is_not_rewritten_survives(
     asyncio.run(run())
 
 
-def test_a_try_writes_the_template_as_it_then_is():
+def test_a_try_writes_the_edits_fields_as_the_template_then_has_them():
     async def run():
         world, _ = await bins_world()
         _ = await add_instance(world)
@@ -494,7 +541,7 @@ def test_a_try_writes_the_template_as_it_then_is():
 
         await call(writes)
 
-        assert (world.held('one').summary, world.held('one').priority) == ('Newer', 5)
+        assert (world.held('one').summary, world.held('one').priority) == ('Newer', BINS.priority)
 
     asyncio.run(run())
 

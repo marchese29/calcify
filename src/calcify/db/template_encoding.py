@@ -179,7 +179,6 @@ class _Template(_Stored):
     due_rule: _DueRule
     assignee: _AssigneeRule
     on_completed: tuple[_Action, ...]
-    apply_edits_to_open_instances: bool
 
 
 def encode_template(template: Template) -> str:
@@ -194,7 +193,6 @@ def encode_template(template: Template) -> str:
         due_rule=_stored_due_rule(template.due_rule),
         assignee=_stored_assignee(template.assignee),
         on_completed=tuple(_stored_action(action) for action in template.on_completed),
-        apply_edits_to_open_instances=template.apply_edits_to_open_instances,
     ).model_dump_json()
 
 
@@ -213,7 +211,6 @@ def decode_template(template_id: TemplateId, text: str) -> Template:
         due_rule=_due_rule(stored.due_rule),
         assignee=_assignee(stored.assignee),
         on_completed=tuple(_action(action) for action in stored.on_completed),
-        apply_edits_to_open_instances=stored.apply_edits_to_open_instances,
     )
 
 

@@ -83,6 +83,15 @@ def test_a_new_shape_requires_all_its_fields(name: str, fields: set[str]):
     assert set(shape['properties']) == set(shape['required']) == fields
 
 
+def test_a_template_patch_must_say_whether_it_reaches_open_instances():
+    schemas = app.openapi()['components']['schemas']
+    patch = schemas['TemplatePatch']
+
+    assert patch['properties']['change_open_instances']['type'] == 'boolean'
+    assert patch['required'] == ['change_open_instances']
+    assert 'TemplateSettings' not in schemas
+
+
 def test_a_snapshot_requires_the_timezone():
     # The event stream's shapes are not in the app's schema.
     assert 'timezone' in Snapshot.model_json_schema()['required']

@@ -32,8 +32,9 @@ are made: on completion, on a skip or by starting it. A chore can be done once
 without starting it again, with `one_time` on the start call: that instance uses
 up no turn, and completing or skipping it runs no actions. Un-completing an
 instance removes the follow-ups nobody has changed, except those made before the
-last restart. An edit of a template reaches its open instances, unless the
-template opts out.
+last restart. Each edit of a template says whether it changes the open
+instances too, with `change_open_instances`; if it does, what the edit changed
+is rewritten on them.
 The server shows the schema at `/api/docs`.
 
 ## Configure

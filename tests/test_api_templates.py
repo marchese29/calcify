@@ -3,6 +3,7 @@
 import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
+from datetime import date
 from typing import Any
 from uuid import UUID
 
@@ -15,11 +16,13 @@ from calcify.api.schemas import TemplatePatch
 from calcify.api.wire import wire_template
 from calcify.app import app
 from calcify.db import Identity
+from calcify.model.tasks import Task
 from calcify.model.templates import CreateAction, FixedAssignee, ScheduleDue, Template
-from calcify.state import load_state
+from calcify.state import State, load_state
 from tests.state.helpers import CHORES, ERRANDS
 from tests.support.api import a_template, every_field_task, session_cookie, sign_in
 from tests.support.event_stream import Event, EventStream, serving
+from tests.support.reactor import reacting
 from tests.support.task_store import InMemoryTaskStore
 
 EMPTY = a_template('empty-dishwasher', 'Empty dishwasher')
@@ -36,7 +39,6 @@ DEFAULTS: dict[str, Any] = {
     'due_rule': {'kind': 'same_day'},
     'assignee': {'kind': 'nobody'},
     'on_completed': [],
-    'settings': {'apply_edits_to_open_instances': True},
 }
 
 EVERY_FIELD: dict[str, Any] = {
@@ -76,8 +78,17 @@ EVERY_FIELD: dict[str, Any] = {
             },
         },
     ],
-    'settings': {'apply_edits_to_open_instances': False},
 }
+
+
+def patch_body(body: dict[str, Any]) -> dict[str, Any]:
+    """``body`` as a PATCH that reaches no instance, unless it says otherwise."""
+    return {'change_open_instances': False} | body
+
+
+def body_of(method: str, body: dict[str, Any]) -> dict[str, Any]:
+    """``body`` as ``method`` takes it."""
+    return patch_body(body) if method == 'PATCH' else body
 
 
 @dataclass
@@ -105,7 +116,7 @@ class Calcify:
 
     async def change(self, template_id: str, body: dict[str, Any]) -> Any:
         """Patches a template, and checks that the database and the stream have what was answered."""
-        response = await self.client.patch(f'/api/templates/{template_id}', json=body)
+        response = await self.client.patch(f'/api/templates/{template_id}', json=patch_body(body))
         assert response.status_code == 200
         changed = response.json()
         assert self.stored(template_id) == changed
@@ -224,7 +235,7 @@ def test_a_refused_weekend_rule_changes_nothing(
     run: Callable[[Test], None], method: str, path: str, schedule: dict[str, Any]
 ):
     async def test(calcify: Calcify):
-        response = await calcify.client.request(method, path, json=MINIMAL | {'schedule': schedule})
+        response = await calcify.client.request(method, path, json=body_of(method, MINIMAL | {'schedule': schedule}))
 
         assert response.status_code == 422
         await calcify.assert_nothing_happened()
@@ -300,7 +311,7 @@ def test_an_interval_in_months_is_patched_in_and_shown_in_the_snapshot(run: Call
 def test_a_refused_duration_changes_nothing(run: Callable[[Test], None], body: dict[str, Any]):
     async def test(calcify: Calcify):
         created = await calcify.client.post('/api/templates', json=MINIMAL | body)
-        patched = await calcify.client.patch(f'/api/templates/{EMPTY.id}', json=body)
+        patched = await calcify.client.patch(f'/api/templates/{EMPTY.id}', json=patch_body(body))
 
         assert (created.status_code, patched.status_code) == (422, 422)
         await calcify.assert_nothing_happened()
@@ -390,7 +401,7 @@ def test_each_due_rule_is_kept_and_replaced(run: Callable[[Test], None], rule: d
 @pytest.mark.parametrize(('method', 'path'), [('POST', '/api/templates'), ('PATCH', f'/api/templates/{EMPTY.id}')])
 def test_a_refused_due_rule_changes_nothing(run: Callable[[Test], None], method: str, path: str, rule: object):
     async def test(calcify: Calcify):
-        response = await calcify.client.request(method, path, json=MINIMAL | {'due_rule': rule})
+        response = await calcify.client.request(method, path, json=body_of(method, MINIMAL | {'due_rule': rule}))
 
         assert response.status_code == 422
         await calcify.assert_nothing_happened()
@@ -437,7 +448,7 @@ REFUSED_BODIES = [
 @pytest.mark.parametrize('body', REFUSED_BODIES)
 def test_a_refused_assignee_changes_nothing(run: Callable[[Test], None], method: str, path: str, body: dict[str, Any]):
     async def test(calcify: Calcify):
-        response = await calcify.client.request(method, path, json=MINIMAL | body)
+        response = await calcify.client.request(method, path, json=body_of(method, MINIMAL | body))
 
         assert response.status_code == 422
         await calcify.assert_nothing_happened()
@@ -551,13 +562,12 @@ CHANGES: dict[str, Any] = {
     'due_rule': {'kind': 'no_deadline'},
     'assignee': {'kind': 'fixed', 'member': 'dan'},
     'on_completed': [{'kind': 'create', 'template_id': EMPTY.id, 'due': {'kind': 'schedule'}, 'list_id': None}],
-    'settings': {'apply_edits_to_open_instances': True},
 }
-"""A value for each field of ``TemplatePatch`` that differs from the one in ``EVERY_FIELD``."""
+"""A value for each template field of ``TemplatePatch`` that differs from the one in ``EVERY_FIELD``."""
 
 
 def test_there_is_a_change_for_every_field_of_a_patch():
-    assert CHANGES.keys() == TemplatePatch.model_fields.keys()
+    assert CHANGES.keys() == TemplatePatch.model_fields.keys() - {'change_open_instances'}
 
 
 @pytest.mark.parametrize('field', CHANGES)
@@ -584,12 +594,112 @@ def test_null_clears_a_field(run: Callable[[Test], None]):
     run(test)
 
 
-@pytest.mark.parametrize('body', [{}, {'settings': {}}], ids=['nothing named', 'empty settings'])
-def test_a_patch_that_names_no_value_changes_nothing(run: Callable[[Test], None], body: dict[str, Any]):
+@pytest.mark.parametrize('change_open_instances', [True, False])
+def test_a_patch_that_names_no_field_of_the_template_changes_nothing(
+    run: Callable[[Test], None], change_open_instances: bool
+):
     async def test(calcify: Calcify):
         created = await calcify.create(EVERY_FIELD)
 
-        assert await calcify.change(created['id'], body) == created
+        changed = await calcify.change(created['id'], {'change_open_instances': change_open_instances})
+
+        assert changed == created
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        pytest.param({}, id='empty'),
+        pytest.param({'summary': 'Renamed'}, id='left out'),
+        pytest.param({'summary': 'Renamed', 'change_open_instances': None}, id='null'),
+    ],
+)
+def test_a_patch_that_does_not_say_what_it_reaches_is_refused(run: Callable[[Test], None], body: dict[str, Any]):
+    async def test(calcify: Calcify):
+        response = await calcify.client.patch(f'/api/templates/{EMPTY.id}', json=body)
+
+        assert response.status_code == 422
+        assert [error['loc'] for error in response.json()['detail']] == [['body', 'change_open_instances']]
+        await calcify.assert_nothing_happened()
+
+    run(test)
+
+
+def held_state(calcify: Calcify) -> State:
+    state = calcify.context.writer
+    assert isinstance(state, State)
+    return state
+
+
+def test_an_edit_for_open_instances_writes_each_of_them_once(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        template_id = (await calcify.create(MINIMAL))['id']
+        state = held_state(calcify)
+        for uid in ('one', 'two'):
+            held = Task(CHORES.id, uid, '', MINIMAL['summary'], due=date(2027, 1, 10), template_id=template_id)
+            _ = await state.create(held)
+            assert (await calcify.stream.event()).name == 'task.upserted'
+        body: dict[str, Any] = {
+            'summary': 'Renamed',
+            'due_rule': {'kind': 'window', 'length': 'P7D'},
+            'assignee': {'kind': 'fixed', 'member': 'dan'},
+            'change_open_instances': True,
+        }
+
+        async with reacting(calcify.context, state) as settled:
+            response = await calcify.client.patch(f'/api/templates/{template_id}', json=body)
+            assert response.status_code == 200
+            events = [await calcify.stream.event() for _ in range(3)]
+            await settled()
+
+        assert [event.data for event in events if event.name == 'template.upserted'] == [response.json()]
+        written = [event.data for event in events if event.name == 'task.upserted']
+        assert sorted((task['uid'], task['summary'], task['due'], task['assignee']) for task in written) == [
+            ('one', 'Renamed', '2027-01-17', 'dan'),
+            ('two', 'Renamed', '2027-01-17', 'dan'),
+        ]
+        await calcify.assert_nothing_happened(calcify.context.database.templates())
+
+    run(test)
+
+
+def test_an_edit_not_for_open_instances_reaches_only_those_made_afterwards(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        template_id = (await calcify.create(MINIMAL))['id']
+        state = held_state(calcify)
+        held = await state.create(Task(CHORES.id, 'held', '', 'Held', due=date(2027, 1, 10), template_id=template_id))
+        assert (await calcify.stream.event()).name == 'task.upserted'
+        body: dict[str, Any] = {
+            'summary': 'Renamed',
+            'description': 'Eco cycle',
+            'priority': 5,
+            'categories': ['chores'],
+            'alarm': {'before_due': 'PT30M'},
+            'list_id': ERRANDS.id,
+            'schedule': {'kind': 'calendar', 'pattern': 'FREQ=MONTHLY;BYMONTHDAY=20', 'starts': '2035-01-01'},
+            'due_rule': {'kind': 'window', 'length': 'P7D'},
+            'assignee': {'kind': 'fixed', 'member': 'dan'},
+            'on_completed': [{'kind': 'create'}],
+        }
+
+        async with reacting(calcify.context, state) as settled:
+            _ = await calcify.change(template_id, body)
+            await settled()
+        response = await calcify.client.post(f'/api/templates/{template_id}/instances', json={})
+        assert response.status_code == 201
+
+        # the next event, so the one that was open had none
+        made = await calcify.stream.event()
+        assert (made.name, made.data['uid']) == ('task.upserted', response.json()['uid'])
+        fields = ('summary', 'description', 'priority', 'categories', 'alarm', 'list_id', 'assignee', 'due')
+        assert {name: made.data[name] for name in fields} == {
+            **{name: body[name] for name in fields[:-2]},
+            'assignee': 'dan',
+            'due': '2035-01-27',
+        }
+        assert next(task for task in state.tasks() if task.uid == 'held') == held
 
     run(test)
 
@@ -642,7 +752,7 @@ def test_every_action_of_a_patched_on_completed_is_checked(run: Callable[[Test],
         stored = calcify.context.database.templates()
         actions = [{'kind': 'create'}, {'kind': 'create', 'template_id': 'deleted'}]
 
-        response = await calcify.client.patch(f'/api/templates/{STALE.id}', json={'on_completed': actions})
+        response = await calcify.client.patch(f'/api/templates/{STALE.id}', json=patch_body({'on_completed': actions}))
 
         assert response.status_code == 422
         assert repr('deleted') in response.json()['detail']
@@ -654,7 +764,7 @@ def test_every_action_of_a_patched_on_completed_is_checked(run: Callable[[Test],
 @pytest.mark.parametrize(('body', 'unknown'), UNKNOWN_IDS)
 def test_a_patch_with_an_unknown_id_is_refused(run: Callable[[Test], None], body: dict[str, Any], unknown: str):
     async def test(calcify: Calcify):
-        response = await calcify.client.patch(f'/api/templates/{EMPTY.id}', json=body)
+        response = await calcify.client.patch(f'/api/templates/{EMPTY.id}', json=patch_body(body))
 
         assert response.status_code == 422
         assert repr(unknown) in response.json()['detail']
@@ -668,7 +778,7 @@ def test_a_patch_with_a_refused_schedule_changes_nothing(
     run: Callable[[Test], None], schedule: dict[str, Any], detail: str
 ):
     async def test(calcify: Calcify):
-        body = {'summary': 'Renamed', 'schedule': schedule}
+        body = patch_body({'summary': 'Renamed', 'schedule': schedule})
 
         response = await calcify.client.patch(f'/api/templates/{EMPTY.id}', json=body)
 
@@ -689,7 +799,7 @@ def test_a_patch_with_a_refused_schedule_changes_nothing(
 )
 def test_the_order_of_refusals(run: Callable[[Test], None], template_id: str, body: dict[str, Any], status: int):
     async def test(calcify: Calcify):
-        response = await calcify.client.patch(f'/api/templates/{template_id}', json=body)
+        response = await calcify.client.patch(f'/api/templates/{template_id}', json=patch_body(body))
 
         assert response.status_code == status
         await calcify.assert_nothing_happened()
@@ -739,7 +849,7 @@ def test_deleting_a_template_leaves_what_names_it(run: Callable[[Test], None]):
     [
         pytest.param('POST', '/api/templates', MINIMAL, id='create'),
         pytest.param('POST', '/api/templates', {'summary': 1, 'colour': 'red'}, id='create, wrong shape'),
-        pytest.param('PATCH', f'/api/templates/{EMPTY.id}', {'summary': 'Renamed'}, id='change'),
+        pytest.param('PATCH', f'/api/templates/{EMPTY.id}', patch_body({'summary': 'Renamed'}), id='change'),
         pytest.param('DELETE', f'/api/templates/{EMPTY.id}', None, id='delete'),
     ],
 )

@@ -257,7 +257,6 @@ async def _phase_3(
                         'list_id': 'home',
                         'schedule': {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY;BYDAY=TU', 'starts': '2035-01-02'},
                         'on_completed': [{'kind': 'create'}],
-                        'settings': {'apply_edits_to_open_instances': False},
                     },
                 )
                 bins1, event = await start_instance(a, streams, 'step 8', bins.id)
@@ -292,13 +291,14 @@ async def _phase_3(
                 )
 
                 # 10. Template edits.
-                rename: dict[str, object] = {'summary': 'Put the bins out'}
+                rename: dict[str, object] = {'summary': 'Put the bins out', 'change_open_instances': False}
                 _, renamed_bins = await save_template(
                     a, streams, 'step 10: Bins out', 'PATCH', f'/api/templates/{bins.id}', 200, rename
                 )
                 changes: dict[str, object] = {
                     'summary': 'Water the plants',
                     'schedule': {'kind': 'after_completion', 'interval': 'P7D'},
+                    'change_open_instances': True,
                 }
                 answer = await call(a, 'PATCH', f'/api/templates/{water.id}', 200, changes)
                 deadline = deadline_in(EVENT_WITHIN_SECONDS)

@@ -32,7 +32,7 @@ from tests.sources.helpers import running as running_source
 from tests.state.helpers import CHORES
 
 JMAP_URL = 'https://mail.example/.well-known/jmap'
-BINS = replace(made_from('bins', create('bins')), apply_edits_to_open_instances=True)
+BINS = made_from('bins', create('bins'))
 SETTLED = 100
 """A time by which a stream that opened at the start has proved healthy."""
 

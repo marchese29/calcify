@@ -628,7 +628,7 @@ def test_a_kept_instance_that_no_completion_made_stays_and_calcifys_writes_move_
             assert world.kept_etags.is_untouched(updated)
 
             other = world.definitions.templates['other']
-            world.edit(replace(other, description='Edited', apply_edits_to_open_instances=True))
+            world.edit(replace(other, description='Edited'))
             await world.settle()
             rewritten = world.held(made.uid)
             assert rewritten.etag != updated.etag

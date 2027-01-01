@@ -64,7 +64,6 @@ BINS = replace(
     categories=('outside',),
     alarm=ALARM,
     due_rule=SameDay(),
-    apply_edits_to_open_instances=True,
 )
 RENAMED = replace(BINS, summary='New')
 UNDATED = replace(BINS, due_rule=NoDeadline())
@@ -75,10 +74,13 @@ async def bins_world(template: Template = BINS) -> tuple[World, RefusingStore]:
     return await real_world(template)
 
 
-async def rewrites(world: World, before: Template, after: Template) -> Sequence[Write]:
+async def rewrites(
+    world: World, before: Template, after: Template, *, change_open_instances: bool = True
+) -> Sequence[Write]:
     """Save ``after``, and ask for the writes of the edit."""
     world.definitions.add(after)
-    return await task_actions(world).rewrites(TemplateUpdated(before, after, world.now), waiting=())
+    edited = TemplateUpdated(before, after, world.now, change_open_instances)
+    return await task_actions(world).rewrites(edited, waiting=())
 
 
 async def call(writes: Sequence[Write]):
@@ -191,38 +193,22 @@ def test_every_open_instance_of_the_template_is_written_once():
     asyncio.run(run())
 
 
-OFF = replace(BINS, apply_edits_to_open_instances=False)
-
-
 @pytest.mark.parametrize(
-    ('before', 'after'),
+    ('after', 'change_open_instances'),
     [
-        pytest.param(BINS, replace(BINS, list_id=ERRANDS.id), id='the list'),
-        pytest.param(BINS, replace(BINS, on_completed=(UpdateAction('bins', RENAME),)), id='the actions'),
-        pytest.param(BINS, OFF, id='the setting turned off'),
-        pytest.param(OFF, BINS, id='the setting turned on'),
-        pytest.param(OFF, replace(OFF, summary='New'), id='the title, with the setting off'),
-        pytest.param(BINS, replace(OFF, schedule=IN_THREE_DAYS), id='the schedule, turning the setting off'),
+        pytest.param(BINS, True, id='nothing'),
+        pytest.param(replace(BINS, list_id=ERRANDS.id), True, id='the list'),
+        pytest.param(replace(BINS, on_completed=(UpdateAction('bins', RENAME),)), True, id='the actions'),
+        pytest.param(RENAMED, False, id='the title, not for open instances'),
+        pytest.param(replace(BINS, schedule=IN_THREE_DAYS), False, id='the schedule, not for open instances'),
     ],
 )
-def test_an_edit_that_reaches_no_instance_gives_no_writes(before: Template, after: Template):
+def test_an_edit_that_reaches_no_instance_gives_no_writes(after: Template, change_open_instances: bool):
     async def run():
         world, _ = await bins_world()
         _ = await add_instance(world, summary='Theirs')
 
-        assert await rewrites(world, before, after) == ()
-
-    asyncio.run(run())
-
-
-def test_an_edit_that_turns_the_setting_on_and_changes_the_title_writes():
-    async def run():
-        world, _ = await bins_world()
-        _ = await add_instance(world)
-
-        await edit(world, OFF, RENAMED)
-
-        assert world.held('one').summary == 'New'
+        assert await rewrites(world, BINS, after, change_open_instances=change_open_instances) == ()
 
     asyncio.run(run())
 
@@ -624,7 +610,8 @@ def test_a_due_rule_edit_that_keeps_every_schedule_date_sets_no_first_date(edits
             after = replace(before, due_rule=rule)
             world.definitions.add(after)
             waiting = [write.rewrite for write in writes if write.rewrite is not None]
-            writes = await actions.rewrites(TemplateUpdated(before, after, world.now), waiting=waiting)
+            edited = TemplateUpdated(before, after, world.now, change_open_instances=True)
+            writes = await actions.rewrites(edited, waiting=waiting)
             before = after
         await call(writes)
 
@@ -754,7 +741,7 @@ def test_a_first_date_saved_since_the_edit_is_the_one_counted_from():
         _ = await add_instance(world)
         world.definitions.add(dated(date(2027, 1, 16)))
 
-        edited = TemplateUpdated(BINS, WITHOUT_A_FIRST_DATE, world.now)
+        edited = TemplateUpdated(BINS, WITHOUT_A_FIRST_DATE, world.now, change_open_instances=True)
         writes = await task_actions(world).rewrites(edited, waiting=())
         await call(writes)
 
@@ -771,7 +758,7 @@ def test_no_first_date_is_saved_for_a_schedule_since_replaced():
         later = replace(BINS, schedule=TUESDAYS)
         world.definitions.add(later)
 
-        edited = TemplateUpdated(BINS, WITHOUT_A_FIRST_DATE, world.now)
+        edited = TemplateUpdated(BINS, WITHOUT_A_FIRST_DATE, world.now, change_open_instances=True)
         writes = await task_actions(world).rewrites(edited, waiting=())
         await call(writes)
 

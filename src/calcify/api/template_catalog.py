@@ -63,10 +63,12 @@ class TemplateCatalog:
             await run_in_threadpool(self._database.add_template, template)
             self._tell(TemplateAdded(template))
 
-    async def change(self, template_id: TemplateId, change: Callable[[Template], Template]) -> Template:
+    async def change(
+        self, template_id: TemplateId, change: Callable[[Template], Template], *, change_open_instances: bool
+    ) -> Template:
         """Stores what ``change`` makes of the template, and returns it. Raises ``NoSuchTemplate``.
 
-        No other change comes between the read and the write.
+        No other change comes between the read and the write. ``change_open_instances`` is told with the edit.
         """
         async with self._lock:
             before = await run_in_threadpool(self._database.template, template_id)
@@ -76,7 +78,7 @@ class TemplateCatalog:
             # before it is stored, so that no instance is made from `after` any earlier
             at = self._now()
             await run_in_threadpool(self._database.replace_template, after)
-            self._tell(TemplateUpdated(before, after, at))
+            self._tell(TemplateUpdated(before, after, at, change_open_instances))
         return after
 
     async def set_first_date(self, template: Template, starts: date) -> Template | None:

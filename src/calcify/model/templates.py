@@ -181,4 +181,3 @@ class Template:
     """Who a new instance goes to."""
     on_completed: tuple[Action, ...]
     """Run in order when an instance is completed."""
-    apply_edits_to_open_instances: bool

@@ -90,6 +90,8 @@ class TemplateUpdated:
     after: Template
     at: datetime
     """When the edit was saved, by the clock that gives a task its ``created``."""
+    change_open_instances: bool
+    """Whether the edit reaches the open instances too, as whoever made it said."""
 
 
 @dataclass(frozen=True, slots=True)

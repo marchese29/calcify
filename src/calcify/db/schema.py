@@ -65,6 +65,8 @@ MIGRATIONS: tuple[Migration, ...] = (
         WHERE json_extract(definition, '$.schedule.kind') = 'calendar'
         """,
     ),
+    # Each edit now says whether it reaches the open instances, so templates keep no setting for it.
+    ("UPDATE templates SET definition = json_remove(definition, '$.apply_edits_to_open_instances')",),
 )
 """Only ever appended to: ``PRAGMA user_version`` counts the steps a database has had."""
 

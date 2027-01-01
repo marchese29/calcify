@@ -55,7 +55,6 @@ TEMPLATE = Template(
     due_rule=SameDay(),
     assignee=NoAssignee(),
     on_completed=(),
-    apply_edits_to_open_instances=True,
 )
 
 

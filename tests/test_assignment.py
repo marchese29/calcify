@@ -141,7 +141,6 @@ ROTATING = Template(
     due_rule=NoDeadline(),
     assignee=RotationAssignee(('dana', 'sam')),
     on_completed=(),
-    apply_edits_to_open_instances=False,
 )
 
 

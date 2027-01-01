@@ -116,7 +116,7 @@ def test_an_edit_is_timed_by_the_clock_that_times_a_new_task():
             context: Context = app.state.context
             async with context.templates.subscribe() as subscription:
                 chore = subscription.templates[0]
-                _ = await context.templates.change(chore.id, lambda held: held)
+                _ = await context.templates.change(chore.id, lambda held: held, change_open_instances=False)
                 change = await anext(subscription.changes)
             created = (await context.writer.create(Task(LIST_ID, 'timed', '', 'timed'))).created
 

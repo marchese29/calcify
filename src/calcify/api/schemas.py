@@ -414,11 +414,6 @@ class UpdateAction(Schema):
 type Action = Annotated[CreateAction | UpdateAction, Field(discriminator='kind')]
 
 
-class TemplateSettings(Schema):
-    apply_edits_to_open_instances: bool = True
-    """When off, edits to the template affect only instances created afterwards (design doc 6.6)."""
-
-
 class TemplateCreate(Schema):
     """Body of ``POST /api/templates``."""
 
@@ -435,19 +430,18 @@ class TemplateCreate(Schema):
     """Who a new instance goes to."""
     on_completed: list[Action] = []
     """Actions run in order when an instance is completed."""
-    settings: TemplateSettings = TemplateSettings()
 
 
 class TemplatePatch(Schema):
-    """Body of ``PATCH /api/templates/{id}``. Only the fields present are changed.
+    """Body of ``PATCH /api/templates/{id}``. Of the template's fields, only those present are changed.
 
     ``null`` clears ``description`` and ``alarm``, makes ``priority`` 0 and ``categories`` empty, and is refused for
     the other fields.
     """
 
     summary: TemplateSummary = Field(default_factory=str)
-    """The default is never read, nor are those of ``list_id``, ``schedule``, ``due_rule``, ``assignee``,
-    ``on_completed`` and ``settings``.
+    """The default is never read, nor are those of ``list_id``, ``schedule``, ``due_rule``, ``assignee``
+    and ``on_completed``.
     """
     description: TemplateText | None = None
     priority: Priority | None = None
@@ -458,7 +452,8 @@ class TemplatePatch(Schema):
     due_rule: DueRule = Field(default_factory=SameDay)
     assignee: AssigneeRule = Field(default_factory=NoAssignee)
     on_completed: list[Action] = Field(default_factory=list)
-    settings: TemplateSettings = Field(default_factory=TemplateSettings)
+    change_open_instances: bool
+    """Whether what this edit changed is rewritten on the open instances too. Part of the edit, and stored nowhere."""
 
 
 class Template(TemplateCreate):

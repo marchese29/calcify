@@ -44,10 +44,10 @@ from tests.reactor.helpers import (
 from tests.state.helpers import CHORES, ERRANDS
 from tests.support.account import TIMEZONE, warnings
 
-BINS = replace(made_from('bins', create('bins')), apply_edits_to_open_instances=True)
+BINS = made_from('bins', create('bins'))
 RENAMED = replace(BINS, summary='New')
 
-OTHER = replace(made_from('other'), apply_edits_to_open_instances=True)
+OTHER = made_from('other')
 RENAMED_OTHER = replace(OTHER, summary='New')
 
 
@@ -96,7 +96,7 @@ def test_an_edit_rewrites_the_open_instances_without_a_sync():
         pytest.param(TemplateDeleted(RENAMED), id='deleted'),
         pytest.param(TemplateStarted(RENAMED), id='given its first date'),
         pytest.param(
-            TemplateUpdated(BINS, replace(RENAMED, apply_edits_to_open_instances=False), NOON), id='the setting off'
+            TemplateUpdated(BINS, RENAMED, NOON, change_open_instances=False), id='an edit not for open instances'
         ),
     ],
 )
@@ -266,7 +266,7 @@ def test_an_edit_that_keeps_failing_is_given_up(caplog: pytest.LogCaptureFixture
     assert error.getMessage().startswith('gave up on the rewrite')
 
 
-DATED = replace(made_from('bins', due_rule=SameDay()), apply_edits_to_open_instances=True)
+DATED = made_from('bins', due_rule=SameDay())
 """``bins``, whose instances are due the day they are for."""
 FRIDAYS = replace(DATED, schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=FR', date(2026, 1, 2)))
 TUESDAYS = replace(DATED, schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2026, 1, 6)))
@@ -389,23 +389,72 @@ def test_the_merged_write_has_all_its_tries():
 
 
 @pytest.mark.parametrize(
-    'second',
+    ('second', 'change_open_instances'),
     [
-        pytest.param(replace(TUESDAYS, apply_edits_to_open_instances=False), id='that reaches no instance'),
-        pytest.param(RENAMED_OTHER, id='of another template'),
+        pytest.param(TUESDAYS, False, id='that reaches no instance'),
+        pytest.param(RENAMED_OTHER, True, id='of another template'),
     ],
 )
-def test_a_waiting_write_is_left_as_it_is_by_an_edit(second: Template):
+def test_a_waiting_write_is_left_as_it_is_by_an_edit(second: Template, change_open_instances: bool):
     async def run():
         async with waiting(FRIDAYS) as (world, store):
             world.definitions.add(OTHER)
-            world.edit(second)
+            world.edit(second, change_open_instances=change_open_instances)
             await world.settle()
 
             store.down.clear()
             await world.sync()
 
             assert written(world) == ('one', None, NEXT_FRIDAY)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('reaching', 'expected'),
+    [
+        pytest.param((True, False), ('New', None, OLD_DUE), id='the first edit reaches it'),
+        pytest.param((False, True), ('one', 'Notes', OLD_DUE), id='the second edit reaches it'),
+    ],
+)
+def test_only_what_an_edit_for_open_instances_changed_arrives(
+    reaching: tuple[bool, bool], expected: tuple[str, str | None, date]
+):
+    async def run():
+        world, _ = await real_world(DATED)
+        async with started(world):
+            _ = await world.add('one', 'bins', due=OLD_DUE)
+
+            for edit, change_open_instances in zip((RETITLED, NOTED), reaching, strict=True):
+                world.edit(edit, change_open_instances=change_open_instances)
+            await world.settle()
+
+            assert written(world) == expected
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('first', 'expected'),
+    [
+        pytest.param(replace(FRIDAYS, summary='New'), ('Later', None, NEXT_FRIDAY), id='of the title and schedule'),
+        pytest.param(FRIDAYS, ('one', None, NEXT_FRIDAY), id='of the schedule'),
+    ],
+)
+def test_a_waiting_write_keeps_its_fields_and_date_through_an_edit_not_for_open_instances(
+    first: Template, expected: tuple[str, str | None, date]
+):
+    async def run():
+        async with waiting(first) as (world, store):
+            later = replace(first, summary='Later', due_rule=DueWindow(CalendarDuration(days=7)))
+            world.edit(later, change_open_instances=False)
+            await world.settle()
+
+            store.down.clear()
+            await world.sync()
+
+            # the title as the template then has it, if the write has the title
+            assert written(world) == expected
 
     asyncio.run(run())
 

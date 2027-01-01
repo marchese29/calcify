@@ -72,7 +72,6 @@ def template(template_id: TemplateId, *actions: str) -> Template:
         due_rule=NoDeadline(),
         assignee=NoAssignee(),
         on_completed=tuple(action(name) for name in actions),
-        apply_edits_to_open_instances=False,
     )
 
 
@@ -289,17 +288,18 @@ class World:
     def held(self, uid: str) -> Task:
         return next(task for task in self.state.tasks() if task.uid == uid)
 
-    def edit(self, after: Template):
+    def edit(self, after: Template, *, change_open_instances: bool = True):
         """Save ``after``, and tell the edit."""
         before = self.definitions.templates[after.id]
         self.definitions.add(after)
-        self.templates.tell(TemplateUpdated(before, after, self.now))
+        self.templates.tell(TemplateUpdated(before, after, self.now, change_open_instances))
 
     async def settle(self):
         """Wait until the reactor has handled every edit and change published so far."""
         uid = f'barrier-{next(_barriers)}'
         barrier = self.definitions.templates[BARRIER]
-        self.templates.tell(TemplateUpdated(barrier, replace(barrier, summary=uid), self.now))
+        renamed = replace(barrier, summary=uid)
+        self.templates.tell(TemplateUpdated(barrier, renamed, self.now, change_open_instances=False))
         async with asyncio.timeout(LIMIT):
             while uid not in self.actions.edit_barriers:
                 self.actions.barrier.clear()

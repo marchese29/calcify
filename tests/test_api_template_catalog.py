@@ -42,13 +42,20 @@ def test_a_subscriber_gets_the_templates_and_each_change_after_them(attached: Co
         feed: TemplateFeed = catalog
         async with feed.subscribe() as subscription:
             await catalog.add(BINS)
-            assert await catalog.change(BINS.id, lambda held: replace(held, summary=renamed.summary)) == renamed
+            for change_open_instances in (True, False):
+                changed = await catalog.change(
+                    BINS.id,
+                    lambda held: replace(held, summary=renamed.summary),
+                    change_open_instances=change_open_instances,
+                )
+                assert changed == renamed
             await catalog.remove(BINS.id)
 
             assert subscription.templates == (water,)
             assert await told_before_the_marker(catalog, subscription.changes) == [
                 TemplateAdded(BINS),
-                TemplateUpdated(before=BINS, after=renamed, at=EDITED),
+                TemplateUpdated(before=BINS, after=renamed, at=EDITED, change_open_instances=True),
+                TemplateUpdated(before=renamed, after=renamed, at=EDITED, change_open_instances=False),
                 TemplateDeleted(renamed),
             ]
         assert catalog.subscriber_count == 0
@@ -66,7 +73,7 @@ def test_an_edit_is_timed_before_it_is_stored(attached: Context):
 
     async def test():
         catalog = TemplateCatalog(attached.database, now=now)
-        _ = await catalog.change(BINS.id, lambda held: replace(held, summary='Bins'))
+        _ = await catalog.change(BINS.id, lambda held: replace(held, summary='Bins'), change_open_instances=True)
 
     asyncio.run(test())
 
@@ -85,9 +92,9 @@ def test_two_changes_to_one_template_at_once_both_survive(attached: Context, mon
     async def test():
         catalog = TemplateCatalog(attached.database)
         reached, release = hold(monkeypatch, attached.database, 'template')
-        first = asyncio.create_task(catalog.change(BINS.id, rename))
+        first = asyncio.create_task(catalog.change(BINS.id, rename, change_open_instances=True))
         await until(reached.is_set)
-        second = asyncio.create_task(catalog.change(BINS.id, raise_priority))
+        second = asyncio.create_task(catalog.change(BINS.id, raise_priority, change_open_instances=True))
         _ = await asyncio.wait((second,), timeout=SETTLE_SECONDS)
         release.set()
         _ = await asyncio.gather(first, second)
@@ -116,7 +123,9 @@ def test_a_change_that_fails_in_the_database_is_not_told(
                         case 'add_template':
                             await catalog.add(a_template('water'))
                         case 'replace_template':
-                            _ = await catalog.change(BINS.id, lambda held: replace(held, summary='Bins'))
+                            _ = await catalog.change(
+                                BINS.id, lambda held: replace(held, summary='Bins'), change_open_instances=True
+                            )
                         case _:
                             await catalog.remove(BINS.id)
 
@@ -137,7 +146,7 @@ def test_a_function_that_raises_changes_nothing(attached: Context):
         catalog = TemplateCatalog(attached.database)
         async with catalog.subscribe() as subscription:
             with pytest.raises(ValueError, match='not that'):
-                _ = await catalog.change(BINS.id, refuse)
+                _ = await catalog.change(BINS.id, refuse, change_open_instances=True)
 
             assert await told_before_the_marker(catalog, subscription.changes) == []
 
@@ -153,7 +162,7 @@ def test_an_unknown_template_can_be_neither_changed_nor_removed(attached: Contex
         catalog = TemplateCatalog(attached.database)
         async with catalog.subscribe() as subscription:
             with pytest.raises(NoSuchTemplate):
-                _ = await catalog.change('water', lambda held: held)
+                _ = await catalog.change('water', lambda held: held, change_open_instances=True)
             with pytest.raises(NoSuchTemplate):
                 await catalog.remove('water')
 

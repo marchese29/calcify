@@ -244,7 +244,6 @@ def _template(*actions: Action, schedule: Schedule | None = None, assignee: Assi
         due_rule=NoDeadline(),
         assignee=NoAssignee() if assignee is None else assignee,
         on_completed=actions,
-        apply_edits_to_open_instances=False,
     )
 
 
@@ -281,6 +280,7 @@ def test_an_empty_snapshot_has_every_key():
                 _template(),
                 _template(schedule=AfterCompletionSchedule(CalendarDuration(days=4))),
                 datetime(2027, 1, 6, tzinfo=UTC_MINUS_5),
+                change_open_instances=True,
             ),
             TemplateUpsertedEvent(wire_template(_template(schedule=AfterCompletionSchedule(CalendarDuration(days=4))))),
         ),
@@ -373,7 +373,6 @@ def test_a_template_event_holds_the_whole_template(
             {'kind': 'create', 'template_id': 'bins', 'due': {'kind': 'schedule'}, 'list_id': None},
             {'kind': 'create', 'template_id': 'wash', 'due': {'kind': 'offset', 'offset': 'PT4H'}, 'list_id': 'yard'},
         ],
-        'settings': {'apply_edits_to_open_instances': False},
     }
 
 

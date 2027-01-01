@@ -257,7 +257,7 @@ async def _me(client: httpx2.AsyncClient) -> tuple[str, str]:
     """The signed-in member's id and name."""
     answer = await call(client, 'GET', '/api/me', 200)
     match parse_json(answer.text):
-        case {'id': str(member_id), 'name': str(name), **others} if not others:
+        case {'id': str(member_id), 'name': str(name), **others} if others.keys() <= {'admin'}:
             return member_id, name
         case body:
             raise AssertionError(f'not a member: {body}')
@@ -359,6 +359,31 @@ async def new_template(client: httpx2.AsyncClient, streams: Streams, wait: str, 
     return template
 
 
+async def make_instance(
+    client: httpx2.AsyncClient,
+    streams: Streams,
+    wait: str,
+    template_id: str,
+    body: dict[str, object],
+    **fields: object,
+) -> tuple[EventTask, Event]:
+    """Start a new chain in `home` from a template with `body`, and give the instance and its event."""
+    answer = await call(client, 'POST', f'/api/templates/{template_id}/instances', 201, body)
+    deadline = deadline_in(EVENT_WITHIN_SECONDS)
+    uid, tag = written(answer, 'home')
+    return await next_upserted(
+        streams,
+        f'{wait}: task.upserted for the started instance',
+        deadline,
+        uid=uid,
+        etag=tag,
+        list_id='home',
+        template_id=template_id,
+        prev_uid=None,
+        **fields,
+    )
+
+
 async def start_instance(
     client: httpx2.AsyncClient,
     streams: Streams,
@@ -368,11 +393,8 @@ async def start_instance(
 ) -> tuple[str, Event]:
     """Start a template whose list is `home`, and give the new instance's UID and its event."""
     body: dict[str, object] = {} if assignee is None else {'assignee': assignee}
-    answer = await call(client, 'POST', f'/api/templates/{template_id}/instances', 201, body)
-    uid, tag = written(answer, 'home')
-    event = await on_both(streams, f'{wait}: task.upserted for the started instance')
-    assert_upserted(event, uid=uid, etag=tag, list_id='home', template_id=template_id, assignee=assignee, prev_uid=None)
-    return uid, event
+    task, event = await make_instance(client, streams, wait, template_id, body, assignee=assignee)
+    return task.uid, event
 
 
 async def complete_task(client: httpx2.AsyncClient, streams: Streams, wait: str, uid: str) -> float:

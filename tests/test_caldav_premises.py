@@ -1,4 +1,4 @@
-"""What the phase tests need the CalDAV server to do. Section 2 of the plans for phases 2, 3 and 4 in docs/plans/."""
+"""What the phase tests need the CalDAV server to do. Section 2 of the plans for phases 2 to 5 in docs/plans/."""
 
 from collections.abc import Callable, Iterator
 from urllib.parse import urljoin, urlsplit
@@ -58,6 +58,26 @@ def test_a_direct_completion_keeps_the_calcify_properties_and_the_alarm(client: 
     lines = object_lines(client, url)
     assert {'STATUS:COMPLETED', *kept, *alarm} <= set(lines), lines
     assert 'COMPLETED' in todo_properties(lines), lines
+
+
+def test_task_states_one_time_marks_and_task_times_are_read_back(client: httpx2.Client) -> None:
+    url = urljoin(make_calendar(client, 'home'), 'chore.ics')
+    kept = [
+        'X-CALCIFY-STATE:blocked',
+        'X-CALCIFY-ONE-TIME:yes',
+        'COMMENT:Waiting for a part\\, due Friday',
+        'CREATED:20260102T030405Z',
+        'LAST-MODIFIED:20260203T040506Z',
+    ]
+    put_object(client, url, vtodo('chore', *kept))
+
+    lines = object_lines(client, url)
+    assert set(kept) <= set(lines), lines
+
+    complete_object(client, url)
+
+    lines = object_lines(client, url)
+    assert {'STATUS:COMPLETED', *kept} <= set(lines), lines
 
 
 def test_a_rewrite_changes_only_the_tasks_own_properties(client: httpx2.Client) -> None:

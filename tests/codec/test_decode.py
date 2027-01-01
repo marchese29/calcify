@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from calcify.codec import NoTask, UnreadableTask
-from calcify.model.tasks import Task, TaskStatus
+from calcify.model.tasks import Task, TaskState, TaskStatus
 from tests.codec.ics import (
     HOUSEHOLD,
     alarm_before,
@@ -52,6 +52,8 @@ def test_every_native_field_and_calcify_property_is_read():
         template_id='water-plants',
         prev_uid='0b1d7e44-aaaa-4c11-8f6a-2d9b5e0c7a90',
         assignee='dan',
+        state=TaskState.BLOCKED,
+        blocked_reason='Waiting for a hose, due Friday',
     )
 
 

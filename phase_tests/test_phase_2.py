@@ -31,7 +31,8 @@ from phase_tests.calcify_client import (
     task_removed,
     written,
 )
-from phase_tests.calcify_server import calcify_command, running_calcify, write_config
+from phase_tests.calcify_server import calcify_command, running_calcify
+from tests.support.calcify_config import write_config
 from tests.support.caldav import CalDavAccount, CalDavServerError
 from tests.support.caldav_client import (
     calendars,

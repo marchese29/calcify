@@ -61,14 +61,20 @@ A rework, a CI fix or any later pass runs only the scoped checks on what it touc
 
 The wireframe boards are in `docs/wireframes/boards/`, each with a picture beside it; `docs/wireframes/README.md` says how to read them.
 
+The style file is `web/STYLE.md`. Every screen is compared with it, and a hard-coded colour or size in a screen or component is a finding.
+
+Browser tests use Playwright, and are in `web/browser-tests/`:
+
+- Command: `npm run test:browser`, or `npm run test:browser -- <tests>` for named files. It needs `uv`, and once `npx playwright install chromium`.
+- Starting the app for them: `npm run serve:browser` builds the app and starts a real calcify server that serves it, with a CalDAV server and the test identity provider. The test command starts the stack itself, and fails if the port is taken. Set `CALCIFY_BROWSER_REUSE=1` to use a stack already started with `npm run serve:browser` on the same port; it keeps the build it started with.
+- Base URL: `http://127.0.0.1:<CALCIFY_BROWSER_PORT>`, default 8100. To run several side by side, such as one per worktree, give each its own `CALCIFY_BROWSER_PORT`.
+
+The browser suite is left to CI as a gate, like the phase tests (`browser.yml`). Run a single browser test file by name only when the change is to that test or you are chasing a failure CI reported in it.
+
 Still to come:
 
-- The style file.
 - How to start the server with seed data.
-- How to start the app for browser tests.
 - How to sign in through the dev server: the server builds the OIDC redirect URI from its `public_url`, not from the address the browser used.
-- The base URL.
-- The browser test command and folder.
 
 ## Commits
 

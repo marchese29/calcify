@@ -40,13 +40,12 @@ of the implementation breakdown, and it runs on the existing phase workflow.
 - Test support on the server: a script that loads seed data, and a way to run
   a server with a fixed "today".
 
-**Front-end phases**, in order:
+**Front-end phases**, in order. Their lanes and epics are in section 8 of the
+[implementation breakdown](2026-12-29-implementation-breakdown.md):
 
-1. Dashboard
-2. Card actions and the task view
-3. One-off task
-4. Chore list and chore page
-5. Creating and editing a chore
+1. Phase 6: Dashboard, run alone
+2. Phase 7: Acting on tasks, and the chore screens
+3. Phase 8: Making and editing
 
 ## 3. Inside one front-end phase
 

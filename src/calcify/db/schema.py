@@ -58,6 +58,13 @@ MIGRATIONS: tuple[Migration, ...] = (
         ))
         """,
     ),
+    # Calendar schedules get a weekend rule. Until now every date was kept.
+    (
+        """
+        UPDATE templates SET definition = json_set(definition, '$.schedule.weekend', 'keep')
+        WHERE json_extract(definition, '$.schedule.kind') = 'calendar'
+        """,
+    ),
 )
 """Only ever appended to: ``PRAGMA user_version`` counts the steps a database has had."""
 

@@ -34,6 +34,7 @@ from calcify.model.templates import (
     ScheduleDue,
     Template,
     UpdateAction,
+    WeekendRule,
 )
 from tests.support.clock import Clock
 
@@ -96,6 +97,8 @@ def _reopened(path: Path, template: Template) -> Template | None:
         FULL,
         BARE,
         replace(BARE, schedule=CalendarSchedule('FREQ=DAILY', date(2026, 1, 6))),
+        replace(BARE, schedule=CalendarSchedule('FREQ=DAILY', date(2026, 1, 6), weekend=WeekendRule.BEFORE)),
+        replace(BARE, schedule=CalendarSchedule('FREQ=DAILY', date(2026, 1, 6), weekend=WeekendRule.AFTER)),
         replace(BARE, schedule=AfterCompletionSchedule(CalendarDuration(4), time(8))),
         replace(BARE, schedule=AfterCompletionSchedule(CalendarDuration(seconds=3600))),
         replace(BARE, schedule=AfterCompletionSchedule(Months(3), time(8))),
@@ -106,6 +109,8 @@ def _reopened(path: Path, template: Template) -> Template | None:
         'every-field',
         'optional-fields-empty',
         'calendar',
+        'calendar-weekend-before',
+        'calendar-weekend-after',
         'after-completion-at-a-time',
         'after-completion',
         'after-completion-in-months',
@@ -163,7 +168,13 @@ def test_a_row_in_the_stored_format_reads_as_its_template(database: Database, pa
         'categories': ['home'],
         'alarm': 'P1DT2H',
         'list_id': 'chores',
-        'schedule': {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY', 'starts': '2026-01-06', 'time': '19:30:00'},
+        'schedule': {
+            'kind': 'calendar',
+            'pattern': 'FREQ=WEEKLY',
+            'starts': '2026-01-06',
+            'time': '19:30:00',
+            'weekend': 'before',
+        },
         'due_rule': {'kind': 'window', 'length': 'P7D'},
         'assignee': {'kind': 'rotation', 'members': ['dan', 'sam']},
         'on_completed': [
@@ -194,7 +205,7 @@ def test_a_row_in_the_stored_format_reads_as_its_template(database: Database, pa
         categories=('home',),
         alarm=Alarm(CalendarDuration(1, 7200)),
         list_id='chores',
-        schedule=CalendarSchedule('FREQ=WEEKLY', date(2026, 1, 6), time(19, 30)),
+        schedule=CalendarSchedule('FREQ=WEEKLY', date(2026, 1, 6), time(19, 30), WeekendRule.BEFORE),
         due_rule=DueWindow(CalendarDuration(7)),
         assignee=RotationAssignee(('dan', 'sam')),
         on_completed=(
@@ -486,41 +497,43 @@ def _ruled_row(schedule: dict[str, object]) -> dict[str, object]:
     return _old_row() | {'schedule': schedule, 'assignee': ROTATING}
 
 
-def _calendar_row(time: str | None) -> dict[str, object]:
+def _calendar_schedule(time: str | None) -> dict[str, object]:
     schedule: dict[str, object] = {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY;BYDAY=TU', 'starts': '2035-01-02'}
-    return _ruled_row(schedule | {'time': time})
+    return schedule | {'time': time}
 
 
-def _after_row(interval: str) -> dict[str, object]:
-    return _ruled_row({'kind': 'after_completion', 'interval': interval, 'time': None})
+def _after_schedule(interval: str) -> dict[str, object]:
+    return {'kind': 'after_completion', 'interval': interval, 'time': None}
 
 
 # Each with the due date of a Start on 2035-01-04, and of the instance after one due on the 9th and done on the 10th,
 # as the release before the due rule gave them.
 OLD_DUE_DATES = [
-    pytest.param(_ruled_row({'kind': 'none'}), 'no_deadline', None, None, id='none'),
-    pytest.param(_calendar_row(None), 'same_day', '2035-01-09', '2035-01-16', id='calendar'),
+    pytest.param({'kind': 'none'}, 'no_deadline', None, None, id='none'),
+    pytest.param(_calendar_schedule(None), 'same_day', '2035-01-09', '2035-01-16', id='calendar'),
     pytest.param(
-        _calendar_row('19:30:00'),
+        _calendar_schedule('19:30:00'),
         'same_day',
         '2035-01-09T19:30:00-08:00',
         '2035-01-16T19:30:00-08:00',
         id='calendar at a time',
     ),
-    pytest.param(_after_row('P4D'), 'same_day', '2035-01-04', '2035-01-14', id='days after completion'),
+    pytest.param(_after_schedule('P4D'), 'same_day', '2035-01-04', '2035-01-14', id='days after completion'),
     pytest.param(
-        _after_row('PT4H'), 'same_day', '2035-01-04', '2035-01-10T16:00:00-08:00', id='hours after completion'
+        _after_schedule('PT4H'), 'same_day', '2035-01-04', '2035-01-10T16:00:00-08:00', id='hours after completion'
     ),
 ]
 
 
-@pytest.mark.parametrize(('old', 'rule', 'first', 'following'), OLD_DUE_DATES)
+@pytest.mark.parametrize(('schedule', 'rule', 'first', 'following'), OLD_DUE_DATES)
 def test_an_old_row_gets_the_due_rule_that_keeps_its_due_dates(
-    path: Path, old: dict[str, object], rule: str, first: str | None, following: str | None
+    path: Path, schedule: dict[str, object], rule: str, first: str | None, following: str | None
 ):
-    migrated = _migrated(path, ('m', old), before=BEFORE_THE_DUE_RULE)
+    migrated = _migrated(path, ('m', _ruled_row(schedule)), before=BEFORE_THE_DUE_RULE)
 
-    assert migrated['m'] == old | {'due_rule': {'kind': rule}}
+    # the weekend rule is a later step's
+    added = {'weekend': 'keep'} if schedule['kind'] == 'calendar' else {}
+    assert migrated['m'] == _ruled_row(schedule | added) | {'due_rule': {'kind': rule}}
     with closing(Database(path)) as database:
         template = database.template('m')
     assert template is not None
@@ -538,10 +551,46 @@ def test_an_old_row_gets_the_due_rule_that_keeps_its_due_dates(
 
 
 def test_a_second_opening_after_the_due_rule_is_added_changes_nothing(path: Path):
-    _insert_old_rows(path, ('m', _calendar_row(None)), before=BEFORE_THE_DUE_RULE)
+    _insert_old_rows(path, ('m', _ruled_row(_calendar_schedule(None))), before=BEFORE_THE_DUE_RULE)
     Database(path).close()
     before = path.read_bytes()
 
     Database(path).close()
 
     assert path.read_bytes() == before
+
+
+# The steps before the one that adds the weekend rule.
+BEFORE_THE_WEEKEND_RULE = MIGRATIONS[:6]
+
+SAME_DAY: dict[str, object] = {'kind': 'same_day'}
+
+
+def test_an_old_calendar_row_keeps_its_weekend_dates(path: Path):
+    schedule: dict[str, object] = {
+        'kind': 'calendar',
+        'pattern': 'FREQ=WEEKLY;BYDAY=SA',
+        'starts': '2035-01-06',
+        'time': '19:30:00',
+    }
+    old = _ruled_row(schedule) | {'due_rule': SAME_DAY}
+
+    migrated = _migrated(path, ('m', old), before=BEFORE_THE_WEEKEND_RULE)
+
+    assert migrated['m'] == old | {'schedule': schedule | {'weekend': 'keep'}}
+    with closing(Database(path)) as database:
+        template = database.template('m')
+    assert template is not None
+    first = first_occurrence(template.schedule, template.due_rule, today=date(2035, 1, 2), timezone=LA)
+    assert due_of(first) == datetime(2035, 1, 6, 19, 30, tzinfo=LA)
+
+
+@pytest.mark.parametrize(
+    'schedule',
+    [{'kind': 'none'}, {'kind': 'after_completion', 'interval': 'P4D', 'time': None}],
+    ids=['none', 'after completion'],
+)
+def test_a_row_of_another_kind_gets_no_weekend_rule(path: Path, schedule: dict[str, object]):
+    old = _ruled_row(schedule) | {'due_rule': SAME_DAY}
+
+    assert _migrated(path, ('m', old), before=BEFORE_THE_WEEKEND_RULE) == {'m': old}

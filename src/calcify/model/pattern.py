@@ -1,10 +1,12 @@
-"""The pattern of a calendar schedule: the value of an RRULE. Only this module knows ``dateutil``."""
+"""The pattern of a calendar schedule: the value of an RRULE, and the weekend rule that moves its points. Only this
+module knows ``dateutil``."""
 
 import re
 from calendar import monthrange
 from collections.abc import Iterator
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from datetime import time as TimeOfDay
+from enum import StrEnum
 from itertools import islice
 
 from dateutil.rrule import rrulestr
@@ -30,6 +32,22 @@ _START_YEARS = range(1900, 2200)
 _YEARS_AHEAD = 19 * 400
 
 
+class WeekendRule(StrEnum):
+    """What becomes of a schedule date on a Saturday or Sunday."""
+
+    KEEP = 'keep'
+    BEFORE = 'before'
+    AFTER = 'after'
+
+    def moved(self, day: date) -> date:
+        """``day``, or the weekday this rule gives instead of a weekend day."""
+        weekday = day.weekday()
+        if weekday < 5 or self is WeekendRule.KEEP:
+            return day
+        # Friday is weekday 4, and the next Monday is 7
+        return day + timedelta(days=(4 if self is WeekendRule.BEFORE else 7) - weekday)
+
+
 def check_pattern(pattern: str, starts: date):
     """Raises ``ValueError`` unless ``pattern``, from ``starts``, repeats."""
     _check_text(pattern)
@@ -40,14 +58,16 @@ def check_pattern(pattern: str, starts: date):
         raise ValueError(f'the pattern does not repeat: {pattern!r}')
 
 
-def first_point(pattern: str, starts: date, day: date, *, inclusive: bool) -> date | None:
+def first_point(pattern: str, starts: date, day: date, *, weekend: WeekendRule, inclusive: bool) -> date | None:
     """The first point of a checked ``pattern`` from ``starts`` that is after ``day``, or on it if ``inclusive``.
+
+    Each point is compared, and given, as the day ``weekend`` moves it to, which can be before ``starts``.
 
     ``None`` if there is none up to the end of the year 9999.
     """
-    points = _points(pattern, starts)
+    days = map(weekend.moved, _points(pattern, starts))
     try:
-        return next((point for point in points if point > day or (inclusive and point == day)), None)
+        return next((moved for moved in days if moved > day or (inclusive and moved == day)), None)
     except ValueError:
         # some patterns raise this at the end of the year 9999, where most just stop
         return None

@@ -28,6 +28,7 @@ from calcify.model.templates import (
     NoSchedule,
     SameDay,
     Schedule,
+    WeekendRule,
 )
 
 LA = ZoneInfo('America/Los_Angeles')
@@ -191,6 +192,87 @@ def dates(occurrence: Occurrence | None) -> tuple[str, str | None]:
     """The schedule date and the due date."""
     assert occurrence is not None
     return occurrence.schedule_date.isoformat(), shown(occurrence.due)
+
+
+def weekly_on_saturday(weekend: WeekendRule) -> CalendarSchedule:
+    return CalendarSchedule('FREQ=WEEKLY;BYDAY=SA', date(2035, 1, 6), weekend=weekend)
+
+
+def every_day(weekend: WeekendRule) -> CalendarSchedule:
+    return CalendarSchedule('FREQ=DAILY', date(2035, 1, 1), weekend=weekend)
+
+
+# 5 January 2035 is a Friday
+@pytest.mark.parametrize(
+    ('schedule', 'finished', 'previous_due', 'expected'),
+    [
+        (weekly_on_saturday(WeekendRule.BEFORE), noon(2035, 1, 5), date(2035, 1, 5), '2035-01-12'),
+        (weekly_on_saturday(WeekendRule.BEFORE), noon(2035, 1, 6), date(2035, 1, 5), '2035-01-12'),
+        (weekly_on_saturday(WeekendRule.AFTER), noon(2035, 1, 6), date(2035, 1, 8), '2035-01-15'),
+        (every_day(WeekendRule.AFTER), noon(2035, 1, 5), date(2035, 1, 5), '2035-01-08'),
+        (every_day(WeekendRule.AFTER), noon(2035, 1, 8), date(2035, 1, 8), '2035-01-09'),
+        (every_day(WeekendRule.BEFORE), noon(2035, 1, 5), date(2035, 1, 5), '2035-01-08'),
+    ],
+    ids=[
+        'before, done on the friday',
+        'before, done on the saturday',
+        'after, done early on the saturday',
+        'daily after, done on friday',
+        'daily after, done on monday',
+        'daily before, done on friday',
+    ],
+)
+def test_the_next_point_is_compared_as_the_weekend_rule_moves_it(
+    schedule: CalendarSchedule, finished: datetime, previous_due: date, expected: str
+):
+    following = next_occurrence(schedule, SameDay(), finished=finished, previous_due=previous_due, timezone=LA)
+
+    assert dates(following) == (expected, expected)
+
+
+@pytest.mark.parametrize(
+    ('schedule', 'today', 'expected'),
+    [
+        (weekly_on_saturday(WeekendRule.AFTER), date(2035, 1, 8), '2035-01-08'),
+        (
+            CalendarSchedule('FREQ=WEEKLY;BYDAY=SA', date(2035, 1, 13), weekend=WeekendRule.AFTER),
+            date(2035, 1, 8),
+            '2035-01-15',
+        ),
+        (
+            CalendarSchedule('FREQ=MONTHLY;BYMONTHDAY=1', date(2035, 9, 1), weekend=WeekendRule.BEFORE),
+            date(2035, 8, 15),
+            '2035-08-31',
+        ),
+    ],
+    ids=[
+        'a saturday moved to the day it is started',
+        'a saturday whose first date is after the day it is started',
+        'a day before the first date',
+    ],
+)
+def test_the_first_occurrence_is_on_the_moved_day(schedule: CalendarSchedule, today: date, expected: str):
+    first = first_occurrence(schedule, SameDay(), today=today, timezone=LA)
+
+    assert dates(first) == (expected, expected)
+
+
+def test_the_window_and_the_time_follow_the_moved_day():
+    schedule = CalendarSchedule('FREQ=WEEKLY;BYDAY=SA', date(2035, 1, 6), time(9), WeekendRule.BEFORE)
+
+    first = first_occurrence(schedule, A_WEEK, today=date(2035, 1, 2), timezone=LA)
+    on_a_weekend = first_occurrence(schedule, DueWindow(CalendarDuration(days=1)), today=date(2035, 1, 2), timezone=LA)
+
+    assert dates(first) == ('2035-01-05', '2035-01-12T09:00:00-08:00')
+    assert dates(on_a_weekend) == ('2035-01-05', '2035-01-06T09:00:00-08:00')
+
+
+def test_a_one_time_instance_made_on_a_weekend_is_not_moved():
+    occurrence = one_time_occurrence(
+        weekly_on_saturday(WeekendRule.BEFORE), SameDay(), today=date(2035, 1, 6), timezone=LA
+    )
+
+    assert dates(occurrence) == ('2035-01-06', '2035-01-06')
 
 
 def test_the_first_occurrence_is_due_the_window_after_its_schedule_date():

@@ -8,18 +8,22 @@ from zoneinfo import ZoneInfo
 
 import pytest
 
+from calcify.model.assignment import assignee_in_turn
 from calcify.model.changes import TaskAdded, TaskUpdated, TemplateUpdated
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import NotFound
 from calcify.model.tasks import Alarm, DueDate, Task, TaskStatus
 from calcify.model.templates import (
     AfterCompletionSchedule,
+    AssigneeRule,
     CalendarSchedule,
     DueRule,
     DueWindow,
     FixedAssignee,
+    NoAssignee,
     NoDeadline,
     NoSchedule,
+    RotationAssignee,
     SameDay,
     Schedule,
     Template,
@@ -28,6 +32,7 @@ from calcify.model.templates import (
 from calcify.reactor import Write
 from tests.reactor.helpers import (
     A_DAY_LATER,
+    HOUSEHOLD,
     NOON,
     RENAME,
     RefusingStore,
@@ -193,7 +198,6 @@ OFF = replace(BINS, apply_edits_to_open_instances=False)
     ('before', 'after'),
     [
         pytest.param(BINS, replace(BINS, list_id=ERRANDS.id), id='the list'),
-        pytest.param(BINS, replace(BINS, assignee=FixedAssignee('a')), id='the assignee rule'),
         pytest.param(BINS, replace(BINS, on_completed=(UpdateAction('bins', RENAME),)), id='the actions'),
         pytest.param(BINS, OFF, id='the setting turned off'),
         pytest.param(OFF, BINS, id='the setting turned on'),
@@ -1160,3 +1164,99 @@ def test_a_window_past_the_year_9999_leaves_the_due_date(caplog: pytest.LogCaptu
 
     asyncio.run(run())
     assert warnings(caplog) == ["no new due date can be worked out for task 'one' of template 'bins'"]
+
+
+ROTATING = replace(BINS, assignee=RotationAssignee(('a', 'b', 'c')))
+
+
+@pytest.mark.parametrize(
+    ('rule', 'expected'),
+    [pytest.param(FixedAssignee('b'), 'b', id='a fixed member'), pytest.param(NoAssignee(), None, id='nobody')],
+)
+def test_a_new_rule_without_turns_reaches_every_open_instance(rule: AssigneeRule, expected: str | None):
+    async def run():
+        world, _ = await bins_world(ROTATING)
+        _ = await add_instance(world, 'claimed', assignee='c')
+        _ = await add_instance(world, 'unassigned')
+        _ = await add_instance(world, 'once', assignee='a', one_time=True)
+
+        await edit(world, ROTATING, replace(ROTATING, assignee=rule))
+
+        held = [world.held(uid).assignee for uid in ('claimed', 'unassigned', 'once')]
+        assert held == [expected, expected, expected]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    'after',
+    [
+        pytest.param(replace(ROTATING, summary='New'), id='a title edit'),
+        pytest.param(replace(ROTATING, schedule=IN_THREE_DAYS), id='a schedule edit'),
+    ],
+)
+def test_an_edit_that_leaves_the_rule_leaves_every_assignee(after: Template):
+    async def run():
+        world, _ = await bins_world(ROTATING)
+        _ = await add_instance(world, 'claimed', assignee='c')
+        _ = await add_instance(world, 'once', one_time=True)
+
+        await edit(world, ROTATING, after)
+
+        assert (world.held('claimed').assignee, world.held('once').assignee) == ('c', None)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('added', [('older', 'newer'), ('newer', 'older')], ids=['the older first', 'the newer first'])
+@pytest.mark.parametrize('dated_by', ['created', 'prev_uid'])
+def test_a_new_rotation_deals_the_open_instances_oldest_first(dated_by: str, added: tuple[str, str]):
+    async def run():
+        world, store = await bins_world()
+        _ = await world.state.create(predecessor(template_id='bins', assignee='a'))
+        # `older` is the greater UID, so the UIDs alone give the wrong order
+        for uid in added:
+            if dated_by == 'created':
+                created = datetime(2027, 1, {'older': 2, 'newer': 3}[uid], tzinfo=UTC)
+                await add_made_instance(world, store, created, uid, assignee='c')
+            else:
+                _ = await add_instance(world, uid, assignee='c', prev_uid={'older': 'before', 'newer': 'older'}[uid])
+
+        await edit(world, BINS, ROTATING)
+
+        assert (world.held('older').assignee, world.held('newer').assignee) == ('b', 'c')
+        assert assignee_in_turn(ROTATING, world.state.tasks(), HOUSEHOLD, just_finished=None) == 'a'
+
+    asyncio.run(run())
+
+
+def test_one_time_instances_get_the_same_turn_and_use_none_up():
+    async def run():
+        world, _ = await bins_world()
+        _ = await world.state.create(predecessor(template_id='bins', assignee='a'))
+        _ = await add_instance(world, 'once', one_time=True)
+        # `older` is the greater UID, so the UIDs alone give the wrong order
+        _ = await add_instance(world, 'older', prev_uid='before')
+        _ = await add_instance(world, 'newer', prev_uid='older')
+        _ = await add_instance(world, 'again', one_time=True)
+
+        await edit(world, BINS, ROTATING)
+
+        held = [world.held(uid).assignee for uid in ('older', 'newer', 'once', 'again')]
+        assert held == ['b', 'c', 'a', 'a']
+
+    asyncio.run(run())
+
+
+def test_an_edit_of_the_rule_and_the_window_is_one_write():
+    async def run():
+        world, store = await bins_world(TENTH)
+        world.now = in_2035(12)
+        await add_made_instance(world, store, in_2035(2), due=date(2035, 1, 10))
+
+        await edit(world, TENTH, windowed(7, replace(TENTH, assignee=FixedAssignee('b'))))
+
+        assert (world.held('one').assignee, world.held('one').due) == ('b', date(2035, 1, 17))
+        assert store.updates == ['one']
+
+    asyncio.run(run())

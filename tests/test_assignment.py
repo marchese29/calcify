@@ -4,7 +4,7 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from calcify.model.assignment import UnknownMember, assign, assignee_in_turn, next_assignee
+from calcify.model.assignment import UnknownMember, assign, assignee_in_turn, dealt_assignee, next_assignee
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import Alarm, Member, Task, TaskStatus
 from calcify.model.templates import (
@@ -160,3 +160,69 @@ def test_the_turn_counts_from_the_newest_instance(holders: tuple[str, ...], expe
     )
 
     assert assignee_in_turn(ROTATING, tasks, MEMBERS, just_finished=None) == expected
+
+
+def bins(
+    day: int, assignee: str | None = None, *, status: TaskStatus = TaskStatus.NEEDS_ACTION, one_time: bool = False
+) -> Task:
+    """An instance of ``bins`` made on that day of January, with it as its UID."""
+    return replace(
+        UNASSIGNED,
+        uid=str(day),
+        template_id='bins',
+        assignee=assignee,
+        status=status,
+        one_time=one_time,
+        created=datetime(2027, 1, day, tzinfo=UTC),
+    )
+
+
+DONE = TaskStatus.COMPLETED
+SKIPPED = TaskStatus.CANCELLED
+REVERSED = replace(ROTATING, assignee=RotationAssignee(('sam', 'dana')))
+
+
+@pytest.mark.parametrize(
+    ('template', 'others', 'instance', 'expected'),
+    [
+        pytest.param(ROTATING, (bins(1, 'dana', status=DONE),), bins(2), 'sam', id='after the finished one'),
+        pytest.param(REVERSED, (bins(1, 'dana', status=DONE),), bins(2), 'sam', id='the rotation turned round'),
+        pytest.param(ROTATING, (), bins(2, 'sam'), 'dana', id='none finished'),
+        pytest.param(REVERSED, (), bins(2, 'dana'), 'sam', id='none finished, the rotation turned round'),
+        pytest.param(
+            ROTATING,
+            (bins(1, 'sam', status=DONE), bins(2, 'dana', status=SKIPPED)),
+            bins(3),
+            'sam',
+            id='after the newest finished, a skipped one',
+        ),
+        pytest.param(ROTATING, (bins(2, 'dana'),), bins(3, 'dana'), 'sam', id='after what the older open one is dealt'),
+        pytest.param(
+            ROTATING, (bins(2, 'sam'),), bins(3, one_time=True), 'sam', id='one-time, after what the open one is dealt'
+        ),
+        pytest.param(
+            ROTATING,
+            (bins(1), bins(2, 'sam', status=DONE)),
+            bins(3, one_time=True),
+            'dana',
+            id='one-time, after a finished one newer than the open one',
+        ),
+        pytest.param(ROTATING, (), bins(3, one_time=True), 'dana', id='one-time alone'),
+    ],
+)
+def test_who_an_open_instance_is_dealt(template: Template, others: tuple[Task, ...], instance: Task, expected: str):
+    assert dealt_assignee(template, instance, (*others, instance), MEMBERS) == expected
+
+
+@pytest.mark.parametrize(
+    ('rule', 'expected'),
+    [
+        pytest.param(RotationAssignee(('dana', 'sam')), 'sam', id='skipped in a rotation'),
+        pytest.param(FixedAssignee('dana'), None, id='a fixed one is nobody'),
+    ],
+)
+def test_a_removed_member_is_dealt_nothing(rule: AssigneeRule, expected: str | None):
+    template = replace(ROTATING, assignee=rule)
+    instance = bins(2, 'dana')
+
+    assert dealt_assignee(template, instance, (instance,), (SAM,)) == expected

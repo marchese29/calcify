@@ -13,7 +13,7 @@ def newest_instance(tasks: Collection[Task], template_id: TemplateId, *, just_fi
     then the greatest UID and list id.
     """
     instances = [task for task in tasks if task.template_id == template_id and not task.one_time]
-    return None if not instances else _newest(instances, tasks, just_finished=just_finished)
+    return None if not instances else newest_of(instances, tasks, just_finished=just_finished)
 
 
 def oldest_first(instances: Collection[Task], tasks: Collection[Task]) -> list[Task]:
@@ -24,13 +24,17 @@ def oldest_first(instances: Collection[Task], tasks: Collection[Task]) -> list[T
     left = list(instances)
     newest_first: list[Task] = []
     while left:
-        newest = _newest(left, tasks, just_finished=None)
+        newest = newest_of(left, tasks, just_finished=None)
         left.remove(newest)
         newest_first.append(newest)
     return newest_first[::-1]
 
 
-def _newest(instances: Collection[Task], tasks: Collection[Task], *, just_finished: Task | None) -> Task:
+def newest_of(instances: Collection[Task], tasks: Collection[Task], *, just_finished: Task | None) -> Task:
+    """The newest of ``instances``, of one template and held in ``tasks``, as ``newest_instance`` has it.
+
+    ``instances`` must not be empty.
+    """
     latest = max(age_rank(task.created) for task in instances)
     tied = [task for task in instances if age_rank(task.created) == latest]
     followed = _followed(tied, tasks)

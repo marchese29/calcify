@@ -17,8 +17,10 @@ from calcify.model.templates import (
     AfterCompletionSchedule,
     CalendarSchedule,
     DueWindow,
+    FixedAssignee,
     InstanceChanges,
     NoDeadline,
+    RotationAssignee,
     SameDay,
     Template,
     UpdateAction,
@@ -404,6 +406,61 @@ def test_a_waiting_write_is_left_as_it_is_by_an_edit(second: Template):
             await world.sync()
 
             assert written(world) == ('one', None, NEXT_FRIDAY)
+
+    asyncio.run(run())
+
+
+FOR_A = replace(DATED, assignee=FixedAssignee('a'))
+
+
+@pytest.mark.parametrize(
+    'edits',
+    [
+        pytest.param((RETITLED, replace(RETITLED, assignee=FixedAssignee('a'))), id='the title, then the rule'),
+        pytest.param((FOR_A, replace(FOR_A, summary='New')), id='the rule, then the title'),
+    ],
+)
+def test_an_edit_of_the_rule_merges_with_a_waiting_write(edits: tuple[Template, Template]):
+    async def run():
+        async with waiting(*edits) as (world, store):
+            store.down.clear()
+            tries = updates(store, 'one')
+            await world.sync()
+
+            assert (world.held('one').summary, world.held('one').assignee) == ('New', 'a')
+            assert updates(store, 'one') == tries + 1
+            assert not world.reactor.step_waits
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('answer_lost', [False, True], ids=['a failed write', 'a lost answer'])
+def test_a_retried_write_gives_the_same_turn(answer_lost: bool):
+    rotating = replace(DATED, assignee=RotationAssignee(('a', 'b', 'c')))
+
+    async def run():
+        world, store = await real_world(DATED)
+        async with started(world):
+            _ = await world.add('one', 'bins')
+            _ = await world.add('two', 'bins', prev_uid='one')
+            if answer_lost:
+                store.lost_updates = {'one'}
+            else:
+                store.down = {'one'}
+            world.edit(rotating)
+            await world.settle()
+            assert world.reactor.step_waits
+            assert world.held('two').assignee == 'b'
+            stored = await server_copy(store, 'one')
+
+            store.down.clear()
+            await world.sync()
+
+            assert not world.reactor.step_waits
+            assert (world.held('one').assignee, world.held('two').assignee) == ('a', 'b')
+            if answer_lost:
+                # the ETag included, so the server took no further write
+                assert await server_copy(store, 'one') == stored
 
     asyncio.run(run())
 

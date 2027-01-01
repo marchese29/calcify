@@ -189,11 +189,11 @@ def test_a_prev_uid_that_names_no_held_task_links_nothing():
 
 
 def test_oldest_first_takes_the_newest_of_those_left_in_turn():
-    # `c` follows `a` through a finished task that is not asked about, so `a` is older than `c`
+    # `a` follows `c` through a finished task that is not asked about, so `c` is older than `a`
     later = instance('b', created=LATER)
-    follower = instance('c', 'done')
-    followed = instance('a')
-    done = instance('done', 'a')
+    follower = instance('a', 'done')
+    followed = instance('c')
+    done = instance('done', 'c')
     tasks = (later, follower, followed, done)
 
     for order in permutations((later, follower, followed)):

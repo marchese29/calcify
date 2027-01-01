@@ -1,11 +1,11 @@
-"""Who a task may be assigned to, and who a new instance goes to (design doc section 6.3)."""
+"""Who a task may be assigned to, and who an instance goes to (design doc sections 6.3 and 6.6)."""
 
 from collections.abc import Collection
 from dataclasses import replace
 
-from calcify.model.tasks import Member, MemberId, Task
+from calcify.model.tasks import ListId, Member, MemberId, Task, TaskUid
 from calcify.model.templates import AssigneeRule, FixedAssignee, NoAssignee, RotationAssignee, Template
-from calcify.model.turns import newest_instance
+from calcify.model.turns import newest_instance, newest_of, oldest_first
 
 
 class UnknownMember(ValueError):
@@ -28,6 +28,27 @@ def assignee_in_turn(
     """Who a new instance of ``template`` goes to, by its rule and who has its newest instance in ``tasks``."""
     newest = newest_instance(tasks, template.id, just_finished=just_finished)
     return next_assignee(template.assignee, None if newest is None else newest.assignee, members)
+
+
+def dealt_assignee(
+    template: Template, instance: Task, tasks: Collection[Task], members: Collection[Member]
+) -> MemberId | None:
+    """Who the open ``instance`` of ``template`` goes to when the turns are dealt out again over the open ones.
+
+    ``tasks`` holds it. No open task's assignee is read, so the answer is the same whichever have been written.
+    """
+    ordinary = [task for task in tasks if task.template_id == template.id and not task.one_time]
+    finished = [task for task in ordinary if not task.is_open]
+    previous = newest_of(finished, tasks, just_finished=None).assignee if finished else None
+    dealt: dict[tuple[ListId, TaskUid], MemberId | None] = {}
+    for task in oldest_first([task for task in ordinary if task.is_open], tasks):
+        previous = dealt[task.list_id, task.uid] = next_assignee(template.assignee, previous, members)
+    if not instance.one_time:
+        return dealt[instance.list_id, instance.uid]
+    # as `assignee_in_turn` would give it once the open ones are written
+    newest = newest_instance(tasks, template.id, just_finished=None)
+    previous = None if newest is None else dealt.get((newest.list_id, newest.uid), newest.assignee)
+    return next_assignee(template.assignee, previous, members)
 
 
 def next_assignee(rule: AssigneeRule, previous: MemberId | None, members: Collection[Member]) -> MemberId | None:

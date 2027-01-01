@@ -4,6 +4,7 @@ import asyncio
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta, timezone
+from typing import Any
 from uuid import UUID
 
 import httpx2
@@ -20,8 +21,8 @@ from calcify.db import Identity, NoSuchTemplate
 from calcify.model.assignment import UnknownMember
 from calcify.model.changes import TaskAdded, TaskDeleted, TaskUpdated, TemplateAdded
 from calcify.model.duration import CalendarDuration
-from calcify.model.ports import Conflict, NotFound, StoreError, UnwritableTask, WrongStatus
-from calcify.model.tasks import Alarm, Task, TaskStatus
+from calcify.model.ports import Conflict, NotFound, StoreError, Subscription, UnwritableTask, WrongStatus
+from calcify.model.tasks import Alarm, Task, TaskState, TaskStatus
 from calcify.model.templates import CalendarSchedule, InvalidSchedule
 from calcify.state import State
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending, task
@@ -33,7 +34,7 @@ from tests.support.task_store import InMemoryTaskStore
 TASKS = f'/api/lists/{CHORES.id}/tasks'
 NOWHERE = '/api/lists/nowhere/tasks'
 FULL = every_field_task(CHORES.id, 'a', '')
-"""A task with every field of ``TaskPatch`` set."""
+"""A task with every field of ``TaskPatch`` set but the state and its reason, so it is to do."""
 INVALID = [
     pytest.param({}, id='no summary'),
     pytest.param({'summary': ''}, id='empty summary'),
@@ -304,8 +305,22 @@ def test_a_named_field_is_the_only_one_changed(
         ({'summary': '  '}, {'If-Match': '"1"'}),
         ({'colour': 'red'}, {'If-Match': '"1"'}),
         ({'summary': 'x'}, {}),
+        ({'state': 'waiting'}, {'If-Match': '"1"'}),
+        ({'state': ''}, {'If-Match': '"1"'}),
+        ({'state': 'blocked', 'blocked_reason': ''}, {'If-Match': '"1"'}),
+        ({'state': 'blocked', 'blocked_reason': 'a\nb'}, {'If-Match': '"1"'}),
     ],
-    ids=['null summary', 'empty summary', 'summary of whitespace', 'unknown field', 'no If-Match'],
+    ids=[
+        'null summary',
+        'empty summary',
+        'summary of whitespace',
+        'unknown field',
+        'no If-Match',
+        'unknown state',
+        'empty state',
+        'empty reason',
+        'reason of two lines',
+    ],
 )
 def test_an_invalid_edit_is_refused_before_the_task_is_looked_up(
     run: Callable[[Test], None], body: dict[str, object], headers: dict[str, str]
@@ -555,6 +570,197 @@ def test_editing_with_a_dead_session_is_refused(attached: Context, dead_token: s
     response = TestClient(app).patch(f'{TASKS}/a', json={'summary': 'x'}, headers=headers)
 
     assert response.status_code == 401
+
+
+TO_DO = FULL
+IN_PROGRESS = replace(FULL, state=TaskState.IN_PROGRESS)
+BLOCKED = replace(FULL, state=TaskState.BLOCKED, blocked_reason='Waiting for a part')
+BLOCKED_WITHOUT_REASON = replace(FULL, state=TaskState.BLOCKED)
+IN_EACH_STATE = [
+    pytest.param(TO_DO, id='to do'),
+    pytest.param(IN_PROGRESS, id='in progress'),
+    pytest.param(BLOCKED, id='blocked'),
+]
+
+
+async def patched(calcify: Calcify, held: Task, body: object, expected: Task):
+    """Patches ``held``, which is then ``expected`` at the answered ETag. Only a change is written."""
+    response = await patch(calcify, held, body)
+
+    assert response.status_code == 200
+    (stored,) = await calcify.held()
+    assert response.json() == {'list_id': CHORES.id, 'uid': held.uid, 'etag': stored.etag}
+    assert stored == replace(expected, etag=stored.etag)
+    assert (stored.etag == held.etag) == (expected == held)
+
+
+@pytest.mark.parametrize(
+    ('body', 'changes'),
+    [
+        ({'state': 'in-progress'}, {'state': TaskState.IN_PROGRESS, 'blocked_reason': None}),
+        ({'state': 'blocked', 'blocked_reason': 'No bags'}, {'state': TaskState.BLOCKED, 'blocked_reason': 'No bags'}),
+        ({'state': 'blocked'}, {'state': TaskState.BLOCKED}),
+        ({'state': None}, {'state': None, 'blocked_reason': None}),
+        ({'state': None, 'blocked_reason': None}, {'state': None, 'blocked_reason': None}),
+    ],
+    ids=['start', 'block with a reason', 'block', 'unblock', 'unblock naming the reason'],
+)
+@pytest.mark.parametrize('before', IN_EACH_STATE)
+def test_a_state_is_set_from_any_state(
+    run: Callable[[Test], None], before: Task, body: dict[str, object], changes: dict[str, Any]
+):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, before)
+
+        await patched(calcify, held, body, replace(held, **changes))
+
+    run(test)
+
+
+@pytest.mark.parametrize('reason', ['No bags', None], ids=['new reason', 'no reason'])
+@pytest.mark.parametrize('before', [BLOCKED, BLOCKED_WITHOUT_REASON], ids=['with a reason', 'without one'])
+def test_the_reason_of_a_blocked_task_can_be_changed_alone(
+    run: Callable[[Test], None], before: Task, reason: str | None
+):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, before)
+
+        await patched(calcify, held, {'blocked_reason': reason}, replace(held, blocked_reason=reason))
+
+    run(test)
+
+
+@pytest.mark.parametrize('before', IN_EACH_STATE)
+def test_another_field_leaves_the_state_and_reason(run: Callable[[Test], None], before: Task):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, before)
+
+        await patched(calcify, held, {'summary': 'Feed the cat'}, replace(held, summary='Feed the cat'))
+
+    run(test)
+
+
+@pytest.mark.parametrize('before', [TO_DO, IN_PROGRESS], ids=['to do', 'in progress'])
+def test_no_reason_is_accepted_on_a_task_that_is_not_blocked(run: Callable[[Test], None], before: Task):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, before)
+
+        await patched(calcify, held, {'blocked_reason': None}, held)
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('before', 'body'),
+    [
+        pytest.param(TO_DO, {}, id='to do'),
+        pytest.param(IN_PROGRESS, {}, id='in progress'),
+        *(
+            pytest.param(before.values[0], {'state': state}, id=f'{before.id}, then {state}')
+            for before in IN_EACH_STATE
+            for state in (None, 'in-progress')
+        ),
+    ],
+)
+def test_a_reason_is_refused_on_a_task_not_left_blocked(
+    run: Callable[[Test], None], before: Task, body: dict[str, object]
+):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, before)
+
+        response = await patch(calcify, held, {**body, 'blocked_reason': 'No bags'})
+
+        assert response.status_code == 422
+        assert await calcify.held() == (held,)
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('status', 'path', 'etag', 'code'),
+    [
+        (TaskStatus.NEEDS_ACTION, f'{TASKS}/nothing', None, 404),
+        (TaskStatus.COMPLETED, f'{TASKS}/a', '"stale"', 412),
+        (TaskStatus.COMPLETED, f'{TASKS}/a', None, 409),
+        (TaskStatus.CANCELLED, f'{TASKS}/a', None, 409),
+    ],
+    ids=['unknown task', 'stale ETag', 'completed task', 'cancelled task'],
+)
+def test_a_reason_on_a_task_not_blocked_is_the_last_refusal(
+    run: Callable[[Test], None], status: TaskStatus, path: str, etag: str | None, code: int
+):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, task('a', status=status))
+
+        response = await calcify.client.patch(
+            path, json={'blocked_reason': 'No bags'}, headers={'If-Match': etag or held.etag}
+        )
+
+        assert response.status_code == code
+        assert await calcify.held() == (held,)
+
+    run(test)
+
+
+def test_one_patch_changes_the_title_assignee_and_state(run: Callable[[Test], None], sam: str):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, FULL)
+        body = {'summary': 'Feed the cat', 'assignee': 'sam', 'state': 'blocked', 'blocked_reason': ' No food '}
+        expected = replace(
+            held, summary='Feed the cat', assignee='sam', state=TaskState.BLOCKED, blocked_reason=' No food '
+        )
+
+        await patched(calcify, held, body, expected)
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    'body',
+    [{'assignee': 'nobody', 'state': 'blocked'}, {'state': 'in-progress', 'blocked_reason': 'No food'}],
+    ids=['unknown assignee', 'refused reason'],
+)
+def test_a_refused_patch_changes_none_of_its_fields(run: Callable[[Test], None], body: dict[str, object]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+
+        response = await patch(calcify, held, {'summary': 'Feed the cat', **body})
+
+        assert response.status_code == 422
+        assert await calcify.held() == (held,)
+
+    run(test)
+
+
+def test_a_state_is_published_and_kept_through_completing_and_reopening(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify)
+        _ = await calcify.state.create(replace(task('b'), prev_uid=held.uid))
+
+        async def upserted(subscription: Subscription) -> tuple[TaskState | None, str | None]:
+            (change,) = await pending(subscription)
+            event = change_event(change)
+            assert isinstance(event, TaskUpsertedEvent)
+            return event.data.state, event.data.blocked_reason
+
+        async with calcify.state.subscribe() as subscription:
+            blocked = await patch(calcify, held, {'state': 'blocked', 'blocked_reason': 'No bags'})
+
+            assert await upserted(subscription) == (TaskState.BLOCKED, 'No bags')
+
+        completed = await calcify.client.post(f'{TASKS}/{held.uid}/complete')
+        (entry,) = (await calcify.client.get(f'{TASKS}/b/history')).json()
+
+        assert blocked.status_code == completed.status_code == 200
+        assert (entry['uid'], entry['state'], entry['blocked_reason']) == (held.uid, None, None)
+
+        async with calcify.state.subscribe() as subscription:
+            reopened = await reopen(calcify, held, etag=completed.json()['etag'])
+
+            assert reopened.status_code == 200
+            assert await upserted(subscription) == (TaskState.BLOCKED, 'No bags')
+
+    run(test)
 
 
 STARTED = datetime(2027, 1, 15, 8, tzinfo=UTC)

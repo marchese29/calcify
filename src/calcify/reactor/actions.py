@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 from calcify.model.assignment import UnknownMember, assign
 from calcify.model.changes import TemplateUpdated
 from calcify.model.instances import copied, instance_after, scheduled_due, with_copied
+from calcify.model.kept_etags import KeptETags
 from calcify.model.ports import Conflict, Definitions, NotFound, TaskReader, TaskWriter
 from calcify.model.schedules import first_due
 from calcify.model.tasks import DueDate, ListId, Member, Task, TaskStatus, TaskUid, TemplateId
@@ -71,8 +72,9 @@ class TaskActions:
         definitions: Definitions,
         timezone: ZoneInfo,
         now: Callable[[], datetime],
+        kept_etags: KeptETags,
     ):
-        self._follow_ups = FollowUps(writer)
+        self._follow_ups = FollowUps(writer, kept_etags)
         self._reader = reader
         self._definitions = definitions
         self._timezone = timezone

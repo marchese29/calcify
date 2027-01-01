@@ -18,6 +18,7 @@ from calcify.app import app
 from calcify.db import Identity, StoredCheckpoint, StoredDefinitions
 from calcify.model.changes import ListRemoved, SyncCause, TaskAdded, TaskUpdated
 from calcify.model.instances import next_after_skip
+from calcify.model.kept_etags import KeptETags
 from calcify.model.ports import Conflict, StoreError, UnwritableTask
 from calcify.model.tasks import ListId, Task, TaskRemovedReason, TaskStatus
 from calcify.model.templates import (
@@ -252,7 +253,12 @@ def test_a_skip_runs_no_action_of_the_template(run: Callable[..., None], context
             definitions=definitions,
             checkpoint=checkpoint,
             actions=TaskActions(
-                writer=calcify.state, reader=calcify.state, definitions=definitions, timezone=TIMEZONE, now=now
+                writer=calcify.state,
+                reader=calcify.state,
+                definitions=definitions,
+                timezone=TIMEZONE,
+                now=now,
+                kept_etags=KeptETags(),
             ),
             now=now,
         )

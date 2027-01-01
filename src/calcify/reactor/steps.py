@@ -55,6 +55,8 @@ class Rewrite:
     """Written with the values the template has at each try."""
     occurrence: Occurrence | None
     """Worked out once, so every try writes the same due date. ``None`` leaves the due date."""
+    reassigns: bool
+    """Whether it gives the instance an assignee by the rule the template has at each try."""
 
 
 @dataclass(frozen=True, slots=True, eq=False)

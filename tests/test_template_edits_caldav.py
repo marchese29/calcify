@@ -83,6 +83,13 @@ def _content(lines: list[str]) -> list[str]:
             ('TRIGGER;RELATED=END:-PT15M',),
             id='alarm',
         ),
+        pytest.param(
+            # the member that the client is signed in as
+            {'assignee': {'kind': 'fixed', 'member': 'dan'}},
+            ('X-CALCIFY-ASSIGNEE:someone',),
+            ('X-CALCIFY-ASSIGNEE:dan',),
+            id='assignee rule',
+        ),
     ],
 )
 def test_an_edit_of_one_field_leaves_all_else_as_another_client_wrote_it(

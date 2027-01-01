@@ -13,7 +13,7 @@ from functools import partial
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo
 
-from calcify.model.assignment import UnknownMember, assign
+from calcify.model.assignment import UnknownMember, assign, dealt_assignee
 from calcify.model.changes import TemplateUpdated
 from calcify.model.first_dates import first_date_gained, saved_first_date
 from calcify.model.instances import (
@@ -162,7 +162,8 @@ class TaskActions:
         before, after = edit.before, edit.after
         fields = changed_fields(copied(before), copied(after))
         redated = before.schedule != after.schedule or before.due_rule != after.due_rule
-        if not after.apply_edits_to_open_instances or not (fields or redated):
+        reassigned = before.assignee != after.assignee
+        if not after.apply_edits_to_open_instances or not (fields or redated or reassigned):
             return ()
         waiting_by_task = self._by_task(after.id, waiting)
         dated = after
@@ -180,12 +181,13 @@ class TaskActions:
             waited = _waited_occurrence(earlier)
             again = self._occurrence_again(task, edit, dated, waited)
             # an edit that changes nothing this instance has leaves a write that waits for it alone
-            if not fields and again is None:
+            if not fields and again is None and not reassigned:
                 continue
             # an edit that gives this instance no date leaves it that of a write that waits
             occurrence = again or waited
             merged = fields.union(*(one.fields for one in earlier))
-            rewrite = Rewrite(task.list_id, task.uid, after.id, merged, occurrence)
+            reassigns = reassigned or any(one.reassigns for one in earlier)
+            rewrite = Rewrite(task.list_id, task.uid, after.id, merged, occurrence, reassigns)
             name = f'the rewrite of task {task.uid!r} after an edit of template {after.id!r}'
             writes.append(Write(name, partial(self._rewrite, rewrite), rewrite=rewrite, replaces=tuple(earlier)))
         return tuple(writes)
@@ -283,12 +285,16 @@ class TaskActions:
     async def _rewrite(self, rewrite: Rewrite):
         """Give an open instance what ``rewrite`` says, with the values its template has on each try."""
         template = await self._template(rewrite.template_id)
+        members = await self._definitions.members() if rewrite.reassigns else ()
 
         def rewritten(task: Task) -> Task:
             if rewrite.occurrence is not None:
                 task = _with_due(task, rewrite.occurrence.due, template, self._timezone)
-            # no members, as these changes leave the assignee
-            return _updated(task, changes_of(copied(template), rewrite.fields), members=())
+            # no members, as the copied fields leave the assignee
+            task = _updated(task, changes_of(copied(template), rewrite.fields), members=())
+            if rewrite.reassigns:
+                task = replace(task, assignee=dealt_assignee(template, task, self._reader.tasks(), members))
+            return task
 
         await self._change_instance(rewrite.list_id, rewrite.uid, rewrite.template_id, rewritten)
 

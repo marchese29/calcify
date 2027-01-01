@@ -44,7 +44,7 @@ STAMPS = ('DTSTAMP', 'LAST-MODIFIED', 'SEQUENCE')
 
 @pytest.fixture
 def context(attached: Context) -> Context:
-    bins = replace(a_template(), due_rule=SameDay(), apply_edits_to_open_instances=True)
+    bins = replace(a_template(), due_rule=SameDay())
     attached.database.add_template(bins)
     return attached
 
@@ -111,7 +111,7 @@ def test_an_edit_of_one_field_leaves_all_else_as_another_client_wrote_it(
             put_task(dav, url, 'bin', *THEIRS)
             written = object_lines(dav, url)
 
-            response = await calcify.patch('/api/templates/bins', json=body)
+            response = await calcify.patch('/api/templates/bins', json={'change_open_instances': True} | body)
             assert response.status_code == 200, response.text
             await settled()
 
@@ -175,7 +175,7 @@ def test_an_edit_that_changes_the_due_date_leaves_all_else_as_another_client_wro
     gone: tuple[str, ...],
     arrived: tuple[str, ...],
 ):
-    context.database.replace_template(replace(a_template(), due_rule=due_rule, apply_edits_to_open_instances=True))
+    context.database.replace_template(replace(a_template(), due_rule=due_rule))
     url = f'{chores}bin.ics'
     # an alarm is relative to a due date, so an instance without one has none
     theirs = UNDUE if held else tuple(line for line in UNDUE if line not in _alarm('-PT5M'))
@@ -185,7 +185,7 @@ def test_an_edit_that_changes_the_due_date_leaves_all_else_as_another_client_wro
         async with _serving(context, caldav_server) as (calcify, settled):
             written = object_lines(dav, url)
 
-            response = await calcify.patch('/api/templates/bins', json=body)
+            response = await calcify.patch('/api/templates/bins', json={'change_open_instances': True} | body)
             assert response.status_code == 200, response.text
             await settled()
 

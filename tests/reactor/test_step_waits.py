@@ -78,7 +78,7 @@ def test_a_step_of_an_un_completing_waits():
 
 def test_a_step_of_a_template_edit_waits():
     async def run():
-        bins = replace(made_from('bins', create('bins')), apply_edits_to_open_instances=True)
+        bins = made_from('bins', create('bins'))
         world, store = await real_world(bins)
         async with started(world):
             _ = await world.add('one', 'bins')

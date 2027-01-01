@@ -52,7 +52,6 @@ def a_template(template_id: TemplateId = 'bins', summary: str = 'Take out the bi
         due_rule=NoDeadline(),
         assignee=NoAssignee(),
         on_completed=(),
-        apply_edits_to_open_instances=False,
     )
 
 

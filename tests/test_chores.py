@@ -303,12 +303,8 @@ def test_a_chore_without_a_first_date_gets_one_when_another_chore_makes_it(
         assert shown() == (starts.isoformat(), {following: (starts + timedelta(weeks=8)).isoformat()})
 
 
-def add_instance_that_takes_edits(settings: Settings, dav: httpx2.Client, chores: Chores) -> str:
-    """Turns on applying edits for "Empty" and gives it an open instance, ``second``, with no due date: its URL."""
-    with closing(Database(settings.database)) as database:
-        empty = database.template('empty')
-        assert empty is not None
-        database.replace_template(replace(empty, apply_edits_to_open_instances=True))
+def add_instance_of_empty(dav: httpx2.Client, chores: Chores) -> str:
+    """Gives "Empty" an open instance, ``second``, with no due date: its URL."""
     url = f'{chores.empty_list}second.ics'
     put_task(dav, url, 'second', 'X-CALCIFY-TEMPLATE:empty')
     return url
@@ -323,19 +319,22 @@ EMPTY_EDIT: dict[str, object] = {
 """A new title, a schedule, a due rule and an alarm."""
 
 
-def patch_template(settings: Settings, token: str, template_id: str, body: dict[str, object]):
+def patch_template(
+    settings: Settings, token: str, template_id: str, body: dict[str, object], *, change_open_instances: bool = True
+):
     url = f'{settings.public_url}/api/templates/{template_id}'
     headers = session_cookie(token)
+    body = body | {'change_open_instances': change_open_instances}
     response = httpx2.patch(url, json=body, headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
     assert response.status_code == 200
 
 
-def test_a_template_edit_reaches_the_open_instances_unless_opted_out(
+def test_a_template_edit_reaches_the_open_instances_only_if_it_says_so(
     tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
 ):
     settings = replace(settings, poll_interval_seconds=60)
     chores = add_chores(settings, dav)
-    add_instance_that_takes_edits(settings, dav, chores)
+    add_instance_of_empty(dav, chores)
     config = settings.write(tmp_path / 'calcify.toml')
 
     with calcify_process(port, str(config), tmp_path / 'log') as process:
@@ -344,7 +343,7 @@ def test_a_template_edit_reaches_the_open_instances_unless_opted_out(
         token = sign_in(settings)
 
         # First, so that the edit of "Empty" being applied shows that this one was too.
-        patch_template(settings, token, 'start', {'summary': 'Started'})
+        patch_template(settings, token, 'start', {'summary': 'Started'}, change_open_instances=False)
         patch_template(settings, token, 'empty', EMPTY_EDIT)
 
         def edited() -> list[str]:
@@ -362,10 +361,6 @@ def test_a_skip_taken_back_removes_the_instance_a_template_edit_has_renamed(
 ):
     settings = replace(settings, poll_interval_seconds=60)
     chores = add_chores(settings, dav)
-    with closing(Database(settings.database)) as database:
-        start = database.template('start')
-        assert start is not None
-        database.replace_template(replace(start, apply_edits_to_open_instances=True))
     config = settings.write(tmp_path / 'calcify.toml')
 
     with calcify_process(port, str(config), tmp_path / 'log') as process:
@@ -638,7 +633,7 @@ def test_a_template_edit_during_an_outage_reaches_the_instance_as_it_then_is(
     tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client, proxy: Proxy
 ):
     chores = add_chores(settings, dav)
-    instance = add_instance_that_takes_edits(settings, dav, chores)
+    instance = add_instance_of_empty(dav, chores)
 
     def reads_to_write(request: Request) -> bool:
         # The write of an instance begins by reading it. A poll that fails gets no further than its sync report.

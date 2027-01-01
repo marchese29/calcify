@@ -41,10 +41,14 @@ async def create_template(body: TemplateCreate, context: AttachedContext) -> Tem
 
 @router.patch('/{template_id}')
 async def update_template(template_id: TemplateId, body: TemplatePatch, context: AttachedContext) -> Template:
-    """Change a template. Applies to open instances unless the template's settings opt out (design doc 6.6)."""
+    """Change a template, and its open instances too if ``change_open_instances`` says so (design doc 6.6)."""
     known = await _known_ids(context)
     with answering_refusals(takes_if_match=False):
-        template = await context.templates.change(template_id, lambda held: patched_template(held, body, known))
+        template = await context.templates.change(
+            template_id,
+            lambda held: patched_template(held, body, known),
+            change_open_instances=body.change_open_instances,
+        )
     return wire_template(template)
 
 

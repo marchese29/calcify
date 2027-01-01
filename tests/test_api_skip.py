@@ -979,7 +979,8 @@ async def _update_by_a_completion(calcify: Calcify):
 
 
 async def _edit_the_template(calcify: Calcify):
-    response = await calcify.client.patch(f'/api/templates/{BINS.id}', json={'summary': 'Renamed'})
+    body = {'summary': 'Renamed', 'change_open_instances': True}
+    response = await calcify.client.patch(f'/api/templates/{BINS.id}', json=body)
     assert response.status_code == 200, response.text
 
 
@@ -989,7 +990,6 @@ async def _edit_the_template(calcify: Calcify):
 def test_an_instance_only_calcify_changed_is_deleted(
     run: Callable[..., None], context: Context, rename: Callable[[Calcify], Awaitable[None]]
 ):
-    context.database.replace_template(replace(BINS, apply_edits_to_open_instances=True))
     update = UpdateAction('bins', InstanceChanges(summary='Renamed'))
     context.database.replace_template(replace(OTHER, on_completed=(update,)))
 

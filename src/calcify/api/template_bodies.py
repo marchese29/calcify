@@ -74,7 +74,6 @@ def new_template(template_id: TemplateId, body: schemas.TemplateCreate, known: K
         due_rule=to_due_rule(body.due_rule),
         assignee=_assignee(body.assignee, known),
         on_completed=tuple(_action(action, template_id, known) for action in body.on_completed),
-        apply_edits_to_open_instances=body.settings.apply_edits_to_open_instances,
     )
 
 
@@ -84,7 +83,6 @@ def patched_template(template: Template, patch: schemas.TemplatePatch, known: Kn
     Raises ``UnknownId`` and ``InvalidSchedule``.
     """
     named = patch.model_fields_set
-    settings = patch.settings
     return replace(
         template,
         summary=patch.summary if 'summary' in named else template.summary,
@@ -100,12 +98,6 @@ def patched_template(template: Template, patch: schemas.TemplatePatch, known: Kn
             tuple(_action(action, template.id, known) for action in patch.on_completed)
             if 'on_completed' in named
             else template.on_completed
-        ),
-        # Merged, not replaced: a setting that `settings` leaves out is kept.
-        apply_edits_to_open_instances=(
-            settings.apply_edits_to_open_instances
-            if 'apply_edits_to_open_instances' in settings.model_fields_set
-            else template.apply_edits_to_open_instances
         ),
     )
 

@@ -788,7 +788,9 @@ def test_each_template_change_reaches_every_stream_once(run: Callable[..., None]
             for stream in (one, other):
                 _ = await stream.event()
             await catalog.add(added)
-            _ = await catalog.change(added.id, lambda held: replace(held, summary=renamed.summary))
+            _ = await catalog.change(
+                added.id, lambda held: replace(held, summary=renamed.summary), change_open_instances=False
+            )
             await catalog.remove(added.id)
             # Whatever follows the removal, so that nothing was sent twice.
             await catalog.add(added)

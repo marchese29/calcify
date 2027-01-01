@@ -570,6 +570,5 @@ def test_deadlines_and_schedules(setup: _Setup):
     asyncio.run(_deadlines_and_schedules(setup))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='a template edit can not yet say what it reaches')
 def test_editing_a_live_chore(setup: _Setup):
     asyncio.run(_editing_a_live_chore(setup))

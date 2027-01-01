@@ -50,7 +50,6 @@ BARE = Template(
     due_rule=NoDeadline(),
     assignee=NoAssignee(),
     on_completed=(),
-    apply_edits_to_open_instances=False,
 )
 
 FULL = Template(
@@ -69,7 +68,6 @@ FULL = Template(
         CreateAction('bare', OffsetDue(CalendarDuration(2, 14400)), 'garden'),
         UpdateAction('bare', InstanceChanges(summary='Bins in', assignee='sam')),
     ),
-    apply_edits_to_open_instances=True,
 )
 
 
@@ -195,7 +193,6 @@ def test_a_row_in_the_stored_format_reads_as_its_template(database: Database, pa
                 },
             },
         ],
-        'apply_edits_to_open_instances': True,
     }
     _insert_row(path, 'bins', row)
 
@@ -225,7 +222,6 @@ def test_a_row_in_the_stored_format_reads_as_its_template(database: Database, pa
                 ),
             ),
         ),
-        apply_edits_to_open_instances=True,
     )
 
 
@@ -266,7 +262,6 @@ def test_each_other_stored_schedule_reads_as_itself(
         'due_rule': {'kind': 'no_deadline'},
         'assignee': {'kind': 'nobody'},
         'on_completed': [],
-        'apply_edits_to_open_instances': False,
     }
     _insert_row(path, 'bare', row)
 
@@ -399,6 +394,11 @@ def _migrated(
     return {template_id: json.loads(definition) for template_id, definition in stored}
 
 
+def _without_the_setting(row: dict[str, object]) -> dict[str, object]:
+    """``row`` as the step that removes the setting for open instances leaves it."""
+    return {key: value for key, value in row.items() if key != 'apply_edits_to_open_instances'}
+
+
 def test_an_old_row_holds_its_accents_and_emoji_unescaped(path: Path):
     _insert_old_rows(path, ('m', _old_row()))
 
@@ -459,7 +459,7 @@ def test_the_move_leaves_every_other_field_as_it_was(path: Path):
     ruleless = [{key: value for key, value in action.items() if key != 'assignee'} for action in creates]
     # the due rule is a later step's
     added = {'assignee': FIXED, 'due_rule': {'kind': 'no_deadline'}}
-    assert migrated['m'] == old | added | {'on_completed': [*updates, *ruleless]}
+    assert migrated['m'] == _without_the_setting(old | added | {'on_completed': [*updates, *ruleless]})
 
 
 def test_an_old_database_with_no_templates_opens_and_a_second_opening_changes_nothing(path: Path):
@@ -535,7 +535,7 @@ def test_an_old_row_gets_the_due_rule_that_keeps_its_due_dates(
 
     # the weekend rule is a later step's
     added = {'weekend': 'keep'} if schedule['kind'] == 'calendar' else {}
-    assert migrated['m'] == _ruled_row(schedule | added) | {'due_rule': {'kind': rule}}
+    assert migrated['m'] == _without_the_setting(_ruled_row(schedule | added)) | {'due_rule': {'kind': rule}}
     with closing(Database(path)) as database:
         template = database.template('m')
     assert template is not None
@@ -580,7 +580,7 @@ def test_an_old_calendar_row_keeps_its_weekend_dates(path: Path):
 
     migrated = _migrated(path, ('m', old), before=BEFORE_THE_WEEKEND_RULE)
 
-    assert migrated['m'] == old | {'schedule': schedule | {'weekend': 'keep'}}
+    assert migrated['m'] == _without_the_setting(old) | {'schedule': schedule | {'weekend': 'keep'}}
     with closing(Database(path)) as database:
         template = database.template('m')
     assert template is not None
@@ -596,4 +596,23 @@ def test_an_old_calendar_row_keeps_its_weekend_dates(path: Path):
 def test_a_row_of_another_kind_gets_no_weekend_rule(path: Path, schedule: dict[str, object]):
     old = _ruled_row(schedule) | {'due_rule': SAME_DAY}
 
-    assert _migrated(path, ('m', old), before=BEFORE_THE_WEEKEND_RULE) == {'m': old}
+    assert _migrated(path, ('m', old), before=BEFORE_THE_WEEKEND_RULE) == {'m': _without_the_setting(old)}
+
+
+# The steps before the one that removes the setting for open instances.
+BEFORE_THE_SETTING_WENT = MIGRATIONS[:7]
+
+
+def test_each_old_row_loses_the_setting_and_nothing_else(path: Path):
+    weekly = _calendar_schedule('19:30:00') | {'weekend': 'before'}
+    on = _ruled_row(weekly) | {'due_rule': {'kind': 'window', 'length': 'P7D'}}
+    off = _ruled_row({'kind': 'none'}) | {'due_rule': SAME_DAY, 'apply_edits_to_open_instances': False}
+
+    migrated = _migrated(path, ('off', off), ('on', on), before=BEFORE_THE_SETTING_WENT)
+
+    assert migrated == {'off': _without_the_setting(off), 'on': _without_the_setting(on)}
+    with closing(Database(path)) as database:
+        assert [template.summary for template in database.templates()] == ['Say "bins" in the café 🗑️'] * 2
+    before = path.read_bytes()
+    Database(path).close()
+    assert path.read_bytes() == before

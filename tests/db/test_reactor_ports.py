@@ -28,7 +28,6 @@ PLANTS = Template(
     due_rule=NoDeadline(),
     assignee=NoAssignee(),
     on_completed=(),
-    apply_edits_to_open_instances=False,
 )
 
 AT = datetime(2026, 12, 30, 17, 45, 12, 345678, tzinfo=UTC)

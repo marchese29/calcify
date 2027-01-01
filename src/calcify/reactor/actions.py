@@ -163,7 +163,7 @@ class TaskActions:
         fields = changed_fields(copied(before), copied(after))
         redated = before.schedule != after.schedule or before.due_rule != after.due_rule
         reassigned = before.assignee != after.assignee
-        if not after.apply_edits_to_open_instances or not (fields or redated or reassigned):
+        if not edit.change_open_instances or not (fields or redated or reassigned):
             return ()
         waiting_by_task = self._by_task(after.id, waiting)
         dated = after

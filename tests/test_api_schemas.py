@@ -122,10 +122,11 @@ def test_a_postpone_body_of_the_wrong_shape_is_rejected(signed_in: TestClient, b
     ('method', 'path', 'body'),
     [
         ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home', 'change_open_instances': True}),
-        ('PATCH', '/api/templates/bins', {'change_open_instances': True}),
+        ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home', 'settings': {}}),
+        ('PATCH', '/api/templates/bins', {'change_open_instances': True, 'settings': {}}),
     ],
 )
-def test_a_field_that_does_nothing_yet_is_refused(
+def test_a_field_that_the_body_does_not_have_is_refused(
     signed_in: TestClient, method: str, path: str, body: dict[str, object]
 ):
     response = signed_in.request(method, path, json=body, headers={'If-Match': '"etag-1"'})
@@ -139,8 +140,11 @@ TEMPLATE_BODIES = [schemas.TemplateCreate, schemas.TemplatePatch, schemas.Instan
 
 def _template_body(schema: type[schemas.Schema], fields: dict[str, object]) -> dict[str, object]:
     """``fields`` in a body of ``schema`` that is otherwise valid."""
-    required = {'summary': 'Bins', 'list_id': 'home'} if schema is schemas.TemplateCreate else {}
-    return required | fields
+    required: dict[type[schemas.Schema], dict[str, object]] = {
+        schemas.TemplateCreate: {'summary': 'Bins', 'list_id': 'home'},
+        schemas.TemplatePatch: {'change_open_instances': False},
+    }
+    return required.get(schema, {}) | fields
 
 
 @pytest.mark.parametrize('schema', TEMPLATE_BODIES)
@@ -182,7 +186,9 @@ def test_template_text_may_hold_tabs_and_line_breaks(schema: type[schemas.Schema
 @pytest.mark.parametrize('schema', [schemas.TemplatePatch, schemas.InstanceChanges])
 @pytest.mark.parametrize('field', ['description', 'alarm', 'priority', 'categories'])
 def test_null_clears_a_field(schema: type[schemas.Schema], field: str):
-    assert schema.model_validate({field: None}).model_dump(exclude_unset=True) == {field: None}
+    body = _template_body(schema, {field: None})
+
+    assert schema.model_validate(body).model_dump(exclude_unset=True) == body
 
 
 def test_an_update_may_clear_the_assignee():
@@ -197,13 +203,15 @@ def test_an_update_may_clear_the_assignee():
         (schemas.TemplatePatch, 'schedule'),
         (schemas.TemplatePatch, 'assignee'),
         (schemas.TemplatePatch, 'on_completed'),
-        (schemas.TemplatePatch, 'settings'),
+        (schemas.TemplatePatch, 'change_open_instances'),
         (schemas.InstanceChanges, 'summary'),
     ],
 )
 def test_null_is_refused_for_a_field_that_cannot_be_cleared(schema: type[schemas.Schema], field: str):
-    with pytest.raises(ValidationError):
-        schema.model_validate({field: None})
+    with pytest.raises(ValidationError) as refused:
+        schema.model_validate(_template_body(schema, {field: None}))
+
+    assert {error['loc'][0] for error in refused.value.errors()} == {field}
 
 
 @pytest.mark.parametrize('field', ['due', 'start'])

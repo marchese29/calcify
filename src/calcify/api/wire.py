@@ -100,7 +100,6 @@ def wire_template(template: Template) -> schemas.Template:
         due_rule=_wire_due_rule(template.due_rule),
         assignee=_wire_assignee(template.assignee),
         on_completed=[_wire_action(action) for action in template.on_completed],
-        settings=schemas.TemplateSettings(apply_edits_to_open_instances=template.apply_edits_to_open_instances),
     )
 
 

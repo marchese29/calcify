@@ -1,6 +1,7 @@
 """Loading the TOML config file."""
 
 import tomllib
+from datetime import date
 from pathlib import Path
 from typing import Annotated, Self
 from urllib.parse import urlsplit
@@ -90,6 +91,15 @@ class _OidcTable(_Table):
     client_secret: _NonEmpty
 
 
+class _TestingTable(_Table):
+    """Settings for tests only."""
+
+    today: date
+
+
+_LOOPBACK_HOSTS = ('localhost', '127.0.0.1', '::1')
+
+
 class _ConfigFile(_Table):
     database: _NonEmpty
     public_url: Annotated[
@@ -99,6 +109,13 @@ class _ConfigFile(_Table):
     caldav: _CalDavTable
     oidc: _OidcTable
     admin: Annotated[str, Field(pattern=r'^[a-z0-9-]+$')] | None = None
+    testing: _TestingTable | None = None
+
+    @model_validator(mode='after')
+    def _testing_only_on_this_machine(self) -> Self:
+        if self.testing is not None and urlsplit(self.public_url).hostname not in _LOOPBACK_HOSTS:
+            raise ValueError('[testing] is refused unless public_url is on this machine, such as http://localhost')
+        return self
 
     def to_config(self) -> Config:
         return Config(
@@ -112,6 +129,7 @@ class _ConfigFile(_Table):
                 client_secret=self.oidc.client_secret,
             ),
             admin=self.admin,
+            pinned_today=None if self.testing is None else self.testing.today,
         )
 
 

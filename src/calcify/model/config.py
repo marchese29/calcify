@@ -1,6 +1,7 @@
 """The settings in the config file. Secrets are kept out of every ``repr``."""
 
 from dataclasses import dataclass, field
+from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -39,3 +40,5 @@ class Config:
     oidc: OidcConfig
     admin: MemberId | None = None
     """The member who may manage members. ``None`` means nobody."""
+    pinned_today: date | None = None
+    """For tests: the day the server takes it to be. ``None`` means the real one."""

@@ -1,5 +1,4 @@
 from datetime import date
-from time import perf_counter
 
 import pytest
 
@@ -164,12 +163,11 @@ def test_refuses_a_pattern_without_a_first_date_that_does_not_repeat(pattern: st
         check_pattern(pattern, None)
 
 
-def test_the_search_for_points_is_bounded():
-    began = perf_counter()
+@pytest.mark.parametrize('starts', [STARTS, None])
+def test_the_search_for_points_is_bounded(starts: date | None):
+    # the second point is 400 years after the first, further than the search reaches
     with pytest.raises(ValueError, match='does not repeat'):
-        check_pattern('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30', STARTS)
-
-    assert perf_counter() - began < 2
+        check_pattern('FREQ=YEARLY;INTERVAL=400', starts)
 
 
 def points(pattern: str, starts: date, count: int, weekend: WeekendRule = WeekendRule.KEEP) -> list[str]:

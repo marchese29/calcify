@@ -14,8 +14,8 @@ from tests.support.caldav_client import NAMESPACES, calendar_home, put_object, v
 TIMEZONE = ZoneInfo('America/Los_Angeles')
 
 
-def account_config(account: CalDavAccount, exclude: tuple[str, ...] = ()) -> CalDavConfig:
-    return CalDavConfig(account.url, account.username, account.password, exclude)
+def account_config(account: CalDavAccount, exclude: tuple[str, ...] = (), only: tuple[str, ...] = ()) -> CalDavConfig:
+    return CalDavConfig(account.url, account.username, account.password, exclude, only_lists=only)
 
 
 def make_mixed_calendar(client: httpx2.Client, segment: str, name: str) -> str:

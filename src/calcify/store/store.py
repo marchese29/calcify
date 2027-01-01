@@ -150,14 +150,14 @@ class CalDavStore:
     now: Callable[[], datetime]
     _urls: dict[ListId, str] = field(default_factory=dict[ListId, str], init=False)
     """The URL of each task list the last discovery found."""
-    _unknown_excluded: set[str] = field(default_factory=set[str], init=False)
-    """The excluded names the last discovery found to be no calendar, so that each is warned about once."""
+    _unknown_names: set[str] = field(default_factory=set[str], init=False)
+    """The names in the config that the last discovery found no list for, so that each is warned about once."""
     _records: dict[ListId, _Record] = field(default_factory=dict[ListId, _Record], init=False)
     _hrefs: dict[ListId, dict[TaskUid, str]] = field(default_factory=dict[ListId, dict[TaskUid, str]], init=False)
     """The href of every task returned and not deleted since, for writes."""
 
     async def lists(self) -> tuple[TaskList, ...]:
-        """Every task list, without excluded lists and collections that can't hold tasks."""
+        """The task lists the config chooses. Collections that can't hold tasks are never among them."""
         principal = await self._linked_url(
             str(self.client.url), f'{DAV}current-user-principal', '<d:current-user-principal/>'
         )
@@ -166,13 +166,19 @@ class CalDavStore:
         found = await propfind(self.client, home, body, depth=1)
         calendars = [entry for entry in found.entries if _is_calendar(entry)]
 
-        excluded = set(self.config.exclude_lists)
-        unknown = excluded - {_list_id(entry.href) for entry in calendars}
-        for name in sorted(unknown - self._unknown_excluded):
-            _log.warning('exclude_lists names %r, which is no list on the account', name)
-        self._unknown_excluded.clear()
-        self._unknown_excluded.update(unknown)
-        managed = [entry for entry in calendars if _holds_tasks(entry) and _list_id(entry.href) not in excluded]
+        holding_tasks = [entry for entry in calendars if _holds_tasks(entry)]
+        if only := set(self.config.only_lists):
+            setting, unknown = 'only_lists', only - {_list_id(entry.href) for entry in holding_tasks}
+            managed = [entry for entry in holding_tasks if _list_id(entry.href) in only]
+        else:
+            excluded = set(self.config.exclude_lists)
+            # A calendar of events is not unknown here: leaving it out is what was asked.
+            setting, unknown = 'exclude_lists', excluded - {_list_id(entry.href) for entry in calendars}
+            managed = [entry for entry in holding_tasks if _list_id(entry.href) not in excluded]
+        for name in sorted(unknown - self._unknown_names):
+            _log.warning('%s names %r, which is no task list on the account', setting, name)
+        self._unknown_names.clear()
+        self._unknown_names.update(unknown)
         urls = {_list_id(entry.href): urljoin(found.url, entry.href) for entry in managed}
         self._urls.clear()
         self._urls.update(urls)

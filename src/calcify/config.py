@@ -2,11 +2,11 @@
 
 import tomllib
 from pathlib import Path
-from typing import Annotated
+from typing import Annotated, Self
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, available_timezones
 
-from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError
+from pydantic import AfterValidator, BaseModel, ConfigDict, Field, ValidationError, model_validator
 
 from calcify.model.config import CalDavConfig, Config, OidcConfig
 
@@ -59,8 +59,17 @@ class _CalDavTable(_Table):
     username: _NonEmpty
     password: _NonEmpty
     exclude_lists: list[str] = []
+    # The default is not validated, so only an empty list written in the file is refused.
+    only_lists: Annotated[list[str], Field(min_length=1)] = []
     poll_interval_seconds: int | None = Field(default=None, ge=1)
     jmap_url: _HttpUrl | None = None
+
+    @model_validator(mode='after')
+    def _one_way_to_choose_lists(self) -> Self:
+        # By what the file holds, so that an empty exclude_lists counts too.
+        if {'exclude_lists', 'only_lists'} <= self.model_fields_set:
+            raise ValueError('has both only_lists and exclude_lists; remove one')
+        return self
 
     def to_config(self) -> CalDavConfig:
         return CalDavConfig(
@@ -71,6 +80,7 @@ class _CalDavTable(_Table):
             # With push, polling only catches what was never announced, so it is slow.
             poll_interval_seconds=self.poll_interval_seconds or (45 if self.jmap_url is None else 300),
             jmap_url=self.jmap_url,
+            only_lists=tuple(self.only_lists),
         )
 
 

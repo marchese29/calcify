@@ -64,7 +64,7 @@ class TaskStore(Protocol):
     """
 
     async def lists(self) -> Sequence[TaskList]:
-        """Every task list, without excluded lists and collections that can't hold tasks."""
+        """The task lists the config chooses. Collections that can't hold tasks are never among them."""
         ...
 
     async def load(self, list_id: ListId) -> FullSync: ...

@@ -5,12 +5,8 @@ import pinned from './today.json' with { type: 'json' };
 // The sample household's members, from tests/support/household.py.
 export const dan = { sub: 'dan', name: 'Dan' };
 
-// The household's timezone, from tests/support/calcify_config.py.
-export const timezone = 'America/Los_Angeles';
-
 export const test = base.extend({
-  timezoneId: timezone,
-  // The server's day is pinned, so the browser's must be too.
+  // The server's day is pinned, so the browser's must be too. The offset is the household's in winter.
   page: async ({ page }, use) => {
     await page.clock.setFixedTime(`${pinned.today}T12:00:00-08:00`);
     await use(page);

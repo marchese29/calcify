@@ -2,6 +2,8 @@
 
 import asyncio
 from collections.abc import Sequence
+from contextlib import closing
+from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from pathlib import Path
 
@@ -12,8 +14,10 @@ from starlette.datastructures import State
 from calcify.app import app
 from calcify.clock import pinned_clock
 from calcify.config import load_config
+from calcify.db import Database
 from calcify.model.config import Config
 from calcify.model.tasks import Task, TaskState
+from calcify.model.templates import NoSchedule, Template
 from calcify.state import load_state
 from calcify.store import open_store
 from tests.support.account import TIMEZONE
@@ -21,7 +25,7 @@ from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import make_calendar
 from tests.support.calcify_config import write_config
 from tests.support.clock import Clock
-from tests.support.household import LIST_ID, load_household
+from tests.support.household import DAN, LIST_ID, TEELA, load_household
 from tests.support.identity_provider import IdentityProvider
 
 TODAY = date(2030, 5, 6)
@@ -46,9 +50,17 @@ async def _tasks(config: Config) -> Sequence[Task]:
         return tuple((await load_state(store)).tasks())
 
 
-def test_the_household_is_dated_from_the_pinned_day(
+@dataclass(frozen=True)
+class _Loaded:
+    tasks: Sequence[Task]
+    chores: Sequence[Template]
+
+
+@pytest.fixture
+def loaded(
     tmp_path: Path, caldav_server: CalDavAccount, dav: httpx2.Client, monkeypatch: pytest.MonkeyPatch
-):
+) -> _Loaded:
+    """What is stored once the sample household has been loaded on ``TODAY``."""
     _ = make_calendar(dav, LIST_ID)
     path = tmp_path / 'calcify.toml'
     # Nothing signs in through the provider, so none listens.
@@ -66,21 +78,63 @@ def test_the_household_is_dated_from_the_pinned_day(
 
     load_household(path)
 
-    tasks = asyncio.run(_tasks(load_config(path)))
+    config = load_config(path)
+    with closing(Database(config.database)) as database:
+        chores = database.templates()
+    return _Loaded(asyncio.run(_tasks(config)), chores)
 
+
+def test_the_household_is_dated_from_the_pinned_day(loaded: _Loaded):
     def day(days: int) -> date:
         return TODAY + timedelta(days=days)
 
-    assert {task.summary: (task.due, task.state) for task in tasks if task.is_open} == {
-        'Water the plants': (day(-2), None),
-        'Take out trash and recycling': (day(0), None),
-        'Clean the litter box': (day(0), TaskState.IN_PROGRESS),
-        'Replace HVAC filter': (day(1), TaskState.BLOCKED),
-        'Vacuum the living room': (day(2), None),
-        'Wash the bedding': (day(4), None),
-        'Change the water filter': (day(5), None),
-        'Clean the gutters': (day(6), None),
-        'Fix the garden gate': (None, None),
+    assert {
+        task.summary: (task.due, task.state, task.assignee, task.blocked_reason, task.one_time)
+        for task in loaded.tasks
+        if task.is_open
+    } == {
+        'Water the plants': (day(-2), None, None, None, False),
+        'Take out trash and recycling': (day(0), None, DAN.sub, None, False),
+        'Clean the litter box': (day(0), TaskState.IN_PROGRESS, TEELA.sub, None, False),
+        'Replace HVAC filter': (day(1), TaskState.BLOCKED, None, 'Filter is on order', False),
+        'Vacuum the living room': (day(2), None, DAN.sub, None, False),
+        'Wash the bedding': (day(4), None, TEELA.sub, None, False),
+        'Change the water filter': (day(5), None, DAN.sub, None, False),
+        'Clean the gutters': (day(6), None, None, None, True),
+        'Fix the garden gate': (None, None, TEELA.sub, None, False),
     }
-    done = {task.summary: task.completed.astimezone(TIMEZONE).date() for task in tasks if task.completed}
+    done = {task.summary: task.completed.astimezone(TIMEZONE).date() for task in loaded.tasks if task.completed}
     assert done == {'Feed the cat': TODAY, 'Empty the dishwasher': TODAY}
+
+
+def test_the_households_chores_are_running_on_demand_or_not_running(loaded: _Loaded):
+    open_tasks = [task for task in loaded.tasks if task.is_open]
+    in_chain = {task.template_id for task in open_tasks if not task.one_time}
+    with_open_task = {task.template_id for task in open_tasks}
+    running = {chore.summary for chore in loaded.chores if chore.id in in_chain}
+    on_demand = {
+        chore.summary
+        for chore in loaded.chores
+        if isinstance(chore.schedule, NoSchedule) and chore.id not in with_open_task
+    }
+    not_running = {
+        chore.summary
+        for chore in loaded.chores
+        if not isinstance(chore.schedule, NoSchedule) and chore.id not in in_chain
+    }
+
+    assert running == {
+        'Water the plants',
+        'Take out trash and recycling',
+        'Clean the litter box',
+        'Replace HVAC filter',
+    }
+    assert on_demand == {'Deep clean the fridge', 'Descale the kettle'}
+    assert not_running == {'Clean the gutters', 'Winterize the sprinklers'}
+
+    ids = {chore.summary: chore.id for chore in loaded.chores}
+    one_offs = ('Vacuum the living room', 'Wash the bedding', 'Change the water filter', 'Fix the garden gate')
+    assert {task.summary: task.template_id for task in open_tasks} == {
+        **{summary: ids[summary] for summary in running | {'Clean the gutters'}},
+        **dict.fromkeys(one_offs),
+    }

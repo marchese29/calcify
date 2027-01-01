@@ -11,10 +11,10 @@ test('a seeded member sees a seeded task, two days late', async ({ page }) => {
     while (!text.includes('\n\n')) text += (await reader.read()).value ?? '';
     await reader.cancel();
     const data = text.split('\n').find((line) => line.startsWith('data: '))!;
-    const snapshot: { tasks: { summary: string; due: string }[] } = JSON.parse(data.slice(6));
+    const snapshot: { timezone: string; tasks: { summary: string; due: string }[] } = JSON.parse(data.slice(6));
     const task = snapshot.tasks.find((each) => each.summary === summary)!;
-    // en-CA writes a date as YYYY-MM-DD. The browser's timezone is the household's.
-    const today = new Date().toLocaleDateString('en-CA');
+    // en-CA writes a date as YYYY-MM-DD.
+    const today = new Date().toLocaleDateString('en-CA', { timeZone: snapshot.timezone });
     return (Date.parse(task.due) - Date.parse(today)) / 86_400_000;
   }, 'Water the plants');
 

@@ -17,6 +17,7 @@ from calcify.api import Context, Membership, TemplateCatalog, attach
 from calcify.app import app
 from calcify.db import Database
 from calcify.model.config import OidcConfig
+from calcify.model.kept_etags import KeptETags
 from calcify.state import load_state
 from tests.support.account import TIMEZONE
 from tests.support.api import session_cookie, sign_in
@@ -48,7 +49,9 @@ def attached(tmp_path: Path, clock: Clock, public_url: str, monkeypatch: pytest.
         oidc = OidcConfig('http://127.0.0.1:1', 'calcify', 'test-client-secret')
         state = asyncio.run(load_state(InMemoryTaskStore([])))
         membership, templates = Membership(database), TemplateCatalog(database)
-        context = Context(database, public_url, oidc, state, state, state, state, membership, templates, TIMEZONE)
+        context = Context(
+            database, public_url, oidc, state, state, state, state, membership, templates, TIMEZONE, KeptETags()
+        )
         attach(app, context)
         yield context
 

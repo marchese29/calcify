@@ -19,6 +19,7 @@ from calcify.config import ConfigError, load_config
 from calcify.db import Database, StoredCheckpoint, StoredDefinitions
 from calcify.frontend import serve_front_end
 from calcify.model.config import CalDavConfig
+from calcify.model.kept_etags import KeptETags
 from calcify.reactor import Reactor, TaskActions
 from calcify.sources import ChangeSource, JmapPush, Polling, open_jmap_stream
 from calcify.state import State, load_state
@@ -135,6 +136,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 membership = Membership(database)
                 templates = TemplateCatalog(database)
                 push = push_source(config.caldav)
+                kept_etags = KeptETags()
                 context = Context(
                     database,
                     config.public_url,
@@ -146,6 +148,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                     membership,
                     templates,
                     config.timezone,
+                    kept_etags,
                     config.admin,
                     push=push,
                     stopping=stopping,
@@ -160,7 +163,13 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                     definitions=definitions,
                     checkpoint=StoredCheckpoint(database),
                     actions=TaskActions(
-                        writer=state, reader=state, definitions=definitions, timezone=config.timezone, now=now
+                        writer=state,
+                        reader=state,
+                        definitions=definitions,
+                        first_dates=templates,
+                        timezone=config.timezone,
+                        now=now,
+                        kept_etags=kept_etags,
                     ),
                     now=now,
                 )

@@ -12,10 +12,11 @@ from calcify.api.schemas import InstanceCreate, Template, TemplateCreate, Templa
 from calcify.api.template_bodies import KnownIds, UnknownId, new_template, patched_template
 from calcify.api.wire import wire_template, wire_write_result
 from calcify.db import NoSuchTemplate
-from calcify.model.assignment import assign
+from calcify.model.assignment import assign, assignee_in_turn
+from calcify.model.first_dates import first_date_gained
 from calcify.model.instances import new_instance
 from calcify.model.ports import NotFound
-from calcify.model.schedules import first_due
+from calcify.model.schedules import due_of, first_occurrence, one_time_occurrence, started
 
 router = APIRouter(prefix='/templates', tags=['templates'])
 
@@ -56,28 +57,37 @@ async def delete_template(template_id: TemplateId, context: AttachedContext) -> 
 
 @router.post('/{template_id}/instances', status_code=status.HTTP_201_CREATED)
 async def create_instance(template_id: TemplateId, body: InstanceCreate, context: AttachedContext) -> WriteResult:
-    """Create an instance of a template, such as the Start button for a template that isn't running."""
+    """Create an instance of a template: Start for one that isn't running, or "Do one now" with ``one_time``."""
     with answering_refusals(takes_if_match=False):
         template = await run_in_threadpool(context.database.template, template_id)
         if template is None:
             raise NoSuchTemplate(template_id)
         members = await run_in_threadpool(context.database.members)
+        one_time = bool(body.one_time)
+        today = datetime.fromtimestamp(context.clock(), context.timezone).date()
+        # "Do one now" gives the chore no first date
+        schedule = template.schedule if one_time else started(template.schedule, today)
         due = body.due
         if due is None:
-            today = datetime.fromtimestamp(context.clock(), context.timezone).date()
-            due = first_due(template.schedule, today=today, timezone=context.timezone)
+            occurrence = one_time_occurrence if one_time else first_occurrence
+            due = due_of(occurrence(schedule, template.due_rule, today=today, timezone=context.timezone))
         instance = new_instance(
             template,
             uid=str(uuid4()),
             list_id=template.list_id if body.list_id is None else body.list_id,
             due=due,
-            assignee=None,
+            assignee=assignee_in_turn(template, context.reader.tasks(), members, just_finished=None),
             prev_uid=None,
+            one_time=one_time,
         )
-        task = assign(instance, body.assignee, members)
+        # one that is named wins, whoever's turn it is
+        task = instance if body.assignee is None else assign(instance, body.assignee, members)
         try:
             stored = await context.writer.create(task)
         except NotFound as error:
             # The list is not part of the path here, so it is an id that names nothing.
             raise UnknownId(str(error)) from error
+        # after the write, so that a Start that fails leaves the date unset
+        if (starts := first_date_gained(template.schedule, schedule)) is not None:
+            _ = await context.templates.set_first_date(template, starts)
         return wire_write_result(stored)

@@ -1,0 +1,53 @@
+name: Browser tests
+
+# The tests drive a real calcify server, so a server change can break them too: sign-in, the session cookie, how the
+# client is served and the config file all take part. Hence more paths than web.yml has.
+on:
+  push:
+    branches: [main]
+    paths: &paths
+      - web/**
+      - src/**
+      - tests/support/**
+      - pyproject.toml
+      - uv.lock
+      - .github/workflows/browser.yml
+  pull_request:
+    paths: *paths
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  browser:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: web
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v10.4.2
+        with:
+          enable-cache: true
+      - run: uv sync --locked
+      - uses: actions/setup-node@v7
+        with:
+          node-version-file: web/.nvmrc
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      # Builds the app and starts the stack by itself.
+      - run: npm run test:browser
+      # The traces of the tests that failed.
+      - uses: actions/upload-artifact@v7
+        if: failure()
+        with:
+          name: browser-test-results
+          path: web/test-results
+          if-no-files-found: ignore
+          retention-days: 7

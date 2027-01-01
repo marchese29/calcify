@@ -3,11 +3,11 @@
 from dataclasses import dataclass
 from datetime import date
 from datetime import time as TimeOfDay
-from enum import Enum, StrEnum, auto
+from enum import Enum, auto
 from typing import Final, Literal
 
-from calcify.model.duration import CalendarDuration
-from calcify.model.pattern import check_pattern
+from calcify.model.duration import CalendarDuration, Months
+from calcify.model.pattern import WeekendRule, check_pattern
 from calcify.model.tasks import Alarm, ListId, MemberId, TemplateId
 
 _DAY = 86400
@@ -21,13 +21,15 @@ class InvalidSchedule(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class CalendarSchedule:
-    """Due at the next point of a repeating calendar pattern."""
+    """The schedule date is the next point of a repeating calendar pattern, as the weekend rule moves it."""
 
     pattern: str
     """The value of an RRULE, such as ``FREQ=WEEKLY;BYDAY=TU``."""
-    starts: date
-    """The first day the pattern may fall on."""
+    starts: date | None
+    """The first day the pattern may fall on. ``None`` until the chore is first made, which sets it."""
     time: TimeOfDay | None = None
+    weekend: WeekendRule = WeekendRule.KEEP
+    """Moves a point that falls on a weekend, which can be to a day before ``starts``."""
 
     def __post_init__(self):
         try:
@@ -38,12 +40,14 @@ class CalendarSchedule:
 
 @dataclass(frozen=True, slots=True)
 class AfterCompletionSchedule:
-    """Due this long after the previous instance was completed."""
+    """The schedule date is this long after the previous instance was completed."""
 
-    interval: CalendarDuration
+    interval: CalendarDuration | Months
     time: TimeOfDay | None = None
 
     def __post_init__(self):
+        if isinstance(self.interval, Months):  # in range as constructed, and whole days
+            return
         # both parts have one sign, so the sum has it too
         if not 0 < self.interval.days * _DAY + self.interval.seconds <= _LONGEST_INTERVAL:
             raise InvalidSchedule('the interval must be more than zero and at most 36525 days')
@@ -53,18 +57,10 @@ class AfterCompletionSchedule:
 
 @dataclass(frozen=True, slots=True)
 class NoSchedule:
-    """No due date."""
+    """The schedule date is the day the instance is made."""
 
 
 type Schedule = CalendarSchedule | AfterCompletionSchedule | NoSchedule
-
-
-class WeekendRule(StrEnum):
-    """What becomes of a schedule date on a Saturday or Sunday."""
-
-    KEEP = 'keep'
-    BEFORE = 'before'
-    AFTER = 'after'
 
 
 @dataclass(frozen=True, slots=True)
@@ -94,7 +90,7 @@ type DueRule = SameDay | DueWindow | NoDeadline
 
 @dataclass(frozen=True, slots=True)
 class ScheduleDue:
-    """Due per the created template's schedule."""
+    """Due per the created template's schedule and due rule."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -156,7 +152,6 @@ class CreateAction:
     due: ActionDue
     list_id: ListId | None
     """``None`` means the created template's list."""
-    assignee: AssigneeRule
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +176,9 @@ class Template:
     list_id: ListId
     """The default list for instances."""
     schedule: Schedule
+    due_rule: DueRule
+    assignee: AssigneeRule
+    """Who a new instance goes to."""
     on_completed: tuple[Action, ...]
     """Run in order when an instance is completed."""
     apply_edits_to_open_instances: bool

@@ -3,21 +3,23 @@
 import asyncio
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
+from dataclasses import replace
+from datetime import date
 
 from fastapi.concurrency import run_in_threadpool
 
 from calcify.db import Database, NoSuchTemplate
-from calcify.model.changes import TemplateAdded, TemplateChange, TemplateDeleted, TemplateUpdated
+from calcify.model.changes import TemplateAdded, TemplateChange, TemplateDeleted, TemplateStarted, TemplateUpdated
 from calcify.model.ports import TemplateSubscription
 from calcify.model.tasks import TemplateId
-from calcify.model.templates import Template
+from calcify.model.templates import CalendarSchedule, Template
 from calcify.subscriber import Changes
 
 MAX_PENDING_TEMPLATE_CHANGES = 100
 
 
 class TemplateCatalog:
-    """The one way ``calcify.api`` changes the templates, and a ``TemplateFeed``. Use it from one event loop."""
+    """The one way the templates are changed, a ``TemplateFeed`` and ``FirstDates``. Use it from one event loop."""
 
     def __init__(self, database: Database, *, max_pending: int = MAX_PENDING_TEMPLATE_CHANGES):
         self._database = database
@@ -61,6 +63,17 @@ class TemplateCatalog:
             after = change(before)
             await run_in_threadpool(self._database.replace_template, after)
             self._tell(TemplateUpdated(before, after))
+        return after
+
+    async def set_first_date(self, template: Template, starts: date) -> Template | None:
+        """As ``FirstDates`` says."""
+        async with self._lock:
+            held = await run_in_threadpool(self._database.template, template.id)
+            if held is None or not isinstance(held.schedule, CalendarSchedule) or held.schedule != template.schedule:
+                return held
+            after = replace(held, schedule=replace(held.schedule, starts=starts))
+            await run_in_threadpool(self._database.replace_template, after)
+            self._tell(TemplateStarted(after))
         return after
 
     async def remove(self, template_id: TemplateId):

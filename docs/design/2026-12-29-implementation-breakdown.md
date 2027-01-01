@@ -9,7 +9,8 @@ This proposes how to build calcify as described in [CalDAV as calcify's storage
 layer](2026-11-21-caldav-storage.md): five phases (0 to 4), four swim lanes, and
 the epics, stories and tasks inside them. Dan agreed it on 2026-12-29, and its
 phases and epics are loaded into beads. On 2026-12-30 the old phase 5 was
-folded into phase 4 as E4.4.
+folded into phase 4 as E4.4. Phase 5 was added on 2026-12-31, and the front
+end's phases (6 to 8) and lanes on 2027-01-01: see section 8.
 
 Terms used throughout:
 
@@ -48,10 +49,10 @@ server, driving calcify only through its HTTP API. A phase is done when its
 test passes. The workflow then stops so you can review the structure of the
 code before the next phase builds on it.
 
-There is no front end in this plan. Phases are judged by API tests alone, and
-the web client gets its own plan once its design is done. Phase 5 is the last
-server phase before that plan: it came from comparing the client's wireframes
-with the server on 2026-12-31.
+Phases 0 to 5 are server phases, judged by API tests alone. Phase 5 is the last
+of them: it came from comparing the web client's wireframes with the server on
+2026-12-31. The web client's own phases, 6 to 8, are in section 8. They are
+judged by browser tests and by Dan's look at each phase's screenshots.
 
 Risks 3 and 4 (clients purging completed tasks, completed instances piling up)
 can only be answered by months of use, so they are watched from phase 3 onward
@@ -450,3 +451,237 @@ there by its bead.
   [6.6]
 - `POST /schedules/preview` returns the next dates a schedule would give.
   [6.6, 7.3]
+
+## 8. Front end
+
+Agreed with Dan on 2027-01-01. The front end is the web client in `web/`,
+built from the wireframe boards in `docs/wireframes/`. Its phases run through
+the front-end phase workflow, described in [Front-end phase
+workflow](2026-12-31-frontend-phase-workflow.md). Phases 6 to 8 and their epics
+are not in beads yet.
+
+### 8.1 Phases
+
+Nothing here starts before phase 5 closes.
+
+| Phase | Goal | Phase test (browser, runs in CI) |
+| --- | --- | --- |
+| UI prep | What a front-end phase needs before it can start. Not a phase: a short list of stories. The first part merged on 2027-01-01: the project in `web/`, its checks in CI, and the boards with a picture of each. The second part waits for phase 5 | None |
+| 6. Dashboard | Sign in on a phone and see the household's tasks, live. Nothing can be changed yet. Runs alone, with no lane beside it, so it sets the look and shows how far the workflow can be trusted | A member signs in and sees the seeded tasks under Overdue, Today, Coming up and Done today. Mine shows only theirs. A task changed on the server appears without a reload |
+| 7. Acting on tasks, and the chore screens | Everything done to something that already exists: tick it off, hand it over, postpone, skip, block; browse chores, start and stop them | A task is ticked done and un-ticked, postponed, skipped and the skip taken back, blocked with a reason and unblocked, handed to the other member. A stopped chore is started, "Do one now" makes one task, and the chore is stopped again |
+| 8. Making and editing | A one-off task, a new chore with any schedule, and editing a chore that is already running | A one-off task is made and shows on the dashboard. A chore on the 15th with two people taking turns is made and its first task appears. An edit changes the open task when asked, and leaves it alone when not |
+
+Each phase's test is split by epic: every epic ends with one browser test
+story for its part. A phase is done when the whole browser suite passes on
+main and Dan has looked over the phase's screenshot packs. What Dan rejects is
+written into the style file before the next phase starts.
+
+### 8.2 Swim lanes
+
+The server's lanes follow server modules, so they do not fit the front end.
+These follow screens, so each lane edits its own folders in `web/`. The shared
+pieces are the one shared surface, as `calcify.model` is on the server: they
+are agreed in a contract story at the start of each phase and changed only by
+the Shared lane.
+
+| Lane | Owns | Main work |
+| --- | --- | --- |
+| Shared | App frame, sign-in, live data, style, shared pieces | Calls to the server, the event stream's store, the nav, sheets, pickers and form fields that more than one screen uses |
+| Tasks | Dashboard, task view, one-off tasks | Everything about a single task |
+| Chores | Chore list, chore page, chore forms | Everything about a chore |
+| Ops | Browser tests, seed data, CI | The browser test harness, the sample household, the browser test story that ends each epic |
+
+Phase 6 runs one lane at a time. In phases 7 and 8 the Tasks and Chores lanes
+run side by side once the phase's contract epic has merged. Inside a lane,
+stories stack in order.
+
+### 8.3 Epics
+
+Each epic names its lane, its review loop and the boards it is checked against.
+iPhone (393×852) is always checked. A Duo size is named only where the boards
+show a layout of their own. The other Duo boards are the iPhone layout made
+wider: they are listed as "sweep" and are covered by the Duo sweep at the
+phase gate.
+
+#### UI prep, second part
+
+**Browser test harness** (Ops, full loop)
+
+- Playwright in `web/`, with one test that signs in and sees the placeholder
+  page.
+- A CI job that builds the app and runs the suite against a real calcify
+  server, the CalDAV test server and the test identity provider.
+
+**Seed data and a fixed "today"** (Ops, full loop)
+
+- One command that starts the server with the boards' sample household.
+- A way to pin "today", so "2d late" and "In 5 days" stay true in tests and
+  screenshots.
+- Signing in through the dev server. This needs E5.2.
+
+**Style file, first draft** (Shared, light loop)
+
+- The rules reviewers compare every screen with: type, spacing, colour, touch
+  sizes, wording. It starts from the boards as drawn and is kept short. The
+  phase 6 gate is where it grows.
+- The rest of the Frontend section of `.claude/review-loop.md`.
+
+#### Phase 6: Dashboard
+
+**E6.1 App frame, sign-in and live data** (Shared, full loop)
+
+- Typed calls to the server under `/api`, and the event stream kept in one
+  store that reconnects by itself.
+- The signed-out page, sign-in, sign-out, and the plain page a failed sign-in
+  lands on.
+- The frame: a bottom nav with Dashboard, All chores, New and Admin. The three
+  later screens are placeholders.
+- The style file's tokens wired in, so every later screen uses them.
+- Boards: the nav and frame from `Main`.
+
+**E6.2 Dashboard list** (Tasks, frontend loop, iPhone)
+
+- Household and Mine tabs.
+- Groups with counts: Overdue, Today, Coming up, Done today. Tasks with no
+  deadline get their own group at the bottom.
+- The task card: title, due label, who has it or an empty circle, the "Needs:"
+  line on a blocked task, the in-progress mark.
+- "+N more", and what each group and the whole page show when empty.
+- Changes from the server appear in place.
+- Boards: `Main`, `iphone-mine`.
+
+**E6.3 Dashboard on the folded Duo** (Tasks, frontend loop, 466×678 and
+678×466)
+
+- The nav moves to the right edge upright and the left edge sideways.
+- The card's pill and status fit the narrower column.
+- Boards: `duo-outer-upright`, `duo-outer-sideways`. Sweep:
+  `duo-inner-portrait`, `duo-p-mine`.
+
+#### Phase 7: Acting on tasks, and the chore screens
+
+**E7.1 Contract: shared pieces** (Shared, full loop)
+
+- The bottom sheet, and the "Who's doing it?" picker both lanes use.
+- The action calls, with the message shown when someone else changed the task
+  first.
+- Boards: `iphone-handoff`, `task-view-pick`.
+
+**E7.2 Card actions** (Tasks, frontend loop, iPhone)
+
+- Tick a task done and take it back. Swipe a card to Done.
+- The "Postpone or skip" sheet, with a way to take a skip back.
+- The "Blocked" sheet with a free-text reason.
+- "Who's doing it?" from the card.
+- Boards: `iphone-swipe`, `iphone-postpone`, `iphone-blocked`,
+  `iphone-handoff`. Sweep: `duo-p-swipe`, `duo-p-postpone`, `duo-p-blocked`,
+  `duo-p-handoff`.
+
+**E7.3 Task view** (Tasks, frontend loop, iPhone)
+
+- One task on its own page: not started, in progress, blocked.
+- Start, block, unblock (back to to do), done, hand over.
+- A one-off task and a chore's task, which links to its chore.
+- Boards: `task-view-oneoff`, `task-view-progress`, `task-view-blocked`,
+  `task-view-pick`. Sweep: `task-view-duo-portrait`.
+
+**E7.4 Dashboard beside a task** (Tasks, frontend loop, 890×626)
+
+- Unfolded and sideways, the list sits on the left and the selected task on
+  the right.
+- Boards: `duo-inner-landscape`, `task-view-duo-landscape`.
+
+**E7.5 All chores list** (Chores, frontend loop, iPhone)
+
+- Groups: Running, On demand, Not running, with when each is next due or was
+  last done.
+- Swipe a card to "Do one now".
+- Boards: `chores-list`, `chores-list-swipe`. Sweep: `chores-duo-p-list`,
+  `chores-duo-p-swipe`.
+
+**E7.6 Chore page** (Chores, frontend loop, iPhone)
+
+- One chore: how it repeats in plain words, who takes turns and whose turn it
+  is, its open task, its history.
+- Running, not running and on-demand versions.
+- "Stop this chore", and starting a stopped one through "When does it start?".
+- Boards: `chore-page-running`, `chore-page-stopped`, `chore-page-ondemand`,
+  `chore-page-start`. Sweep: `chores-duo-p-page`.
+
+**E7.7 Chores beside a chore** (Chores, frontend loop, 890×626)
+
+- Unfolded and sideways, the chore list on the left and the selected chore's
+  page on the right.
+- Boards: `chores-duo-landscape`.
+
+#### Phase 8: Making and editing
+
+**E8.1 Contract: form pieces** (Shared, full loop)
+
+- Text field, choice rows, the stepper, and how a form shows a mistake.
+- The date sheets, and the "What are you making?" sheet behind the nav's New
+  button.
+- Boards: `task-new-choice`, `task-due`.
+
+**E8.2 New one-off task** (Tasks, frontend loop, iPhone)
+
+- The form: name, when it is due, who is doing it.
+- Saved, it appears on the dashboard in the right group.
+- Boards: `task-form`, `task-due`, `task-who`, `task-added`.
+
+**E8.3 New chore: the basics** (Chores, frontend loop, iPhone)
+
+- The form, "How does it repeat?", and the "After it's done" interval.
+- "Done by": one person, or people taking turns in an order.
+- More options: which list. Custom rules stay out.
+- Boards: `new-chore-filled`, `new-chore-kinds`, `new-chore-elapsed`,
+  `new-chore-who-single`, `new-chore-who-turns`, `new-chore-more`.
+
+**E8.4 New chore: calendar and deadlines** (Chores, frontend loop, iPhone)
+
+- On the calendar: a day of the month, a weekday of the month, every few
+  months.
+- "When does it start?" and "When is it due?", with some time after or no
+  deadline.
+- The "Next:" dates shown as you choose, asked from the server.
+- Boards: `new-chore-cal-dom`, `new-chore-cal-wom`, `new-chore-cal-quarterly`,
+  `new-chore-starts`, `new-chore-due`, `new-chore-due-none`.
+
+**E8.5 Edit a chore** (Chores, frontend loop, iPhone)
+
+- The new-chore form opened on an existing chore.
+- When a change would touch the open task, ask: change it too, or leave it as
+  it is.
+- Boards: `edit-chore`, `edit-chore-apply`, `edit-chore-keep`.
+
+### 8.4 Dependencies
+
+- E6.1 comes before E6.2, and E6.3 stacks on E6.2.
+- E7.1 and E8.1 come first in their phases; both lanes wait on them.
+- E7.4 needs E7.3, and E7.7 needs E7.5 and E7.6.
+- E8.5 needs E8.3 and E8.4.
+
+What each phase leans on in phase 5:
+
+| Front-end work | Needs from the server |
+| --- | --- |
+| Phase 6 | Hosting under `/api`, the timezone and the admin flag (E5.2); task state on the stream (E5.3); today's finished tasks (E5.4) |
+| Phase 7, Tasks lane | Start, block, unblock, take a skip back (E5.3); postponing keeps the time (E5.5) |
+| Phase 7, Chores lane | Turns and history owned by the chore, "Do one now" (E5.4) |
+| Phase 8 | Due windows and calendar rules (E5.5); an edit with or without the open task, and the date preview (E5.6) |
+
+### 8.5 Decisions
+
+Agreed with Dan on 2027-01-01.
+
+1. **Three front-end phases.** The Dashboard first and alone, then two phases
+   with two lanes each. This replaces the earlier list of five phases in a
+   row.
+2. **The look.** The style file starts from the boards as drawn. Dan changes it
+   at the phase 6 gate.
+3. **The Dashboard is read-only in phase 6.** Ticking a task off comes in E7.2.
+4. **Screens with no board.** Admin and the dashboard's filter button stay
+   placeholders until they are drawn. The signed-out page is built plain in
+   E6.1.
+5. **The nav item is "New".** It opens the "What are you making?" sheet. The
+   older boards that say "New chore" are out of date.

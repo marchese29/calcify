@@ -33,6 +33,8 @@ DEFAULTS: dict[str, Any] = {
     'categories': [],
     'alarm': None,
     'schedule': {'kind': 'none'},
+    'due_rule': {'kind': 'same_day'},
+    'assignee': {'kind': 'nobody'},
     'on_completed': [],
     'settings': {'apply_edits_to_open_instances': True},
 }
@@ -44,29 +46,23 @@ EVERY_FIELD: dict[str, Any] = {
     'categories': ['kitchen', 'evening'],
     'alarm': {'before_due': 'PT15M'},
     'list_id': CHORES.id,
-    'schedule': {'kind': 'calendar', 'pattern': 'FREQ=DAILY', 'starts': '2027-01-02', 'time': '19:30:00'},
+    'schedule': {
+        'kind': 'calendar',
+        'pattern': 'FREQ=DAILY',
+        'starts': '2027-01-02',
+        'time': '19:30:00',
+        'weekend': 'after',
+    },
+    'due_rule': {'kind': 'window', 'length': 'P7D'},
+    'assignee': {'kind': 'rotation', 'members': ['sam', 'dan']},
     'on_completed': [
         {
             'kind': 'create',
             'template_id': EMPTY.id,
             'due': {'kind': 'offset', 'offset': 'PT4H'},
             'list_id': ERRANDS.id,
-            'assignee': {'kind': 'fixed', 'member': 'dan'},
         },
-        {
-            'kind': 'create',
-            'template_id': EMPTY.id,
-            'due': {'kind': 'schedule'},
-            'list_id': None,
-            'assignee': {'kind': 'rotation', 'members': ['sam', 'dan']},
-        },
-        {
-            'kind': 'create',
-            'template_id': EMPTY.id,
-            'due': {'kind': 'schedule'},
-            'list_id': None,
-            'assignee': {'kind': 'nobody'},
-        },
+        {'kind': 'create', 'template_id': EMPTY.id, 'due': {'kind': 'schedule'}, 'list_id': None},
         {
             'kind': 'update',
             'template_id': EMPTY.id,
@@ -169,13 +165,145 @@ def test_every_field_of_a_body_is_kept(run: Callable[[Test], None]):
     [
         {'kind': 'after_completion', 'interval': 'P4D', 'time': '08:00:00'},
         {'kind': 'after_completion', 'interval': 'PT4H', 'time': None},
-        {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY;BYDAY=TU', 'starts': '2027-01-05', 'time': None},
+        {'kind': 'after_completion', 'interval': 'P3M', 'time': '08:00:00'},
+        {
+            'kind': 'calendar',
+            'pattern': 'FREQ=WEEKLY;BYDAY=TU',
+            'starts': '2027-01-05',
+            'time': None,
+            'weekend': 'keep',
+        },
         {'kind': 'none'},
     ],
 )
 def test_each_schedule_is_kept(run: Callable[[Test], None], schedule: dict[str, Any]):
     async def test(calcify: Calcify):
         assert (await calcify.create(MINIMAL | {'schedule': schedule}))['schedule'] == schedule
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('named', 'shown'),
+    [
+        pytest.param({}, 'keep', id='left out'),
+        *(pytest.param({'weekend': value}, value, id=value) for value in ('keep', 'before', 'after')),
+    ],
+)
+def test_each_weekend_rule_is_taken_and_shown(run: Callable[[Test], None], named: dict[str, str], shown: str):
+    schedule = calendar('FREQ=DAILY') | named
+
+    async def test(calcify: Calcify):
+        created = await calcify.create(MINIMAL | {'schedule': schedule})
+        other = await calcify.create(MINIMAL)
+
+        changed = await calcify.change(other['id'], {'schedule': schedule})
+
+        assert (created['schedule']['weekend'], changed['schedule']['weekend']) == (shown, shown)
+        async with calcify.client.stream('GET', '/api/events') as later:
+            snapshot = await EventStream(later).event()
+            held = {template['id']: template['schedule'] for template in snapshot.data['templates']}
+            assert (held[created['id']]['weekend'], held[other['id']]['weekend']) == (shown, shown)
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    'schedule',
+    [
+        pytest.param({'kind': 'calendar', 'pattern': 'FREQ=DAILY', 'starts': '2027-01-05', 'weekend': None}, id='null'),
+        pytest.param(
+            {'kind': 'calendar', 'pattern': 'FREQ=DAILY', 'starts': '2027-01-05', 'weekend': 'skip'}, id='unknown'
+        ),
+        pytest.param({'kind': 'after_completion', 'interval': 'P4D', 'weekend': 'keep'}, id='after completion'),
+        pytest.param({'kind': 'none', 'weekend': 'keep'}, id='no schedule'),
+    ],
+)
+@pytest.mark.parametrize(('method', 'path'), [('POST', '/api/templates'), ('PATCH', f'/api/templates/{EMPTY.id}')])
+def test_a_refused_weekend_rule_changes_nothing(
+    run: Callable[[Test], None], method: str, path: str, schedule: dict[str, Any]
+):
+    async def test(calcify: Calcify):
+        response = await calcify.client.request(method, path, json=MINIMAL | {'schedule': schedule})
+
+        assert response.status_code == 422
+        await calcify.assert_nothing_happened()
+
+    run(test)
+
+
+@pytest.mark.parametrize('named', [{'starts': None}, {}], ids=['null', 'left out'])
+def test_a_calendar_schedule_needs_no_first_date(run: Callable[[Test], None], named: dict[str, None]):
+    schedule = {'kind': 'calendar', 'pattern': 'FREQ=DAILY;INTERVAL=7;BYDAY=MO'} | named
+
+    async def test(calcify: Calcify):
+        created = await calcify.create(MINIMAL | {'schedule': schedule})
+
+        assert created['schedule']['starts'] is None
+        async with calcify.client.stream('GET', '/api/events') as later:
+            snapshot = await EventStream(later).event()
+            held = {template['id']: template['schedule'] for template in snapshot.data['templates']}
+            assert held[created['id']]['starts'] is None
+
+    run(test)
+
+
+@pytest.mark.parametrize('named', [{'starts': None}, {}], ids=['null', 'left out'])
+def test_a_patch_keeps_the_first_date_unless_it_names_the_schedule(run: Callable[[Test], None], named: dict[str, None]):
+    async def test(calcify: Calcify):
+        template_id = (await calcify.create(MINIMAL | {'schedule': calendar('FREQ=DAILY')}))['id']
+
+        renamed = await calcify.change(template_id, {'summary': 'Renamed'})
+        cleared = await calcify.change(template_id, {'schedule': {'kind': 'calendar', 'pattern': 'FREQ=DAILY'} | named})
+
+        assert (renamed['schedule']['starts'], cleared['schedule']['starts']) == ('2027-01-05', None)
+
+    run(test)
+
+
+def test_an_interval_in_months_is_patched_in_and_shown_in_the_snapshot(run: Callable[[Test], None]):
+    schedule = after_completion('P3M')
+
+    async def test(calcify: Calcify):
+        template_id = (await calcify.create(MINIMAL))['id']
+
+        assert (await calcify.change(template_id, {'schedule': schedule}))['schedule'] == schedule
+        async with calcify.client.stream('GET', '/api/events') as later:
+            snapshot = await EventStream(later).event()
+            held = {template['id']: template['schedule'] for template in snapshot.data['templates']}
+            assert held[template_id] == schedule
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        *(
+            pytest.param({'schedule': {'kind': 'after_completion', 'interval': interval}}, id=name)
+            for name, interval in [
+                ('zero months', 'P0M'),
+                ('too many months', 'P1201M'),
+                ('signed months', '-P1M'),
+                ('months and days', 'P1M2D'),
+                ('years', 'P1Y'),
+                ('no count', 'PM'),
+                ('5000 digits', f'P{"9" * 5000}M'),
+            ]
+        ),
+        pytest.param({'alarm': {'before_due': 'P1M'}}, id='alarm in months'),
+        pytest.param(
+            {'on_completed': [{'kind': 'create', 'due': {'kind': 'offset', 'offset': 'P1M'}}]}, id='offset in months'
+        ),
+    ],
+)
+def test_a_refused_duration_changes_nothing(run: Callable[[Test], None], body: dict[str, Any]):
+    async def test(calcify: Calcify):
+        created = await calcify.client.post('/api/templates', json=MINIMAL | body)
+        patched = await calcify.client.patch(f'/api/templates/{EMPTY.id}', json=body)
+
+        assert (created.status_code, patched.status_code) == (422, 422)
+        await calcify.assert_nothing_happened()
 
     run(test)
 
@@ -221,28 +349,114 @@ def test_an_update_keeps_only_what_it_names(run: Callable[[Test], None], changes
     run(test)
 
 
+@pytest.mark.parametrize(
+    ('rule', 'shown'),
+    [
+        pytest.param({'kind': 'same_day'}, {'kind': 'same_day'}, id='same day'),
+        pytest.param({'kind': 'window', 'length': 'P7D'}, {'kind': 'window', 'length': 'P7D'}, id='a week'),
+        pytest.param({'kind': 'window', 'length': 'P2W'}, {'kind': 'window', 'length': 'P14D'}, id='two weeks'),
+        pytest.param({'kind': 'window', 'length': 'P36525D'}, {'kind': 'window', 'length': 'P36525D'}, id='longest'),
+        pytest.param({'kind': 'no_deadline'}, {'kind': 'no_deadline'}, id='no deadline'),
+    ],
+)
+def test_each_due_rule_is_kept_and_replaced(run: Callable[[Test], None], rule: dict[str, Any], shown: dict[str, Any]):
+    async def test(calcify: Calcify):
+        created = await calcify.create(MINIMAL | {'due_rule': rule})
+        other = await calcify.create(MINIMAL | {'due_rule': {'kind': 'window', 'length': 'P1D'}})
+
+        changed = await calcify.change(other['id'], {'due_rule': rule})
+        renamed = await calcify.change(other['id'], {'summary': 'Renamed'})
+
+        assert (created['due_rule'], changed['due_rule'], renamed['due_rule']) == (shown, shown, shown)
+        async with calcify.client.stream('GET', '/api/events') as later:
+            snapshot = await EventStream(later).event()
+            held = {template['id']: template['due_rule'] for template in snapshot.data['templates']}
+            assert (held[created['id']], held[other['id']]) == (shown, shown)
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    'rule',
+    [
+        pytest.param(None, id='null'),
+        pytest.param({'kind': 'window'}, id='no length'),
+        *(
+            pytest.param({'kind': 'window', 'length': length}, id=length)
+            for length in ('P0D', '-P1D', 'PT24H', 'P1M', 'P36526D')
+        ),
+    ],
+)
+@pytest.mark.parametrize(('method', 'path'), [('POST', '/api/templates'), ('PATCH', f'/api/templates/{EMPTY.id}')])
+def test_a_refused_due_rule_changes_nothing(run: Callable[[Test], None], method: str, path: str, rule: object):
+    async def test(calcify: Calcify):
+        response = await calcify.client.request(method, path, json=MINIMAL | {'due_rule': rule})
+
+        assert response.status_code == 422
+        await calcify.assert_nothing_happened()
+
+    run(test)
+
+
+RULES = [
+    pytest.param({'kind': 'fixed', 'member': 'dan'}, id='fixed'),
+    pytest.param({'kind': 'rotation', 'members': ['sam', 'dan']}, id='rotation'),
+    pytest.param({'kind': 'nobody'}, id='nobody'),
+]
+
+
+@pytest.mark.parametrize('rule', RULES)
+def test_each_assignee_rule_is_kept_and_replaced(run: Callable[[Test], None], rule: dict[str, Any]):
+    async def test(calcify: Calcify):
+        created = await calcify.create(MINIMAL | {'assignee': rule})
+        other = await calcify.create(MINIMAL | {'assignee': {'kind': 'fixed', 'member': 'sam'}})
+
+        changed = await calcify.change(other['id'], {'assignee': rule})
+
+        assert (created['assignee'], changed['assignee']) == (rule, rule)
+        async with calcify.client.stream('GET', '/api/events') as later:
+            snapshot = await EventStream(later).event()
+            held = {template['id']: template['assignee'] for template in snapshot.data['templates']}
+            assert (held[created['id']], held[other['id']]) == (rule, rule)
+
+    run(test)
+
+
+REFUSED_BODIES = [
+    pytest.param({'assignee': None}, id='null rule'),
+    pytest.param({'assignee': {'kind': 'rotation', 'members': []}}, id='empty rotation'),
+    pytest.param({'assignee': {'kind': 'rotation', 'members': ['dan', 'dan']}}, id='a member twice'),
+    *(
+        pytest.param({'on_completed': [{'kind': 'create', 'assignee': value}]}, id=f'action with {value!r}')
+        for value in (None, 'dan', {'kind': 'nobody'})
+    ),
+]
+
+
+@pytest.mark.parametrize(('method', 'path'), [('POST', '/api/templates'), ('PATCH', f'/api/templates/{EMPTY.id}')])
+@pytest.mark.parametrize('body', REFUSED_BODIES)
+def test_a_refused_assignee_changes_nothing(run: Callable[[Test], None], method: str, path: str, body: dict[str, Any]):
+    async def test(calcify: Calcify):
+        response = await calcify.client.request(method, path, json=MINIMAL | body)
+
+        assert response.status_code == 422
+        await calcify.assert_nothing_happened()
+
+    run(test)
+
+
 UNKNOWN_IDS = [
     pytest.param({'list_id': 'nowhere'}, 'nowhere', id='list'),
     pytest.param({'on_completed': [{'kind': 'create', 'list_id': 'nowhere'}]}, 'nowhere', id='action list'),
     pytest.param({'on_completed': [{'kind': 'create', 'template_id': 'nothing'}]}, 'nothing', id='template'),
-    pytest.param(
-        {'on_completed': [{'kind': 'create', 'assignee': {'kind': 'fixed', 'member': 'nobody'}}]},
-        'nobody',
-        id='fixed member',
-    ),
-    pytest.param(
-        {'on_completed': [{'kind': 'create', 'assignee': {'kind': 'rotation', 'members': ['dan', 'nobody']}}]},
-        'nobody',
-        id='rotation member',
-    ),
+    pytest.param({'assignee': {'kind': 'fixed', 'member': 'nobody'}}, 'nobody', id='fixed member'),
+    pytest.param({'assignee': {'kind': 'rotation', 'members': ['dan', 'nobody']}}, 'nobody', id='rotation member'),
     pytest.param(
         {'on_completed': [{'kind': 'update', 'changes': {'assignee': 'nobody'}}]}, 'nobody', id='update assignee'
     ),
-    pytest.param(
-        {'on_completed': [{'kind': 'create', 'assignee': {'kind': 'fixed', 'member': 'gone'}}]},
-        'gone',
-        id='removed member',
-    ),
+    pytest.param({'assignee': {'kind': 'fixed', 'member': 'gone'}}, 'gone', id='removed member'),
+    pytest.param({'assignee': {'kind': 'rotation', 'members': ['gone', 'dan']}}, 'gone', id='removed, first in turn'),
+    pytest.param({'assignee': {'kind': 'rotation', 'members': ['dan', 'gone']}}, 'gone', id='removed, later in turn'),
 ]
 
 
@@ -258,7 +472,7 @@ def test_an_unknown_id_is_refused(run: Callable[[Test], None], body: dict[str, A
     run(test)
 
 
-def calendar(pattern: str, starts: str = '2027-01-05') -> dict[str, Any]:
+def calendar(pattern: str, starts: str | None = '2027-01-05') -> dict[str, Any]:
     return {'kind': 'calendar', 'pattern': pattern, 'starts': starts}
 
 
@@ -276,11 +490,22 @@ REFUSED_SCHEDULES = [
     pytest.param(calendar('FREQ=DAILY;INTERVAL=0'), 'INTERVAL must be at least 1', id='zero step'),
     pytest.param(calendar('FREQ=MONTHLY;BYDAY=1MO,8MO'), 'a number out of range in BYDAY: 8MO', id='eighth Monday'),
     pytest.param(
-        calendar('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30'),
-        NO_REPEAT + "'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30'",
+        calendar('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30'),
+        NO_REPEAT + "'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30'",
         id='no points',
     ),
     pytest.param(calendar('FREQ=YEARLY;INTERVAL=500'), NO_REPEAT + "'FREQ=YEARLY;INTERVAL=500'", id='one point'),
+    pytest.param(calendar('DAILY', None), "not NAME=VALUE: 'DAILY'", id='malformed, no first date'),
+    pytest.param(
+        calendar('FREQ=DAILY;INTERVAL=99999999', None),
+        NO_REPEAT + "'FREQ=DAILY;INTERVAL=99999999'",
+        id='one point, no first date',
+    ),
+    pytest.param(
+        calendar('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30', None),
+        NO_REPEAT + "'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30'",
+        id='no points, no first date',
+    ),
     pytest.param(calendar('FREQ=DAILY', '1899-12-31'), BAD_START + '1899-12-31', id='start too early'),
     pytest.param(calendar('FREQ=DAILY', '2200-01-01'), BAD_START + '2200-01-01', id='start too late'),
     pytest.param(after_completion('PT0S'), BAD_INTERVAL, id='zero interval'),
@@ -323,15 +548,9 @@ CHANGES: dict[str, Any] = {
     'alarm': {'before_due': 'PT30M'},
     'list_id': ERRANDS.id,
     'schedule': {'kind': 'after_completion', 'interval': 'P4D', 'time': '08:00:00'},
-    'on_completed': [
-        {
-            'kind': 'create',
-            'template_id': EMPTY.id,
-            'due': {'kind': 'schedule'},
-            'list_id': None,
-            'assignee': {'kind': 'nobody'},
-        }
-    ],
+    'due_rule': {'kind': 'no_deadline'},
+    'assignee': {'kind': 'fixed', 'member': 'dan'},
+    'on_completed': [{'kind': 'create', 'template_id': EMPTY.id, 'due': {'kind': 'schedule'}, 'list_id': None}],
     'settings': {'apply_edits_to_open_instances': True},
 }
 """A value for each field of ``TemplatePatch`` that differs from the one in ``EVERY_FIELD``."""
@@ -399,7 +618,8 @@ def test_a_patched_action_that_names_no_other_template_means_this_one(run: Calla
 STALE = replace(
     a_template('stale'),
     list_id='nowhere',
-    on_completed=(CreateAction('deleted', ScheduleDue(), None, FixedAssignee('gone')),),
+    assignee=FixedAssignee('gone'),
+    on_completed=(CreateAction('deleted', ScheduleDue(), None),),
 )
 """Names a list and a template that are gone, and a removed member."""
 

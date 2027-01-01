@@ -16,7 +16,7 @@ from calcify.db import Database, Identity
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import WritableTaskStore
 from calcify.model.tasks import Alarm, ETag, ListId, Task, TaskUid, TemplateId
-from calcify.model.templates import NoSchedule, Template
+from calcify.model.templates import NoAssignee, NoDeadline, NoSchedule, Template
 from calcify.state import State, load_state
 from tests.support.event_stream import LIMIT_SECONDS
 
@@ -49,6 +49,8 @@ def a_template(template_id: TemplateId = 'bins', summary: str = 'Take out the bi
         alarm=None,
         list_id='chores',
         schedule=NoSchedule(),
+        due_rule=NoDeadline(),
+        assignee=NoAssignee(),
         on_completed=(),
         apply_edits_to_open_instances=False,
     )

@@ -42,7 +42,8 @@ from phase_tests.calcify_client import (
     task_url,
     written,
 )
-from phase_tests.calcify_server import calcify_command, running_calcify, write_config
+from phase_tests.calcify_server import calcify_command, running_calcify
+from tests.support.calcify_config import write_config
 from tests.support.caldav import CalDavAccount
 from tests.support.caldav_client import (
     complete_object,
@@ -116,14 +117,19 @@ async def _phase_3(
                     a,
                     streams,
                     'step 2: Empty dishwasher',
-                    {'summary': 'Empty dishwasher', 'list_id': 'home', 'alarm': {'before_due': 'PT0S'}},
+                    {
+                        'summary': 'Empty dishwasher',
+                        'list_id': 'home',
+                        'due_rule': {'kind': 'no_deadline'},
+                        'alarm': {'before_due': 'PT0S'},
+                        'assignee': {'kind': 'fixed', 'member': a_id},
+                    },
                 )
                 create_empty: dict[str, object] = {
                     'kind': 'create',
                     'template_id': empty.id,
                     'due': {'kind': 'offset', 'offset': 'PT4H'},
                     'list_id': 'kitchen',
-                    'assignee': {'kind': 'fixed', 'member': a_id},
                 }
                 start = await new_template(
                     a,
@@ -132,6 +138,7 @@ async def _phase_3(
                     {
                         'summary': 'Start dishwasher',
                         'list_id': 'home',
+                        'due_rule': {'kind': 'no_deadline'},
                         'on_completed': [{'kind': 'create'}, create_empty],
                     },
                 )
@@ -219,7 +226,8 @@ async def _phase_3(
                         'summary': 'Water plants',
                         'list_id': 'home',
                         'schedule': {'kind': 'after_completion', 'interval': 'P4D'},
-                        'on_completed': [{'kind': 'create', 'assignee': {'kind': 'rotation', 'members': [a_id, b_id]}}],
+                        'assignee': {'kind': 'rotation', 'members': [a_id, b_id]},
+                        'on_completed': [{'kind': 'create'}],
                     },
                 )
                 plant, _ = await start_instance(a, streams, 'step 7', water.id, assignee=a_id)
@@ -272,6 +280,7 @@ async def _phase_3(
                     {
                         'summary': 'Dana is home',
                         'list_id': 'home',
+                        'due_rule': {'kind': 'no_deadline'},
                         'on_completed': [{'kind': 'update', 'template_id': water.id, 'changes': {'assignee': a_id}}],
                     },
                 )

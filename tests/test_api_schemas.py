@@ -24,6 +24,28 @@ def test_a_patch_cannot_clear_the_summary():
         schemas.TaskPatch.model_validate({'summary': None})
 
 
+@pytest.mark.parametrize('state', ['waiting', ''], ids=['unknown', 'empty'])
+def test_a_patch_takes_no_other_state(state: str):
+    with pytest.raises(ValidationError):
+        schemas.TaskPatch.model_validate({'state': state})
+
+
+@pytest.mark.parametrize(
+    'reason',
+    ['', '   ', 'a\nb', 'a\rb', 'a\tb', 'a\x00b', 'a\x7fb', 'a\x85b', 'a\u2028b', 'a\u2029b'],
+    ids=['empty', 'only spaces', 'LF', 'CR', 'tab', 'U+0000', 'U+007F', 'U+0085', 'U+2028', 'U+2029'],
+)
+def test_a_blocked_reason_is_one_line_with_something_in_it(reason: str):
+    with pytest.raises(ValidationError):
+        schemas.TaskPatch.model_validate({'blocked_reason': reason})
+
+
+def test_a_blocked_reason_is_taken_as_sent():
+    body = {'blocked_reason': '  Waiting for José, and the \U0001f527 part  '}
+
+    assert schemas.TaskPatch.model_validate(body).model_dump(exclude_unset=True) == body
+
+
 @pytest.mark.parametrize('schema', [schemas.TaskCreate, schemas.TaskPatch])
 @pytest.mark.parametrize('summary', ['', ' \t\n\u00a0'], ids=['empty', 'only whitespace'])
 def test_a_blank_summary_is_rejected(schema: type[schemas.Schema], summary: str):
@@ -96,21 +118,11 @@ def test_a_postpone_body_of_the_wrong_shape_is_rejected(signed_in: TestClient, b
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
-LATER_TEMPLATE_FIELDS = [{'assignee': {'kind': 'nobody'}}, {'due_rule': {'kind': 'same_day'}}]
-
-
 @pytest.mark.parametrize(
     ('method', 'path', 'body'),
     [
-        ('PATCH', '/api/lists/home/tasks/abc-123', {'state': 'blocked'}),
-        *(
-            ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home'} | field)
-            for field in LATER_TEMPLATE_FIELDS
-        ),
         ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home', 'change_open_instances': True}),
-        *(('PATCH', '/api/templates/bins', field) for field in LATER_TEMPLATE_FIELDS),
         ('PATCH', '/api/templates/bins', {'change_open_instances': True}),
-        ('POST', '/api/templates/bins/instances', {'one_time': True}),
     ],
 )
 def test_a_field_that_does_nothing_yet_is_refused(
@@ -183,6 +195,7 @@ def test_an_update_may_clear_the_assignee():
         (schemas.TemplatePatch, 'summary'),
         (schemas.TemplatePatch, 'list_id'),
         (schemas.TemplatePatch, 'schedule'),
+        (schemas.TemplatePatch, 'assignee'),
         (schemas.TemplatePatch, 'on_completed'),
         (schemas.TemplatePatch, 'settings'),
         (schemas.InstanceChanges, 'summary'),
@@ -221,9 +234,8 @@ def test_a_preview_takes_each_due_rule(due_rule: dict[str, str], parsed: schemas
     assert request.due_rule == parsed
 
 
-def test_a_calendar_schedule_needs_a_start():
-    with pytest.raises(ValidationError):
-        schemas.CalendarSchedule.model_validate({'pattern': 'FREQ=DAILY'})
+def test_a_calendar_schedule_needs_no_start():
+    assert schemas.CalendarSchedule.model_validate({'pattern': 'FREQ=DAILY'}).starts is None
 
 
 @pytest.mark.parametrize(
@@ -233,6 +245,20 @@ def test_a_schedule_takes_a_time_of_day(value: str, parsed: clock_time):
     schedule = schemas.AfterCompletionSchedule.model_validate({'interval': 'P1D', 'time': value})
 
     assert schedule.time == parsed
+
+
+@pytest.mark.parametrize(
+    ('schema', 'body'),
+    [
+        (schemas.Alarm, {'before_due': 'P1M'}),
+        (schemas.OffsetDue, {'offset': 'P1M'}),
+        (schemas.DueWindow, {'length': 'P1M'}),
+    ],
+    ids=['alarm', 'offset', 'due window'],
+)
+def test_only_an_interval_takes_months(schema: type[schemas.Schema], body: dict[str, str]):
+    with pytest.raises(ValidationError):
+        schema.model_validate(body)
 
 
 @pytest.mark.parametrize('value', ['09:00Z', '09:00:00+01:00', '09:00:00.5', '09', '24:00', 3600])

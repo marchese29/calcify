@@ -25,7 +25,7 @@ def _body(content: dict[str, Any]) -> Any:
     ('method', 'route', 'headers', 'request_body', 'success', 'response_body'),
     [
         ('post', f'{TASK}/reopen', ['if-match'], None, '200', _ref('WriteResult')),
-        ('post', f'{TASK}/skip', [], None, '200', _ref('WriteResult')),
+        ('post', f'{TASK}/skip', [], None, '200', _ref('SkipResult')),
         ('post', f'{TASK}/unskip', ['if-match'], None, '200', _ref('WriteResult')),
         ('get', f'{TASK}/history', [], None, '200', {'type': 'array', 'items': _ref('Task')}),
         ('get', '/api/tasks/finished', [], None, '200', {'type': 'array', 'items': _ref('FinishedTask')}),
@@ -86,6 +86,15 @@ def test_a_new_shape_requires_all_its_fields(name: str, fields: set[str]):
 def test_a_snapshot_requires_the_timezone():
     # The event stream's shapes are not in the app's schema.
     assert 'timezone' in Snapshot.model_json_schema()['required']
+
+
+def test_a_skip_result_is_a_write_result_with_the_next_task_or_null():
+    schemas = app.openapi()['components']['schemas']
+    written, skipped = schemas['WriteResult'], schemas['SkipResult']
+
+    following = {'anyOf': [_ref('Task'), {'type': 'null'}]}
+    assert skipped['properties'] == {**written['properties'], 'next': following}
+    assert set(skipped['required']) == {*written['required'], 'next'}
 
 
 def test_a_finished_task_is_a_task_with_the_time_it_finished():

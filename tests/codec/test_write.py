@@ -6,11 +6,12 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from calcify.codec import UnreadableTask, UnwritableTask, create, decode, update
-from calcify.model.tasks import Task, TaskStatus
+from calcify.model.tasks import Task, TaskState, TaskStatus
 from tests.codec.ics import (
     HOUSEHOLD,
     NOW,
     SAMPLES,
+    STAMP,
     alarm_before,
     calendar,
     change,
@@ -22,7 +23,6 @@ from tests.codec.ics import (
     vtodo,
 )
 
-STAMP = '20261229T123000Z'
 BERLIN = ZoneInfo('Europe/Berlin')
 DAY = date(2026, 12, 5)
 TIME = datetime(2026, 12, 5, 18, tzinfo=BERLIN)
@@ -580,6 +580,8 @@ FULL = Task(
     template_id='water',
     prev_uid='earlier',
     assignee='dan',
+    state=TaskState.BLOCKED,
+    blocked_reason=AWKWARD,
 )
 
 

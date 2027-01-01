@@ -8,7 +8,8 @@ from pathlib import Path
 
 import pytest
 
-from phase_tests.calcify_server import running_calcify, write_config
+from phase_tests.calcify_server import running_calcify
+from tests.support.calcify_config import write_config
 from tests.support.caldav import CalDavAccount
 from tests.support.identity_provider import IdentityProvider
 from tests.support.process import free_port

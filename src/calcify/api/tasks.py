@@ -10,15 +10,25 @@ from fastapi import APIRouter, Header, status
 
 from calcify.api import schemas
 from calcify.api.context import AttachedContext, holds_list
-from calcify.api.history import earlier_instances
+from calcify.api.history import earlier_instances, finished_since
 from calcify.api.refusals import answering_refusals
-from calcify.api.schemas import ETag, ListId, PostponeRequest, TaskCreate, TaskPatch, TaskUid, TemplateId, WriteResult
-from calcify.api.skip import skip
-from calcify.api.wire import wire_task, wire_write_result
+from calcify.api.schemas import (
+    ETag,
+    ListId,
+    PostponeRequest,
+    SkipResult,
+    TaskCreate,
+    TaskPatch,
+    TaskUid,
+    TemplateId,
+    WriteResult,
+)
+from calcify.api.skip import skip, unskip
+from calcify.api.wire import wire_finished_task, wire_skip_result, wire_task, wire_write_result
 from calcify.model.assignment import UnknownMember, assign
-from calcify.model.ports import NotFound, WrongStatus
+from calcify.model.ports import NotFound, UnwritableTask, WrongStatus
 from calcify.model.schedules import postponed
-from calcify.model.tasks import Alarm, Member, Task, TaskStatus
+from calcify.model.tasks import Alarm, Member, Task, TaskState, TaskStatus
 
 router = APIRouter(prefix='/lists/{list_id}/tasks', tags=['tasks'])
 finished_router = APIRouter(prefix='/tasks', tags=['tasks'])
@@ -48,10 +58,18 @@ def _new_task(list_id: ListId, body: TaskCreate) -> Task:
 
 
 def _edited(task: Task, patch: TaskPatch, members: Collection[Member]) -> Task:
-    """``task`` with the fields ``patch`` names changed. ``WrongStatus`` for a finished task, whatever it names."""
+    """``task`` with the fields ``patch`` names changed. ``WrongStatus`` for a finished task, whatever it names.
+
+    Leaving blocked removes the reason. ``UnwritableTask`` for a reason on a task that is not left blocked.
+    """
     if not task.is_open:
         raise WrongStatus(f'task {task.uid!r} is not open')
     named = patch.model_fields_set
+    state = patch.state if 'state' in named else task.state
+    kept_reason = task.blocked_reason if state == TaskState.BLOCKED else None
+    reason = patch.blocked_reason if 'blocked_reason' in named else kept_reason
+    if reason is not None and state != TaskState.BLOCKED:
+        raise UnwritableTask('a blocked reason on a task that is not blocked')
     edited = replace(
         task,
         summary=patch.summary if 'summary' in named else task.summary,
@@ -61,6 +79,8 @@ def _edited(task: Task, patch: TaskPatch, members: Collection[Member]) -> Task:
         priority=(patch.priority or 0) if 'priority' in named else task.priority,
         categories=tuple(patch.categories or ()) if 'categories' in named else task.categories,
         alarm=_alarm(patch.alarm) if 'alarm' in named else task.alarm,
+        state=state,
+        blocked_reason=reason,
     )
     # Left out, the assignee is not checked, so an id that names no member survives the edit.
     return assign(edited, patch.assignee, members) if 'assignee' in named else edited
@@ -98,7 +118,7 @@ async def create_task(list_id: ListId, body: TaskCreate, context: AttachedContex
 async def update_task(
     list_id: ListId, uid: TaskUid, body: TaskPatch, if_match: IfMatch, context: AttachedContext
 ) -> WriteResult:
-    """Change fields on an open task, its assignee included. A stale ``If-Match`` returns 412."""
+    """Change fields on an open task, its assignee and state included. A stale ``If-Match`` returns 412."""
     members = context.database.members()
     with answering_refusals(takes_if_match=True):
         task = await context.writer.change(list_id, uid, lambda held: _edited(held, body, members), if_match=if_match)
@@ -131,7 +151,10 @@ async def reopen_task(list_id: ListId, uid: TaskUid, if_match: IfMatch, context:
 
 @router.post('/{uid}/postpone')
 async def postpone_task(list_id: ListId, uid: TaskUid, body: PostponeRequest, context: AttachedContext) -> WriteResult:
-    """Move a task to a new due date. Its template's schedule is not changed. No ``If-Match``, as on completing."""
+    """Move a task to a new due date. Its template's schedule is not changed. No ``If-Match``, as on completing.
+
+    A day given for a task due at a time keeps that time of day.
+    """
     with answering_refusals(takes_if_match=False):
         task = await context.writer.change(
             list_id, uid, lambda held: postponed(held, body.due, context.timezone), if_match=None
@@ -140,25 +163,28 @@ async def postpone_task(list_id: ListId, uid: TaskUid, body: PostponeRequest, co
 
 
 @router.post('/{uid}/skip')
-async def skip_task(list_id: ListId, uid: TaskUid, context: AttachedContext) -> WriteResult:
-    """Cancel a task and create its template's next instance. Returns the cancelled task's new ETag.
+async def skip_task(list_id: ListId, uid: TaskUid, context: AttachedContext) -> SkipResult:
+    """Cancel a task and create its template's next instance.
 
-    No ``If-Match``, as on completing.
+    Returns the cancelled task's new ETag and the instance that follows it. No ``If-Match``, as on completing.
     """
     with answering_refusals(takes_if_match=False):
-        return wire_write_result(await skip(context, list_id, uid))
+        return wire_skip_result(*await skip(context, list_id, uid))
 
 
 @router.post('/{uid}/unskip')
-async def unskip_task(list_id: ListId, uid: TaskUid, if_match: IfMatch) -> WriteResult:
+async def unskip_task(list_id: ListId, uid: TaskUid, if_match: IfMatch, context: AttachedContext) -> WriteResult:
     """Take a skip back. Returns the reopened task's new ETag. A stale ``If-Match`` returns 412."""
-    raise NotImplementedError
+    with answering_refusals(takes_if_match=True):
+        return wire_write_result(await unskip(context, list_id, uid, if_match=if_match))
 
 
 @finished_router.get('/finished')
-async def finished_tasks(since: schemas.Time, template: TemplateId | None = None) -> list[schemas.FinishedTask]:
+async def finished_tasks(
+    since: schemas.Time, context: AttachedContext, template: TemplateId | None = None
+) -> list[schemas.FinishedTask]:
     """The tasks completed or skipped at ``since`` or later, newest first, or only those of ``template``."""
-    raise NotImplementedError
+    return [wire_finished_task(task) for task in finished_since(context.reader.tasks(), since, template)]
 
 
 @router.get('/{uid}/history')

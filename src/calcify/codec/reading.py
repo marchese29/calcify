@@ -15,10 +15,23 @@ from icalendar.prop import VPROPERTY
 
 from calcify.codec.times import in_zoneinfo, read_time
 from calcify.model.duration import CalendarDuration
-from calcify.model.tasks import Alarm, DueDate, ETag, ListId, Task, TaskStatus, at_midnight
+from calcify.model.tasks import Alarm, DueDate, ETag, ListId, Task, TaskState, TaskStatus, at_midnight
 
 _AS_WRITTEN = {
-    'VTODO': ('DUE', 'DTSTART', 'DURATION', 'COMPLETED', 'X-CALCIFY-TEMPLATE', 'X-CALCIFY-PREV', 'X-CALCIFY-ASSIGNEE'),
+    'VTODO': (
+        'DUE',
+        'DTSTART',
+        'DURATION',
+        'COMPLETED',
+        'X-CALCIFY-TEMPLATE',
+        'X-CALCIFY-PREV',
+        'X-CALCIFY-ASSIGNEE',
+        'X-CALCIFY-STATE',
+        'X-CALCIFY-ONE-TIME',
+        'CREATED',
+        'LAST-MODIFIED',
+        'DTSTAMP',
+    ),
     'VALARM': ('TRIGGER',),
 }
 
@@ -203,6 +216,14 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
     def held(value: DueDate | None) -> DueDate | None:
         return None if value is None else in_zoneinfo(value, timezone)
 
+    def stamp(name: str) -> datetime | None:
+        """A time that only says when, so one that can't be read is ``None`` and leaves the task readable."""
+        try:
+            value = held(when(name))
+        except Exception:  # another client's value or parameters can be broken in any way
+            return None
+        return None if value is None else at_midnight(value, timezone)
+
     start = when('DTSTART')
     due = when('DUE')
     duration = read_text(todo, 'DURATION')
@@ -218,6 +239,8 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
     completed_at = held(when('COMPLETED'))
     completed = None if completed_at is None else at_midnight(completed_at, timezone)
     priority = _priority(todo)
+    state = _state(todo)
+    blocked_reason = (read_text(todo, 'COMMENT') or None) if state is TaskState.BLOCKED else None
 
     task = Task(
         list_id=list_id,
@@ -235,6 +258,11 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
         template_id=read_text(todo, 'X-CALCIFY-TEMPLATE') or None,
         prev_uid=read_text(todo, 'X-CALCIFY-PREV') or None,
         assignee=read_text(todo, 'X-CALCIFY-ASSIGNEE') or None,
+        state=state,
+        blocked_reason=blocked_reason,
+        one_time=read_text(todo, 'X-CALCIFY-ONE-TIME') == 'yes',
+        created=stamp('CREATED'),
+        modified=stamp('LAST-MODIFIED') or stamp('DTSTAMP'),
     )
     return Reading(todo, task, due, start, triggers, vtimezones)
 
@@ -246,6 +274,12 @@ def _priority(todo: Component) -> int:
     except ValueError:
         return 0
     return priority if 0 <= priority <= 9 else 0
+
+
+def _state(todo: Component) -> TaskState | None:
+    """``None``, to do, for a value that is no state."""
+    written = read_text(todo, 'X-CALCIFY-STATE')
+    return TaskState(written) if written in TaskState else None
 
 
 def _trigger(valarm: Component, vtimezones: Mapping[str, Timezone], timezone: ZoneInfo) -> Trigger | None:

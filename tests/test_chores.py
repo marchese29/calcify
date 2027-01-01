@@ -12,12 +12,14 @@ import httpx2
 import pytest
 
 from calcify.db import Database
-from tests.support.account import put_task
-from tests.support.api import session_cookie
+from calcify.model.templates import CalendarSchedule, CreateAction, SameDay, ScheduleDue
+from tests.support.account import TIMEZONE, put_task
+from tests.support.api import a_template, session_cookie
 from tests.support.caldav_client import (
     complete_object,
     delete_object,
     lines_by_uid,
+    make_calendar,
     object_lines,
     objects_by_uid,
     reopen_object,
@@ -210,6 +212,97 @@ def test_a_chore_completed_while_stopped_is_followed_up_once(
         _ = the_follow_ups(dav, chores)
 
 
+def test_doing_a_stopped_chore_once_leaves_it_stopped(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    chores = add_chores(settings, dav)
+    delete_object(dav, chores.first)
+    again = CreateAction('plants', ScheduleDue(), None)
+    with closing(Database(settings.database)) as database:
+        database.add_template(replace(a_template('plants'), list_id='kitchen', on_completed=(again,)))
+    plants = f'{chores.empty_list}plants.ics'
+    put_task(dav, plants, 'plants', 'X-CALCIFY-TEMPLATE:plants')
+    config = settings.write(tmp_path / 'calcify.toml')
+
+    def followers(calendar: str, uid: str) -> list[list[str]]:
+        return [lines for lines in lines_by_uid(dav, calendar).values() if f'X-CALCIFY-PREV:{uid}' in lines]
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        token = sign_in(settings)
+        url = f'{settings.public_url}/api/templates/start/instances'
+        headers = session_cookie(token)
+        response = httpx2.post(url, json={'one_time': True}, headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+        assert response.status_code == 201
+        once = response.json()['uid']
+
+        complete_object(dav, objects_by_uid(dav, chores.start_list)[once])
+        # Calcify has seen it, so the next completion is handled after this one.
+        eventually(lambda: once not in snapshot_uids(settings, token))
+        complete_object(dav, plants)
+        eventually(lambda: bool(followers(chores.empty_list, 'plants')))
+
+        assert set(lines_by_uid(dav, chores.start_list)) == {once}
+        assert followers(chores.empty_list, once) == []
+
+
+def test_a_chore_without_a_first_date_gets_one_when_another_chore_makes_it(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    chores = make_calendar(dav, 'chores')
+    every_four_weeks = replace(
+        a_template('b', 'B'),
+        schedule=CalendarSchedule('FREQ=WEEKLY;INTERVAL=4', None),
+        due_rule=SameDay(),
+        on_completed=(CreateAction('b', ScheduleDue(), None),),
+    )
+    with closing(Database(settings.database)) as database:
+        database.add_template(replace(a_template('a', 'A'), on_completed=(CreateAction('b', ScheduleDue(), None),)))
+        database.add_template(every_four_weeks)
+    config = settings.write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        token = sign_in(settings)
+        url = f'{settings.public_url}/api/templates/a/instances'
+        headers = session_cookie(token)
+        response = httpx2.post(url, json={}, headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+        assert response.status_code == 201
+
+        def made_of_b() -> dict[str, str]:
+            """The URL of each open instance of B, by UID."""
+            held = lines_by_uid(dav, chores)
+            urls = objects_by_uid(dav, chores)
+            return {
+                uid: urls[uid]
+                for uid, lines in held.items()
+                if 'X-CALCIFY-TEMPLATE:b' in lines and 'STATUS:COMPLETED' not in lines
+            }
+
+        def shown() -> tuple[str | None, dict[str, str]]:
+            """B's first date, and the due date of each open task of B, as a new stream shows them."""
+            data = snapshot(settings, token)
+            [template] = [template for template in data['templates'] if template['id'] == 'b']
+            dues = {task['uid']: task['due'] for task in data['tasks'] if task['template_id'] == 'b'}
+            return template['schedule']['starts'], dues
+
+        first = objects_by_uid(dav, chores)[response.json()['uid']]
+        complete_object(dav, first)
+        eventually(lambda: len(made_of_b()) == 1)
+        starts = moment(object_lines(dav, first), 'COMPLETED').astimezone(TIMEZONE).date()
+        [(uid, instance)] = made_of_b().items()
+        eventually(lambda: uid in shown()[1])
+        assert shown() == (starts.isoformat(), {uid: (starts + timedelta(weeks=4)).isoformat()})
+
+        complete_object(dav, instance)
+        eventually(lambda: made_of_b().keys() - {uid} != set())
+        [following] = made_of_b()
+        eventually(lambda: following in shown()[1])
+        assert shown() == (starts.isoformat(), {following: (starts + timedelta(weeks=8)).isoformat()})
+
+
 def add_instance_that_takes_edits(settings: Settings, dav: httpx2.Client, chores: Chores) -> str:
     """Turns on applying edits for "Empty" and gives it an open instance, ``second``, with no due date: its URL."""
     with closing(Database(settings.database)) as database:
@@ -224,9 +317,10 @@ def add_instance_that_takes_edits(settings: Settings, dav: httpx2.Client, chores
 EMPTY_EDIT: dict[str, object] = {
     'summary': 'Emptied',
     'schedule': {'kind': 'after_completion', 'interval': 'P1D'},
+    'due_rule': {'kind': 'same_day'},
     'alarm': {'before_due': 'PT15M'},
 }
-"""A new title, a schedule and an alarm."""
+"""A new title, a schedule, a due rule and an alarm."""
 
 
 def patch_template(settings: Settings, token: str, template_id: str, body: dict[str, object]):
@@ -261,6 +355,43 @@ def test_a_template_edit_reaches_the_open_instances_unless_opted_out(
         assert 'BEGIN:VALARM' in edited()
         eventually(lambda: snapshot_titles(settings, token)['second'] == 'Emptied', seconds=5)
         assert 'SUMMARY:first' in object_lines(dav, chores.first)
+
+
+def test_a_skip_taken_back_removes_the_instance_a_template_edit_has_renamed(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    settings = replace(settings, poll_interval_seconds=60)
+    chores = add_chores(settings, dav)
+    with closing(Database(settings.database)) as database:
+        start = database.template('start')
+        assert start is not None
+        database.replace_template(replace(start, apply_edits_to_open_instances=True))
+    config = settings.write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        token = sign_in(settings)
+        url = f'{settings.public_url}/api/lists/chores/tasks/first'
+        headers = session_cookie(token)
+        skipped = httpx2.post(f'{url}/skip', headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+        assert skipped.status_code == 200
+        uid = skipped.json()['next']['uid']
+
+        patch_template(settings, token, 'start', {'summary': 'Started'})
+
+        def made() -> list[str]:
+            return lines_by_uid(dav, chores.start_list)[uid]
+
+        eventually(lambda: 'SUMMARY:Started' in made(), seconds=5)
+        # Calcify holds it, so the write is over.
+        eventually(lambda: snapshot_titles(settings, token)[uid] == 'Started', seconds=5)
+        headers |= {'If-Match': skipped.json()['etag']}
+        response = httpx2.post(f'{url}/unskip', headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+
+        assert response.status_code == 200
+        assert uid not in objects_by_uid(dav, chores.start_list)
+        assert 'STATUS:NEEDS-ACTION' in object_lines(dav, chores.first)
 
 
 def test_the_due_day_is_a_day_in_the_timezone_of_the_config(

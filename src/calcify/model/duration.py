@@ -1,11 +1,14 @@
 """Lengths of time in calendar terms."""
 
 import re
+from calendar import monthrange
 from dataclasses import dataclass
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from typing import Self
 
 _ISO_8601 = re.compile(r'([+-])?P(?:(\d+)W)?(?:(\d+)D)?(?:T(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?)?', re.ASCII)
+_ISO_8601_MONTHS = re.compile(r'P(\d+)M', re.ASCII)
+_MOST_MONTHS = 1200
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,3 +72,41 @@ class CalendarDuration:
         if cls(-days).after(later) < earlier:
             days -= 1
         return cls(days, (cls(-days).after(later) - earlier) // timedelta(seconds=1))
+
+
+@dataclass(frozen=True, slots=True)
+class Months:
+    """Whole calendar months, from 1 to 1200."""
+
+    count: int
+
+    def __post_init__(self):
+        if not 1 <= self.count <= _MOST_MONTHS:
+            raise ValueError(f'not from 1 to {_MOST_MONTHS} months: {self.count}')
+
+    @classmethod
+    def parse(cls, text: str) -> Self:
+        """An ISO 8601 duration of months alone, such as ``P3M``."""
+        match = _ISO_8601_MONTHS.fullmatch(text)
+        if match is None:
+            raise ValueError(f'not a duration in months: {text!r}')
+        return cls(int(match[1]))
+
+    def __str__(self) -> str:
+        return f'P{self.count}M'
+
+    def after(self, day: date) -> date:
+        """The same day of the month this many months on, or that month's last day if it has none.
+
+        Raises ``OverflowError`` past the year 9999.
+        """
+        years, month_index = divmod(day.month - 1 + self.count, 12)
+        year, month = day.year + years, month_index + 1
+        if year > date.max.year:
+            raise OverflowError(f'{self} after {day} is past the year {date.max.year}')
+        return date(year, month, min(day.day, monthrange(year, month)[1]))
+
+
+def parse_interval(text: str) -> CalendarDuration | Months:
+    """Months alone, or a duration without them."""
+    return Months.parse(text) if _ISO_8601_MONTHS.fullmatch(text) else CalendarDuration.parse(text)

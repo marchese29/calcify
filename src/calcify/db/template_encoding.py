@@ -10,7 +10,7 @@ from typing import Annotated, Literal, TypedDict, assert_never
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, PlainValidator, with_config
 
-from calcify.model.duration import CalendarDuration
+from calcify.model.duration import CalendarDuration, Months, parse_interval
 from calcify.model.tasks import Alarm, TemplateId
 from calcify.model.templates import (
     KEEP,
@@ -20,16 +20,21 @@ from calcify.model.templates import (
     AssigneeRule,
     CalendarSchedule,
     CreateAction,
+    DueRule,
+    DueWindow,
     FixedAssignee,
     InstanceChanges,
     NoAssignee,
+    NoDeadline,
     NoSchedule,
     OffsetDue,
     RotationAssignee,
+    SameDay,
     Schedule,
     ScheduleDue,
     Template,
     UpdateAction,
+    WeekendRule,
 )
 
 
@@ -43,6 +48,16 @@ def _duration(value: object) -> CalendarDuration:
             raise ValueError(f'not a duration: {value!r}')
 
 
+def _interval(value: object) -> CalendarDuration | Months:
+    match value:
+        case CalendarDuration() | Months():  # from a model object
+            return value
+        case str():
+            return parse_interval(value)
+        case _:
+            raise ValueError(f'not a duration: {value!r}')
+
+
 def _alarm(value: object) -> Alarm:
     return value if isinstance(value, Alarm) else Alarm(_duration(value))
 
@@ -52,6 +67,7 @@ def _alarm_text(alarm: Alarm) -> str:
 
 
 type _Duration = Annotated[CalendarDuration, PlainValidator(_duration), PlainSerializer(str)]
+type _Interval = Annotated[CalendarDuration | Months, PlainValidator(_interval), PlainSerializer(str)]
 type _Alarm = Annotated[Alarm, PlainValidator(_alarm), PlainSerializer(_alarm_text)]
 """Stored as the text of its duration."""
 
@@ -63,13 +79,14 @@ class _Stored(BaseModel):
 class _CalendarSchedule(_Stored):
     kind: Literal['calendar']
     pattern: str
-    starts: date
+    starts: date | None
     time: TimeOfDay | None
+    weekend: WeekendRule
 
 
 class _AfterCompletionSchedule(_Stored):
     kind: Literal['after_completion']
-    interval: _Duration
+    interval: _Interval
     time: TimeOfDay | None
 
 
@@ -78,6 +95,22 @@ class _NoSchedule(_Stored):
 
 
 type _Schedule = Annotated[_CalendarSchedule | _AfterCompletionSchedule | _NoSchedule, Field(discriminator='kind')]
+
+
+class _SameDay(_Stored):
+    kind: Literal['same_day']
+
+
+class _DueWindow(_Stored):
+    kind: Literal['window']
+    length: _Duration
+
+
+class _NoDeadline(_Stored):
+    kind: Literal['no_deadline']
+
+
+type _DueRule = Annotated[_SameDay | _DueWindow | _NoDeadline, Field(discriminator='kind')]
 
 
 class _ScheduleDue(_Stored):
@@ -124,7 +157,6 @@ class _CreateAction(_Stored):
     template_id: str
     due: _ActionDue
     list_id: str | None
-    assignee: _AssigneeRule
 
 
 class _UpdateAction(_Stored):
@@ -144,6 +176,8 @@ class _Template(_Stored):
     alarm: _Alarm | None
     list_id: str
     schedule: _Schedule
+    due_rule: _DueRule
+    assignee: _AssigneeRule
     on_completed: tuple[_Action, ...]
     apply_edits_to_open_instances: bool
 
@@ -157,6 +191,8 @@ def encode_template(template: Template) -> str:
         alarm=template.alarm,
         list_id=template.list_id,
         schedule=_stored_schedule(template.schedule),
+        due_rule=_stored_due_rule(template.due_rule),
+        assignee=_stored_assignee(template.assignee),
         on_completed=tuple(_stored_action(action) for action in template.on_completed),
         apply_edits_to_open_instances=template.apply_edits_to_open_instances,
     ).model_dump_json()
@@ -174,6 +210,8 @@ def decode_template(template_id: TemplateId, text: str) -> Template:
         alarm=stored.alarm,
         list_id=stored.list_id,
         schedule=_schedule(stored.schedule),
+        due_rule=_due_rule(stored.due_rule),
+        assignee=_assignee(stored.assignee),
         on_completed=tuple(_action(action) for action in stored.on_completed),
         apply_edits_to_open_instances=stored.apply_edits_to_open_instances,
     )
@@ -181,8 +219,8 @@ def decode_template(template_id: TemplateId, text: str) -> Template:
 
 def _stored_schedule(schedule: Schedule) -> _Schedule:
     match schedule:
-        case CalendarSchedule(pattern, starts, time):
-            return _CalendarSchedule(kind='calendar', pattern=pattern, starts=starts, time=time)
+        case CalendarSchedule(pattern, starts, time, weekend):
+            return _CalendarSchedule(kind='calendar', pattern=pattern, starts=starts, time=time, weekend=weekend)
         case AfterCompletionSchedule(interval, time):
             return _AfterCompletionSchedule(kind='after_completion', interval=interval, time=time)
         case NoSchedule():
@@ -194,7 +232,7 @@ def _stored_schedule(schedule: Schedule) -> _Schedule:
 def _schedule(stored: _Schedule) -> Schedule:
     match stored:
         case _CalendarSchedule():
-            return CalendarSchedule(stored.pattern, stored.starts, stored.time)
+            return CalendarSchedule(stored.pattern, stored.starts, stored.time, stored.weekend)
         case _AfterCompletionSchedule():
             return AfterCompletionSchedule(stored.interval, stored.time)
         case _NoSchedule():
@@ -203,16 +241,34 @@ def _schedule(stored: _Schedule) -> Schedule:
             assert_never(stored)
 
 
+def _stored_due_rule(rule: DueRule) -> _DueRule:
+    match rule:
+        case SameDay():
+            return _SameDay(kind='same_day')
+        case DueWindow(length):
+            return _DueWindow(kind='window', length=length)
+        case NoDeadline():
+            return _NoDeadline(kind='no_deadline')
+        case _:
+            assert_never(rule)
+
+
+def _due_rule(stored: _DueRule) -> DueRule:
+    match stored:
+        case _SameDay():
+            return SameDay()
+        case _DueWindow():
+            return DueWindow(stored.length)
+        case _NoDeadline():
+            return NoDeadline()
+        case _:
+            assert_never(stored)
+
+
 def _stored_action(action: Action) -> _Action:
     match action:
-        case CreateAction(template_id, due, list_id, assignee):
-            return _CreateAction(
-                kind='create',
-                template_id=template_id,
-                due=_stored_due(due),
-                list_id=list_id,
-                assignee=_stored_assignee(assignee),
-            )
+        case CreateAction(template_id, due, list_id):
+            return _CreateAction(kind='create', template_id=template_id, due=_stored_due(due), list_id=list_id)
         case UpdateAction(template_id, changes):
             named = {
                 field.name: value for field in fields(changes) if (value := getattr(changes, field.name)) is not KEEP
@@ -225,7 +281,7 @@ def _stored_action(action: Action) -> _Action:
 def _action(stored: _Action) -> Action:
     match stored:
         case _CreateAction():
-            return CreateAction(stored.template_id, _due(stored.due), stored.list_id, _assignee(stored.assignee))
+            return CreateAction(stored.template_id, _due(stored.due), stored.list_id)
         case _UpdateAction():
             return UpdateAction(stored.template_id, InstanceChanges(**stored.changes))
         case _:

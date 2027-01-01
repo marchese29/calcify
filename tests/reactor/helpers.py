@@ -1,25 +1,29 @@
 """What the tests of the reactor share: fakes of what it is given, and a world to run it in."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import count
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from calcify.api.template_catalog import MAX_PENDING_TEMPLATE_CHANGES
-from calcify.model.changes import TemplateChange, TemplateUpdated
+from calcify.model.changes import TemplateChange, TemplateStarted, TemplateUpdated
+from calcify.model.kept_etags import KeptETags
 from calcify.model.ports import StoreError, Subscription, TemplateSubscription
 from calcify.model.tasks import ListId, Member, Task, TaskStatus, TaskUid, TemplateId
 from calcify.model.templates import (
     Action,
     ActionDue,
+    CalendarSchedule,
     CreateAction,
+    DueRule,
     InstanceChanges,
     NoAssignee,
+    NoDeadline,
     NoSchedule,
     Schedule,
     ScheduleDue,
@@ -52,7 +56,7 @@ BIN_FIRST = '39f43bb4-78c0-5d2b-a208-d9bff3946c23'
 
 def action(name: str) -> CreateAction:
     """An action that the fake tells apart by ``name``."""
-    return CreateAction(name, ScheduleDue(), None, NoAssignee())
+    return CreateAction(name, ScheduleDue(), None)
 
 
 def template(template_id: TemplateId, *actions: str) -> Template:
@@ -65,16 +69,25 @@ def template(template_id: TemplateId, *actions: str) -> Template:
         alarm=None,
         list_id=CHORES.id,
         schedule=NoSchedule(),
+        due_rule=NoDeadline(),
+        assignee=NoAssignee(),
         on_completed=tuple(action(name) for name in actions),
         apply_edits_to_open_instances=False,
     )
 
 
 class FakeDefinitions:
-    def __init__(self):
+    """The templates and members the reactor reads, and ``FirstDates`` over the templates."""
+
+    def __init__(self, feed: FakeTemplates):
         self.templates: dict[TemplateId, Template] = {}
         self.unreadable: set[TemplateId] = set()
         self.household: tuple[Member, ...] = ()
+        self.started: list[Template] = []
+        """Each template given its first date, as it then was."""
+        self.before_first_date: Callable[[], None] | None = None
+        """Run once, before the next first date is saved."""
+        self._feed = feed
         self.add(template(BARRIER, BARRIER))
 
     def add(self, added: Template):
@@ -87,6 +100,19 @@ class FakeDefinitions:
 
     async def members(self) -> tuple[Member, ...]:
         return self.household
+
+    async def set_first_date(self, template: Template, starts: date) -> Template | None:
+        if (edit := self.before_first_date) is not None:
+            self.before_first_date = None
+            edit()
+        held = self.templates.get(template.id)
+        if held is None or not isinstance(held.schedule, CalendarSchedule) or held.schedule != template.schedule:
+            return held
+        dated = replace(held, schedule=replace(held.schedule, starts=starts))
+        self.add(dated)
+        self.started.append(dated)
+        self._feed.tell(TemplateStarted(dated))
+        return dated
 
 
 class FakeTemplates:
@@ -210,10 +236,12 @@ class World:
     def __init__(self, store: WatchedStore, state: State, checkpoint: datetime | None):
         self.store = store
         self.state = state
-        self.definitions = FakeDefinitions()
         self.templates = FakeTemplates()
+        self.definitions = FakeDefinitions(self.templates)
         self.checkpoint = FakeCheckpoint(checkpoint)
         self.actions = FakeActions()
+        self.kept_etags = KeptETags()
+        """What ``task_actions`` is given."""
         self.now = NOON
         """The reactor's clock."""
         self.began = BEGAN
@@ -317,11 +345,18 @@ async def running(checkpoint: datetime | None = None) -> AsyncGenerator[World]:
 
 
 def create(template_id: TemplateId, *, due: ActionDue | None = None, list_id: str | None = None) -> CreateAction:
-    return CreateAction(template_id, due or ScheduleDue(), list_id, NoAssignee())
+    return CreateAction(template_id, due or ScheduleDue(), list_id)
 
 
-def made_from(template_id: TemplateId, *actions: Action, schedule: Schedule | None = None) -> Template:
-    return replace(template(template_id), on_completed=actions, schedule=schedule or NoSchedule())
+def made_from(
+    template_id: TemplateId, *actions: Action, schedule: Schedule | None = None, due_rule: DueRule | None = None
+) -> Template:
+    return replace(
+        template(template_id),
+        on_completed=actions,
+        schedule=schedule or NoSchedule(),
+        due_rule=due_rule or NoDeadline(),
+    )
 
 
 class RefusingStore(WatchedStore):
@@ -354,11 +389,6 @@ class RefusingStore(WatchedStore):
         """The task of every ``update`` call."""
         self.deletes: list[TaskUid] = []
         """The task of every ``delete`` call."""
-
-    def move(self, task: Task, list_id: ListId):
-        """Move a task to another list, as another client would on a server that keeps the ETag of unchanged text."""
-        self.remove(task.list_id, task.uid)
-        self._tasks[list_id][task.uid] = replace(task, list_id=list_id)
 
     async def update(self, task: Task) -> Task:
         self.updates.append(task.uid)
@@ -422,8 +452,10 @@ def task_actions(world: World, timezone: ZoneInfo = TIMEZONE) -> TaskActions:
         writer=world.state,
         reader=world.state,
         definitions=world.definitions,
+        first_dates=world.definitions,
         timezone=timezone,
         now=lambda: world.now,
+        kept_etags=world.kept_etags,
     )
 
 

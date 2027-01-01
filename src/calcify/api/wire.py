@@ -20,6 +20,7 @@ from calcify.model.changes import (
     TemplateAdded,
     TemplateChange,
     TemplateDeleted,
+    TemplateStarted,
     TemplateUpdated,
 )
 from calcify.model.tasks import Member, Task, TaskList, TaskRemovedReason, TaskStatus
@@ -31,12 +32,16 @@ from calcify.model.templates import (
     AssigneeRule,
     CalendarSchedule,
     CreateAction,
+    DueRule,
+    DueWindow,
     FixedAssignee,
     InstanceChanges,
     NoAssignee,
+    NoDeadline,
     NoSchedule,
     OffsetDue,
     RotationAssignee,
+    SameDay,
     Schedule,
     ScheduleDue,
     Template,
@@ -62,9 +67,24 @@ def wire_task(task: Task) -> schemas.Task:
     return schemas.Task.model_validate(shown, from_attributes=True)
 
 
+def wire_finished_task(task: Task) -> schemas.FinishedTask:
+    """A finished task as sent, with the time it finished. Its ``finished_at`` must not be ``None``."""
+    return schemas.FinishedTask.model_validate({**dict(wire_task(task)), 'finished_at': task.finished_at})
+
+
 def wire_write_result(task: Task) -> schemas.WriteResult:
     """What a mutation answers for the task as it was written."""
     return schemas.WriteResult(list_id=task.list_id, uid=task.uid, etag=task.etag)
+
+
+def wire_skip_result(skipped: Task, following: Task | None) -> schemas.SkipResult:
+    """What a skip answers for the task it cancelled and the instance that follows it."""
+    return schemas.SkipResult(
+        list_id=skipped.list_id,
+        uid=skipped.uid,
+        etag=skipped.etag,
+        next=None if following is None else wire_task(following),
+    )
 
 
 def wire_template(template: Template) -> schemas.Template:
@@ -77,6 +97,8 @@ def wire_template(template: Template) -> schemas.Template:
         alarm=None if template.alarm is None else schemas.Alarm.model_validate(template.alarm, from_attributes=True),
         list_id=template.list_id,
         schedule=_wire_schedule(template.schedule),
+        due_rule=_wire_due_rule(template.due_rule),
+        assignee=_wire_assignee(template.assignee),
         on_completed=[_wire_action(action) for action in template.on_completed],
         settings=schemas.TemplateSettings(apply_edits_to_open_instances=template.apply_edits_to_open_instances),
     )
@@ -94,12 +116,22 @@ def _wire_schedule(schedule: Schedule) -> schemas.Schedule:
             assert_never(schedule)
 
 
+def _wire_due_rule(rule: DueRule) -> schemas.DueRule:
+    match rule:
+        case SameDay():
+            return schemas.SameDay()
+        case DueWindow(length):
+            return schemas.DueWindow(length=length)
+        case NoDeadline():
+            return schemas.NoDeadline()
+        case _:
+            assert_never(rule)
+
+
 def _wire_action(action: Action) -> schemas.Action:
     match action:
-        case CreateAction(template_id, due, list_id, assignee):
-            return schemas.CreateAction(
-                template_id=template_id, due=_wire_due(due), list_id=list_id, assignee=_wire_assignee(assignee)
-            )
+        case CreateAction(template_id, due, list_id):
+            return schemas.CreateAction(template_id=template_id, due=_wire_due(due), list_id=list_id)
         case UpdateAction(template_id, changes):
             return schemas.UpdateAction(template_id=template_id, changes=_wire_changes(changes))
         case _:
@@ -254,7 +286,7 @@ def change_event(change: Change) -> Event | None:
 
 def template_change_event(change: TemplateChange) -> Event:
     match change:
-        case TemplateAdded(template) | TemplateUpdated(after=template):
+        case TemplateAdded(template) | TemplateUpdated(after=template) | TemplateStarted(template):
             return TemplateUpsertedEvent(wire_template(template))
         case TemplateDeleted(template):
             return TemplateRemovedEvent(wire_template(template))

@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 
 from icalendar import Timezone
 
-from calcify.codec.lines import edit, join, scan, split
+from calcify.codec.lines import FirstLine, edit, join, scan, split
 from calcify.codec.reading import Reading, read, read_status, read_text, readable_alarms
 from calcify.codec.times import (
     LAST_YEAR,
@@ -22,7 +22,7 @@ from calcify.codec.times import (
 )
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import UnwritableTask
-from calcify.model.tasks import DueDate, Task, at_midnight, start_refusal
+from calcify.model.tasks import DueDate, Task, TaskState, at_midnight, start_refusal
 
 _PRODID = '-//calcify//calcify//EN'
 
@@ -57,7 +57,7 @@ def update(ics: str, task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
     if task.uid != old.uid:
         raise UnwritableTask(f"the uid {task.uid!r} is not the object's {old.uid!r}")
     properties = _properties(task, timezone)
-    fields = (*properties, 'alarm')
+    fields = (*properties, 'alarm', 'blocked_reason')
     changed = {field for field in fields if instant(getattr(old, field)) != instant(getattr(task, field))}
     if not changed:
         return join(split(ics))
@@ -81,7 +81,8 @@ def update(ics: str, task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
     rewritten = [value for field, value in properties.items() if field in written]
     lines = others | {value.name: value.line for value in rewritten}
     vtimezones = _vtimezones(rewritten, properties.values(), reading.vtimezones)
-    return edit(scan(ics), lines, vtimezones, alarms=alarms, new_alarm=new_alarm)
+    comment = _comment(task.blocked_reason, held=old.blocked_reason)
+    return edit(scan(ics), lines, vtimezones, first_lines=comment, alarms=alarms, new_alarm=new_alarm)
 
 
 def create(task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
@@ -89,7 +90,7 @@ def create(task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
     if not task.uid or _CONTROL.search(task.uid):
         raise UnwritableTask(f'not a uid: {task.uid!r}')
     properties = _properties(task, timezone)
-    _check(task, {*properties, 'alarm'}, timezone)
+    _check(task, {*properties, 'alarm', 'blocked_reason'}, timezone)
     skeleton = [
         'BEGIN:VCALENDAR',
         'VERSION:2.0',
@@ -98,14 +99,27 @@ def create(task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
         'END:VTODO',
         'END:VCALENDAR',
     ]
-    lines = {'UID': f'UID:{_escape(task.uid)}', 'DTSTAMP': f'DTSTAMP{write_utc(now)}'}
+    stamp = write_utc(now)
+    lines = {'UID': f'UID:{_escape(task.uid)}', 'DTSTAMP': f'DTSTAMP{stamp}', 'CREATED': f'CREATED{stamp}'}
     lines |= {value.name: value.line for value in properties.values()}
     due = as_read(task.due, timezone)
     new_alarm = []
     if task.alarm is not None and due is not None:  # `_check` refuses an alarm without a due date
         new_alarm = _valarm(task.alarm.before_due, due, timezone)
     vtimezones = _vtimezones(properties.values(), properties.values(), {})
-    return edit(scan(join(skeleton)), lines, vtimezones, alarms={}, new_alarm=new_alarm)
+    comment = _comment(task.blocked_reason, held=None)
+    return edit(scan(join(skeleton)), lines, vtimezones, first_lines=comment, alarms={}, new_alarm=new_alarm)
+
+
+def _comment(reason: str | None, *, held: str | None) -> Mapping[str, FirstLine]:
+    """The edit that makes an object whose blocked reason reads as ``held`` read as ``reason``.
+
+    A first ``COMMENT`` that isn't read as the reason is another client's, and stays.
+    """
+    if reason == held:
+        return {}
+    line = None if reason is None else f'COMMENT:{_escape(reason)}'
+    return {'COMMENT': FirstLine(line, replaces=held is not None)}
 
 
 def _alarm_edits(
@@ -177,7 +191,10 @@ def _vtimezones(
 
 
 def _properties(task: Task, timezone: ZoneInfo) -> dict[str, _Property]:
-    """The property that holds each field of ``task``. The alarm has none: it is a ``VALARM``."""
+    """The property that holds each field of ``task``.
+
+    Not the alarm, which is a ``VALARM``, nor the blocked reason, which is only the first ``COMMENT``.
+    """
 
     def time(name: str, value: DueDate | None) -> _Property:
         if value is None:
@@ -206,6 +223,8 @@ def _properties(task: Task, timezone: ZoneInfo) -> dict[str, _Property]:
         'template_id': raw('X-CALCIFY-TEMPLATE', task.template_id),
         'prev_uid': raw('X-CALCIFY-PREV', task.prev_uid),
         'assignee': raw('X-CALCIFY-ASSIGNEE', task.assignee),
+        'state': raw('X-CALCIFY-STATE', task.state),
+        'one_time': raw('X-CALCIFY-ONE-TIME', 'yes' if task.one_time else None),
     }
 
 
@@ -229,9 +248,16 @@ def _check(task: Task, fields: Set[str], timezone: ZoneInfo) -> None:
         ('summary', (task.summary,)),
         ('description', (task.description or '',)),
         ('categories', task.categories),
+        ('blocked_reason', (task.blocked_reason or '',)),
     ):
         if field in fields and any(_TEXT_CONTROL.search(value) for value in values):
             raise UnwritableTask(f'a control character in {field}')
+    # the state is checked too: a reason kept through a state change would leave the old COMMENT as another
+    # client's, and it would come back as the reason at the next blocking
+    if fields & {'state', 'blocked_reason'} and task.blocked_reason is not None and task.state != TaskState.BLOCKED:
+        raise UnwritableTask('a blocked reason on a task that is not blocked')
+    if 'blocked_reason' in fields and task.blocked_reason == '':
+        raise UnwritableTask('an empty blocked reason')
     if 'categories' in fields and '' in task.categories:
         raise UnwritableTask('an empty category')
     for field, value in (('start', task.start), ('due', task.due), ('completed', task.completed)):

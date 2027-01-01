@@ -14,7 +14,12 @@ from calcify.model.tasks import Alarm, DueDate, Task, TaskStatus
 from calcify.model.templates import (
     AfterCompletionSchedule,
     CalendarSchedule,
+    DueRule,
+    DueWindow,
+    FixedAssignee,
+    NoDeadline,
     NoSchedule,
+    SameDay,
     Schedule,
     Template,
     UpdateAction,
@@ -51,9 +56,12 @@ BINS = replace(
     priority=1,
     categories=('outside',),
     alarm=ALARM,
+    due_rule=SameDay(),
     apply_edits_to_open_instances=True,
 )
 RENAMED = replace(BINS, summary='New')
+UNDATED = replace(BINS, due_rule=NoDeadline())
+"""``BINS``, whose instances have no due date."""
 
 
 async def bins_world(template: Template = BINS) -> tuple[World, RefusingStore]:
@@ -127,6 +135,18 @@ def test_an_edit_of_one_copied_field_writes_all_of_them(after: Template):
     asyncio.run(run())
 
 
+def test_an_edit_reaches_an_open_one_time_instance():
+    async def run():
+        world, _ = await bins_world()
+        _ = await add_instance(world, one_time=True)
+
+        await edit(world, BINS, RENAMED)
+
+        assert (world.held('one').summary, world.held('one').one_time) == ('New', True)
+
+    asyncio.run(run())
+
+
 def test_every_open_instance_of_the_template_is_written_once():
     async def run():
         world, store = await bins_world()
@@ -152,7 +172,10 @@ OFF = replace(BINS, apply_edits_to_open_instances=False)
     ('before', 'after'),
     [
         pytest.param(BINS, replace(BINS, list_id=ERRANDS.id), id='the list'),
+        pytest.param(BINS, replace(BINS, assignee=FixedAssignee('a')), id='the assignee rule'),
         pytest.param(BINS, replace(BINS, on_completed=(UpdateAction('bins', RENAME),)), id='the actions'),
+        pytest.param(BINS, UNDATED, id='the due rule'),
+        pytest.param(UNDATED, replace(BINS, due_rule=DueWindow(CalendarDuration(days=7))), id='gaining a deadline'),
         pytest.param(BINS, OFF, id='the setting turned off'),
         pytest.param(OFF, BINS, id='the setting turned on'),
         pytest.param(OFF, replace(OFF, summary='New'), id='the title, with the setting off'),
@@ -290,7 +313,7 @@ def test_a_schedule_without_a_due_date_takes_it_from_an_instance_after_a_skip():
         world, _ = await bins_world()
         _ = await add_instance_after_a_skip(world, alarm=ALARM)
 
-        await edit(world, replace(BINS, schedule=IN_THREE_DAYS), replace(BINS, schedule=NoSchedule()))
+        await edit(world, replace(BINS, schedule=IN_THREE_DAYS), replace(UNDATED, schedule=NoSchedule()))
 
         assert (world.held('one').due, world.held('one').alarm) == (None, None)
 
@@ -337,17 +360,35 @@ def test_an_instance_with_no_predecessor_is_due_from_today():
 
 
 @pytest.mark.parametrize(
-    ('schedules', 'due', 'alarm', 'expected'),
+    ('schedules', 'rule', 'due', 'alarm', 'expected'),
     [
-        pytest.param((NoSchedule(), IN_THREE_DAYS), None, None, (date(2026, 12, 30), ALARM), id='gains a due date'),
-        pytest.param((IN_THREE_DAYS, NoSchedule()), OLD_DUE, ALARM, (None, None), id='loses its due date'),
         pytest.param(
-            (NoSchedule(), IN_THREE_DAYS), OLD_DUE, THEIR_ALARM, (date(2026, 12, 30), ALARM), id='keeps a due date'
+            (NoSchedule(), IN_THREE_DAYS), SameDay(), None, None, (date(2026, 12, 30), ALARM), id='gains a due date'
+        ),
+        pytest.param(
+            (IN_THREE_DAYS, NoSchedule()), NoDeadline(), OLD_DUE, ALARM, (None, None), id='loses its due date'
+        ),
+        pytest.param(
+            (IN_THREE_DAYS, NoSchedule()),
+            DueWindow(CalendarDuration(days=7)),
+            OLD_DUE,
+            ALARM,
+            (date(2027, 1, 6), ALARM),
+            id='due by the rule',
+        ),
+        pytest.param(
+            (NoSchedule(), IN_THREE_DAYS),
+            SameDay(),
+            OLD_DUE,
+            THEIR_ALARM,
+            (date(2026, 12, 30), ALARM),
+            id='keeps a due date',
         ),
     ],
 )
 def test_a_schedule_edit_sets_the_alarm_with_the_due_date(
     schedules: tuple[Schedule, Schedule],
+    rule: DueRule,
     due: DueDate | None,
     alarm: Alarm | None,
     expected: tuple[DueDate | None, Alarm | None],
@@ -359,7 +400,7 @@ def test_a_schedule_edit_sets_the_alarm_with_the_due_date(
         )
         old, new = schedules
 
-        await edit(world, replace(BINS, schedule=old), replace(BINS, schedule=new))
+        await edit(world, replace(BINS, schedule=old, due_rule=rule), replace(BINS, schedule=new, due_rule=rule))
 
         new_due, new_alarm = expected
         assert replace(world.held('one'), etag='') == replace(before, etag='', due=new_due, alarm=new_alarm)
@@ -509,6 +550,132 @@ def test_a_try_a_day_later_counts_from_the_later_day():
         await call(writes)
 
         assert world.held('one').due == date(2026, 12, 31)
+
+    asyncio.run(run())
+
+
+FOURTH_SATURDAY = CalendarSchedule('FREQ=WEEKLY;INTERVAL=4;BYDAY=SA', None)
+WITHOUT_A_FIRST_DATE = replace(BINS, schedule=FOURTH_SATURDAY)
+
+
+def dated(starts: date) -> Template:
+    return replace(BINS, schedule=replace(FOURTH_SATURDAY, starts=starts))
+
+
+@pytest.mark.parametrize(
+    ('added', 'starts', 'follower_due', 'by_hand_due'),
+    [
+        pytest.param(
+            ('follower', 'by-hand'), date(2027, 1, 9), date(2027, 1, 9), date(2027, 1, 9), id='follower first'
+        ),
+        pytest.param(
+            ('by-hand', 'follower'), date(2027, 1, 2), date(2027, 1, 30), date(2027, 1, 2), id='by hand first'
+        ),
+    ],
+)
+def test_a_schedule_edit_without_a_first_date_sets_one_for_all(
+    added: tuple[str, str], starts: date, follower_due: date, by_hand_due: date
+):
+    async def run():
+        world, _ = await bins_world()
+        _ = await world.state.create(predecessor())
+        for uid in added:
+            _ = await add_instance(world, uid, prev_uid='before' if uid == 'follower' else None)
+
+        await edit(world, BINS, WITHOUT_A_FIRST_DATE)
+
+        assert world.definitions.started == [dated(starts)]
+        assert (world.held('follower').due, world.held('by-hand').due) == (follower_due, by_hand_due)
+
+    asyncio.run(run())
+
+
+def test_a_one_time_instance_sets_no_first_date():
+    async def run():
+        world, _ = await bins_world()
+        world.now = datetime(2035, 1, 2, 12, tzinfo=UTC)
+        _ = await add_instance(world, one_time=True)
+
+        await edit(world, BINS, WITHOUT_A_FIRST_DATE)
+
+        assert world.held('one').due == date(2035, 1, 6)
+        assert world.definitions.started == []
+        assert world.definitions.templates['bins'] == WITHOUT_A_FIRST_DATE
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    'added', [('ordinary', 'once'), ('once', 'ordinary')], ids=['ordinary first', 'one-time first']
+)
+def test_an_ordinary_instance_sets_the_first_date_before_a_one_time_one_is_written(added: tuple[str, str]):
+    async def run():
+        world, _ = await bins_world()
+        world.now = datetime(2035, 1, 2, 12, tzinfo=UTC)
+        completed = datetime(2034, 12, 20, 20, tzinfo=UTC)
+        _ = await world.state.create(predecessor(template_id='bins', due=date(2034, 12, 20), completed=completed))
+        for uid in added:
+            prev_uid = 'before' if uid == 'ordinary' else None
+            _ = await add_instance(world, uid, prev_uid=prev_uid, one_time=uid == 'once')
+
+        await edit(world, BINS, WITHOUT_A_FIRST_DATE)
+
+        assert world.definitions.started == [dated(date(2034, 12, 23))]
+        assert (world.held('ordinary').due, world.held('once').due) == (date(2034, 12, 23), date(2035, 1, 20))
+
+    asyncio.run(run())
+
+
+def test_a_one_time_instance_that_names_a_predecessor_sets_no_first_date():
+    async def run():
+        world, _ = await bins_world()
+        _ = await world.state.create(predecessor())
+        _ = await add_instance(world, one_time=True, prev_uid='before')
+
+        await edit(world, BINS, WITHOUT_A_FIRST_DATE)
+
+        assert world.held('one').due == date(2027, 1, 9)
+        assert world.definitions.started == []
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('setting', 'theirs'),
+    [
+        pytest.param(False, {}, id='the setting turned off'),
+        pytest.param(True, {'status': TaskStatus.COMPLETED, 'completed': NOON}, id='completed'),
+        pytest.param(True, {'template_id': None}, id='off the template'),
+        pytest.param(True, {'one_time': True}, id='made one-time'),
+    ],
+)
+def test_a_try_that_no_longer_applies_sets_no_first_date(setting: bool, theirs: dict[str, object]):
+    async def run():
+        world, store = await bins_world()
+        held = await add_instance(world)
+        writes = rewrites(world, BINS, WITHOUT_A_FIRST_DATE)
+        world.definitions.add(replace(WITHOUT_A_FIRST_DATE, apply_edits_to_open_instances=setting))
+        _ = store.put(replace(held, **theirs))
+        await world.state.sync()
+
+        await call(writes)
+
+        assert world.definitions.started == []
+
+    asyncio.run(run())
+
+
+def test_a_template_deleted_as_a_rewrite_saves_the_date_raises_not_found():
+    async def run():
+        world, store = await bins_world()
+        _ = await add_instance(world)
+        writes = rewrites(world, BINS, WITHOUT_A_FIRST_DATE)
+        world.definitions.before_first_date = lambda: world.definitions.templates.clear()
+
+        with pytest.raises(NotFound):
+            await call(writes)
+
+        assert store.updates == []
 
     asyncio.run(run())
 

@@ -14,11 +14,26 @@ from fastapi.testclient import TestClient
 from calcify.api import Context
 from calcify.app import app
 from calcify.db import Identity
-from calcify.model.changes import TaskAdded, TemplateAdded
+from calcify.model.changes import TaskAdded, TemplateAdded, TemplateStarted
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import StoreError, UnwritableTask
 from calcify.model.tasks import Alarm, DueDate, Task
-from calcify.model.templates import AfterCompletionSchedule, CalendarSchedule, NoSchedule, Schedule, Template
+from calcify.model.templates import (
+    AfterCompletionSchedule,
+    AssigneeRule,
+    CalendarSchedule,
+    DueRule,
+    DueWindow,
+    FixedAssignee,
+    NoAssignee,
+    NoDeadline,
+    NoSchedule,
+    RotationAssignee,
+    SameDay,
+    Schedule,
+    Template,
+    WeekendRule,
+)
 from calcify.state import State
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending
 from tests.support.account import TIMEZONE
@@ -29,8 +44,9 @@ ALARM = Alarm(CalendarDuration.parse('PT15M'))
 P4D = AfterCompletionSchedule(CalendarDuration.parse('P4D'))
 TUESDAYS = CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5))
 
+A_WEEK = DueWindow(CalendarDuration(days=7))
 BINS = a_template()
-"""In ``CHORES``, with no schedule."""
+"""In ``CHORES``, with no schedule and no deadline."""
 FULL = replace(
     BINS,
     id='full',
@@ -39,10 +55,14 @@ FULL = replace(
     categories=('home', 'outside'),
     alarm=ALARM,
     schedule=P4D,
+    due_rule=SameDay(),
 )
 """Sets every field that an instance takes from its template."""
 HOMELESS = replace(BINS, id='homeless', list_id='nowhere')
 """Its own list is gone."""
+
+EARLIER = datetime(2027, 1, 13, tzinfo=UTC)
+LATER = datetime(2027, 1, 14, tzinfo=UTC)
 
 # The clock starts at midnight of Friday 2027-01-15 in the household's timezone.
 TODAY = date(2027, 1, 15)
@@ -128,6 +148,115 @@ def test_an_instance_takes_its_fields_from_the_template(run: Callable[[Test], No
     run(test)
 
 
+ROTATION = RotationAssignee(('sam', 'dan'))
+
+
+@pytest.mark.parametrize('body', [{}, {'assignee': None}], ids=['empty', 'null'])
+@pytest.mark.parametrize(
+    ('rule', 'assignee'),
+    [
+        pytest.param(FixedAssignee('sam'), 'sam', id='fixed'),
+        pytest.param(FixedAssignee('gone'), None, id='fixed, removed'),
+        pytest.param(ROTATION, 'sam', id='the first of a rotation'),
+        pytest.param(RotationAssignee(('gone', 'dan')), 'dan', id='past a removed member'),
+        pytest.param(NoAssignee(), None, id='nobody'),
+    ],
+)
+def test_the_rule_says_who_a_started_instance_goes_to(
+    run: Callable[[Test], None], body: dict[str, Any], rule: AssigneeRule, assignee: str | None
+):
+    async def test(calcify: Calcify):
+        assert (await calcify.start(replace(BINS, assignee=rule), body)).assignee == assignee
+
+    run(test)
+
+
+def test_a_named_assignee_wins_and_the_next_turn_counts_from_it(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        template = replace(BINS, assignee=ROTATION)
+
+        assert (await calcify.start(template, {'assignee': 'dan'})).assignee == 'dan'
+        assert (await calcify.start(template)).assignee == 'sam'
+
+    run(test)
+
+
+def test_an_instance_made_to_do_once_is_marked(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        async with calcify.state.subscribe() as subscription:
+            stored = await calcify.start(FULL, {'one_time': True})
+
+            assert (stored.one_time, stored.template_id, stored.summary, stored.prev_uid) == (
+                True,
+                FULL.id,
+                FULL.summary,
+                None,
+            )
+            assert await pending(subscription) == [TaskAdded(stored)]
+
+    run(test)
+
+
+@pytest.mark.parametrize('body', [{}, {'one_time': False}, {'one_time': None}], ids=['absent', 'false', 'null'])
+def test_an_instance_is_ordinary_unless_asked_for_once(run: Callable[[Test], None], body: dict[str, Any]):
+    async def test(calcify: Calcify):
+        assert not (await calcify.start(BINS, body)).one_time
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('rule', 'due'),
+    [
+        pytest.param(SameDay(), TODAY, id='same day'),
+        pytest.param(A_WEEK, date(2027, 1, 22), id='a window'),
+        pytest.param(NoDeadline(), None, id='no deadline'),
+    ],
+)
+@pytest.mark.parametrize('schedule', [NoSchedule(), TUESDAYS, P4D], ids=['none', 'calendar', 'after completion'])
+def test_an_instance_made_to_do_once_is_due_by_the_rule_from_today(
+    run: Callable[[Test], None], schedule: Schedule, rule: DueRule, due: date | None
+):
+    async def test(calcify: Calcify):
+        template = replace(BINS, schedule=schedule, due_rule=rule, alarm=ALARM)
+
+        stored = await calcify.start(template, {'one_time': True})
+
+        assert (stored.due, stored.alarm) == (due, None if due is None else ALARM)
+
+    run(test)
+
+
+def test_doing_a_chore_once_does_not_use_up_a_turn(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        template = replace(BINS, assignee=ROTATION)
+        ordinary = Task(CHORES.id, 'ordinary', '', 'Bins', template_id=BINS.id, assignee='sam', created=EARLIER)
+        _ = await calcify.state.create(ordinary)
+        _ = await calcify.state.create(replace(ordinary, uid='once', assignee='dan', one_time=True, created=LATER))
+
+        assert (await calcify.start(template, {'one_time': True})).assignee == 'dan'
+        assert (await calcify.start(template)).assignee == 'dan'
+
+    run(test)
+
+
+def test_deleting_the_newest_instance_gives_its_turn_back(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        template = replace(BINS, assignee=ROTATION)
+        older = Task(CHORES.id, 'older', '', 'Bins', template_id=BINS.id, assignee='sam', created=EARLIER)
+        _ = await calcify.state.create(older)
+        newer = await calcify.state.create(replace(older, uid='newer', assignee='dan', created=LATER))
+
+        response = await calcify.client.delete(
+            f'/api/lists/{CHORES.id}/tasks/{newer.uid}', headers={'If-Match': newer.etag}
+        )
+
+        assert response.status_code == 204, response.text
+        assert (await calcify.start(template)).assignee == 'dan'
+
+    run(test)
+
+
 @pytest.mark.parametrize(
     ('body', 'list_id', 'due', 'assignee'),
     [
@@ -145,6 +274,13 @@ def test_an_instance_takes_its_fields_from_the_template(run: Callable[[Test], No
             'sam',
             id='all, due in the past',
         ),
+        pytest.param(
+            {'one_time': True, 'list_id': ERRANDS.id, 'due': '2027-01-02', 'assignee': 'sam'},
+            ERRANDS.id,
+            date(2027, 1, 2),
+            'sam',
+            id='all, to do once',
+        ),
     ],
 )
 def test_what_the_body_names_is_used(
@@ -159,28 +295,35 @@ def test_what_the_body_names_is_used(
 
 
 @pytest.mark.parametrize(
-    ('schedule', 'today', 'due'),
+    ('schedule', 'rule', 'today', 'due'),
     [
-        pytest.param(NoSchedule(), TODAY, None, id='no schedule'),
-        pytest.param(P4D, TODAY, TODAY, id='after completion'),
+        pytest.param(NoSchedule(), SameDay(), TODAY, TODAY, id='no schedule'),
+        pytest.param(NoSchedule(), A_WEEK, TODAY, date(2027, 1, 22), id='no schedule, a window'),
+        pytest.param(NoSchedule(), NoDeadline(), TODAY, None, id='no deadline'),
+        pytest.param(TUESDAYS, NoDeadline(), TODAY, None, id='no deadline, calendar'),
+        pytest.param(P4D, SameDay(), TODAY, TODAY, id='after completion'),
         pytest.param(
             replace(P4D, time=time(19, 30)),
+            SameDay(),
             TODAY,
             datetime(2027, 1, 15, 19, 30, tzinfo=TIMEZONE),
             id='after completion, at a time',
         ),
-        pytest.param(TUESDAYS, date(2027, 1, 19), date(2027, 1, 19), id='on a day of the pattern'),
-        pytest.param(TUESDAYS, TODAY, date(2027, 1, 19), id='on another day'),
-        pytest.param(replace(TUESDAYS, starts=date(2027, 2, 1)), TODAY, date(2027, 2, 2), id='not started yet'),
+        pytest.param(TUESDAYS, SameDay(), date(2027, 1, 19), date(2027, 1, 19), id='on a day of the pattern'),
+        pytest.param(TUESDAYS, SameDay(), TODAY, date(2027, 1, 19), id='on another day'),
+        pytest.param(TUESDAYS, A_WEEK, TODAY, date(2027, 1, 26), id='a window'),
+        pytest.param(
+            replace(TUESDAYS, starts=date(2027, 2, 1)), SameDay(), TODAY, date(2027, 2, 2), id='not started yet'
+        ),
     ],
 )
-def test_the_schedule_gives_the_due_date(
-    run: Callable[[Test], None], clock: Clock, schedule: Schedule, today: date, due: DueDate | None
+def test_the_schedule_and_the_due_rule_give_the_due_date(
+    run: Callable[[Test], None], clock: Clock, schedule: Schedule, rule: DueRule, today: date, due: DueDate | None
 ):
     async def test(calcify: Calcify):
         clock.now = datetime.combine(today, time(12), TIMEZONE).timestamp()
 
-        assert (await calcify.start(replace(BINS, schedule=schedule))).due == due
+        assert (await calcify.start(replace(BINS, schedule=schedule, due_rule=rule))).due == due
 
     run(test)
 
@@ -193,7 +336,7 @@ def test_today_is_the_households_day(run: Callable[[Test], None], clock: Clock, 
     async def test(calcify: Calcify):
         clock.now = datetime.fromisoformat(now).timestamp()
 
-        assert (await calcify.start(replace(BINS, schedule=P4D))).due == due
+        assert (await calcify.start(replace(BINS, schedule=P4D, due_rule=SameDay()))).due == due
 
     run(test)
 
@@ -293,6 +436,80 @@ def test_a_write_that_fails(run: Callable[[Test], None], failure: Exception, sta
         calcify.store.write_failure = failure
 
         await calcify.refused(BINS, {}, status)
+
+    run(test)
+
+
+FOURTH_SATURDAY = CalendarSchedule('FREQ=WEEKLY;INTERVAL=4;BYDAY=SA', None, weekend=WeekendRule.AFTER)
+UNDATED = replace(BINS, schedule=FOURTH_SATURDAY, due_rule=SameDay())
+# TODAY is a Friday: the next Saturday is the first date, and the weekend rule moves it to the Monday
+DATED = replace(UNDATED, schedule=replace(FOURTH_SATURDAY, starts=date(2027, 1, 16)))
+
+
+@pytest.mark.parametrize(
+    ('body', 'due'),
+    [({}, date(2027, 1, 18)), ({'due': '2027-01-20'}, date(2027, 1, 20))],
+    ids=['by the schedule', 'due date from the body'],
+)
+def test_a_start_sets_the_first_date(run: Callable[[Test], None], body: dict[str, Any], due: date):
+    async def test(calcify: Calcify):
+        calcify.context.database.add_template(UNDATED)
+        async with calcify.state.subscribe() as tasks, calcify.context.templates.subscribe() as templates:
+            stored = await calcify.start(UNDATED, body)
+
+            assert stored.due == due
+            assert await pending(tasks) == [TaskAdded(stored)]
+            assert await anext(templates.changes) == TemplateStarted(DATED)
+        assert calcify.context.database.template(UNDATED.id) == DATED
+
+    run(test)
+
+
+def test_a_later_start_keeps_the_first_date(run: Callable[[Test], None], clock: Clock):
+    async def test(calcify: Calcify):
+        _ = await calcify.start(UNDATED)
+        clock.now = datetime(2027, 1, 22, 12, tzinfo=TIMEZONE).timestamp()
+
+        assert (await calcify.start(UNDATED)).due == date(2027, 2, 15)
+        assert calcify.context.database.template(UNDATED.id) == DATED
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('body', 'failure', 'status'),
+    [
+        pytest.param({'assignee': 'nobody'}, None, 422, id='unknown assignee'),
+        pytest.param({'list_id': 'nowhere'}, None, 422, id='unknown list'),
+        pytest.param({}, StoreError('down'), 502, id='the store fails'),
+    ],
+)
+def test_a_start_that_fails_sets_no_first_date(
+    run: Callable[[Test], None], body: dict[str, Any], failure: Exception | None, status: int
+):
+    async def test(calcify: Calcify):
+        calcify.store.write_failure = failure
+        async with calcify.context.templates.subscribe() as templates:
+            await calcify.refused(UNDATED, body, status)
+
+            marker = a_template('marker')
+            await calcify.context.templates.add(marker)
+            assert await anext(templates.changes) == TemplateAdded(marker)
+        assert calcify.context.database.template(UNDATED.id) == UNDATED
+
+    run(test)
+
+
+def test_doing_a_chore_once_sets_no_first_date(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        once = await calcify.start(UNDATED, {'one_time': True})
+
+        assert once.due == TODAY
+        assert calcify.context.database.template(UNDATED.id) == UNDATED
+
+        _ = await calcify.start(UNDATED)
+
+        assert calcify.context.database.template(UNDATED.id) == DATED
 
     run(test)
 

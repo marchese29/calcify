@@ -164,6 +164,47 @@ def test_completing_and_reopening_write_and_clear_the_completion(
     asyncio.run(run())
 
 
+def test_the_state_and_reason_stay_on_the_server_until_unblocked(
+    attached: Context, caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    url = f'{chores}bins.ics'
+    put_object(client, url, vtodo('bins', 'SUMMARY:Bins', 'X-OTHER:kept'))
+    written = {'X-CALCIFY-STATE:blocked', 'COMMENT:No bags'}
+
+    async def run():
+        async with _serving(attached, caldav_server) as (calcify, _):
+            blocked = await calcify.patch(
+                f'{TASKS}/bins',
+                json={'state': 'blocked', 'blocked_reason': 'No bags'},
+                headers={'If-Match': etag(client, url)},
+            )
+
+            assert blocked.status_code == 200
+            assert written | {'X-OTHER:kept'} <= set(object_lines(client, url))
+
+            completed = await calcify.post(f'{TASKS}/bins/complete')
+
+            assert completed.status_code == 200
+            assert written | {'X-OTHER:kept'} <= set(object_lines(client, url))
+
+            reopened = await calcify.post(f'{TASKS}/bins/reopen', headers={'If-Match': completed.json()['etag']})
+
+            assert reopened.status_code == 200
+            assert written | {'X-OTHER:kept'} <= set(object_lines(client, url))
+
+            unblocked = await calcify.patch(
+                f'{TASKS}/bins', json={'state': None}, headers={'If-Match': reopened.json()['etag']}
+            )
+
+            assert unblocked.status_code == 200
+            assert unblocked.json()['etag'] == etag(client, url)
+            lines = object_lines(client, url)
+            assert not [line for line in lines if line.startswith(('X-CALCIFY-STATE', 'COMMENT'))]
+            assert 'X-OTHER:kept' in lines
+
+    asyncio.run(run())
+
+
 def test_postponing_moves_due_and_start_and_keeps_the_rest(
     attached: Context, caldav_server: CalDavAccount, client: httpx2.Client, chores: str
 ):
@@ -182,6 +223,50 @@ def test_postponing_moves_due_and_start_and_keeps_the_rest(
                 'TRIGGER;RELATED=END:-PT5M',
                 'X-OTHER:kept',
             } <= set(lines)
+
+    asyncio.run(run())
+
+
+LOS_ANGELES = (
+    'BEGIN:VTIMEZONE',
+    'TZID:America/Los_Angeles',
+    'BEGIN:DAYLIGHT',
+    'DTSTART:20070311T020000',
+    'RRULE:FREQ=YEARLY;BYMONTH=3;BYDAY=2SU',
+    'TZOFFSETFROM:-0800',
+    'TZOFFSETTO:-0700',
+    'END:DAYLIGHT',
+    'BEGIN:STANDARD',
+    'DTSTART:20071104T020000',
+    'RRULE:FREQ=YEARLY;BYMONTH=11;BYDAY=1SU',
+    'TZOFFSETFROM:-0700',
+    'TZOFFSETTO:-0800',
+    'END:STANDARD',
+    'END:VTIMEZONE',
+)
+
+
+def test_postponing_to_a_day_keeps_the_times_and_zone_another_client_wrote(
+    attached: Context, caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    url = f'{chores}water.ics'
+    alarm = ('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Due', 'TRIGGER;RELATED=END:-PT5M', 'END:VALARM')
+    times = (f'{name};TZID=America/Los_Angeles:20350110T090000' for name in ('DUE', 'DTSTART'))
+    put_object(client, url, [*LOS_ANGELES, *vtodo('water', 'SUMMARY:Water', *times, *alarm)])
+
+    async def run():
+        async with _serving(attached, caldav_server) as (calcify, _):
+            response = await calcify.post(f'{TASKS}/water/postpone', json={'due': '2035-01-15'})
+
+            assert response.status_code == 200
+            assert response.json()['etag'] == etag(client, url)
+            lines = object_lines(client, url)
+            assert {
+                'DUE;TZID=America/Los_Angeles:20350115T090000',
+                'DTSTART;TZID=America/Los_Angeles:20350115T090000',
+            } <= set(lines)
+            written = lines[lines.index('BEGIN:VALARM') : lines.index('END:VALARM') + 1]
+            assert sorted(written) == sorted(alarm)
 
     asyncio.run(run())
 

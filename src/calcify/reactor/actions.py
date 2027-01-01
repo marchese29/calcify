@@ -7,18 +7,20 @@ import logging
 from collections.abc import Callable, Collection, Sequence
 from contextlib import suppress
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from functools import partial
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo
 
 from calcify.model.assignment import UnknownMember, assign
 from calcify.model.changes import TemplateUpdated
-from calcify.model.instances import copied, instance_after, scheduled_due, with_copied
-from calcify.model.ports import Conflict, Definitions, NotFound, TaskReader, TaskWriter
-from calcify.model.schedules import first_due
+from calcify.model.first_dates import saved_first_date
+from calcify.model.instances import copied, instance_after, scheduled_occurrence, with_copied
+from calcify.model.kept_etags import KeptETags
+from calcify.model.ports import Conflict, Definitions, FirstDates, NotFound, TaskReader, TaskWriter
+from calcify.model.schedules import due_of, first_occurrence, followed, started
 from calcify.model.tasks import DueDate, ListId, Member, Task, TaskStatus, TaskUid, TemplateId
-from calcify.model.templates import KEEP, Action, CreateAction, InstanceChanges, Template, UpdateAction
+from calcify.model.templates import KEEP, Action, CreateAction, InstanceChanges, Schedule, Template, UpdateAction
 from calcify.reactor.follow_ups import FollowUps
 from calcify.reactor.reactor import Write
 from calcify.reactor.steps import Completion
@@ -69,12 +71,15 @@ class TaskActions:
         writer: TaskWriter,
         reader: TaskReader,
         definitions: Definitions,
+        first_dates: FirstDates,
         timezone: ZoneInfo,
         now: Callable[[], datetime],
+        kept_etags: KeptETags,
     ):
-        self._follow_ups = FollowUps(writer)
+        self._follow_ups = FollowUps(writer, kept_etags)
         self._reader = reader
         self._definitions = definitions
+        self._first_dates = first_dates
         self._timezone = timezone
         self._now = now
 
@@ -98,7 +103,10 @@ class TaskActions:
         )
 
     def rewrites(self, edit: TemplateUpdated) -> Sequence[Write]:
-        """A write for each instance of the edited template that is open now, if the edit reaches them."""
+        """A write for each instance of the edited template that is open now, if the edit reaches them.
+
+        The one-time instances come last, so that the others have set the first date of a schedule without one.
+        """
         before, after = edit.before, edit.after
         fields = copied(before) != copied(after)
         schedule = before.schedule != after.schedule
@@ -109,7 +117,7 @@ class TaskActions:
                 f'the rewrite of task {task.uid!r} after an edit of template {after.id!r}',
                 partial(self._rewrite, task.list_id, task.uid, after.id, fields=fields, schedule=schedule),
             )
-            for task in self._reader.tasks()
+            for task in sorted(self._reader.tasks(), key=lambda task: task.one_time)
             if _is_open_instance(task, after.id)
         )
 
@@ -130,15 +138,27 @@ class TaskActions:
             if _is_open_instance(task, template_id)
         )
 
+    async def _template(self, template_id: TemplateId) -> Template:
+        """The template ``template_id``. Raises ``NotFound`` if there is none."""
+        template = await self._definitions.template(template_id)
+        if template is None:
+            raise NotFound(f'there is no template {template_id!r}')
+        return template
+
+    async def _save_first_date(self, template: Template, dated: Callable[[Schedule], Schedule]) -> Template:
+        """As ``saved_first_date``, but raises ``NotFound`` if the template is gone."""
+        saved = await saved_first_date(template, dated, self._first_dates)
+        if saved is None:
+            raise NotFound(f'there is no template {template.id!r}')
+        return saved
+
     async def _change_instance(
         self, list_id: ListId, uid: TaskUid, template_id: TemplateId, change: Callable[[Task], Task]
     ):
         """Make ``change`` to the open instance of the template that was in ``list_id``, wherever it is now."""
-        held = [task for task in self._reader.tasks() if task.uid == uid]
-        if not held:
+        found = self._held(list_id, uid)
+        if found is None:
             return
-        # its own list if that still holds the UID, else another
-        found = next((task for task in held if task.list_id == list_id), held[0])
 
         def if_open_instance(task: Task) -> Task:
             # it may have been finished, or taken off the template, since the write was asked for
@@ -150,11 +170,19 @@ class TaskActions:
             # It left the list during the write. A later try looks it up again.
             raise Conflict(str(error)) from error
 
+    def _held(self, list_id: ListId, uid: TaskUid) -> Task | None:
+        """The task ``uid``, from ``list_id`` if that still holds it, else from another list."""
+        held = [task for task in self._reader.tasks() if task.uid == uid]
+        return next((task for task in held if task.list_id == list_id), held[0] if held else None)
+
     async def _rewrite(self, list_id: ListId, uid: TaskUid, template_id: TemplateId, *, fields: bool, schedule: bool):
         """Give an open instance what an edit changed, as its template is now on each try."""
-        template = await self._definitions.template(template_id)
-        if template is None:
-            raise NotFound(f'there is no template {template_id!r}')
+        template = await self._template(template_id)
+        if schedule and template.apply_edits_to_open_instances:
+            task = self._held(list_id, uid)
+            # a one-time instance never gives the chore its first date
+            if task is not None and _is_open_instance(task, template_id) and not task.one_time:
+                template = await self._save_first_date(template, self._dated_for(task))
         # these values may come from an edit made after it was turned off
         if not template.apply_edits_to_open_instances:
             return
@@ -171,12 +199,20 @@ class TaskActions:
         """Create the follow-up, unless its UID is held. Everything is read again on each try."""
         if any(task.uid == uid for task in self._reader.tasks()):
             return
-        template = await self._definitions.template(action.template_id)
-        if template is None:
-            raise NotFound(f'there is no template {action.template_id!r}')
+        template = await self._template(action.template_id)
+        # Saved before the create, so that a later try counts from the same date.
+        day = completion.at.astimezone(self._timezone).date()
+        template = await self._save_first_date(template, partial(followed, day=day))
         members = await self._definitions.members()
         task = instance_after(
-            completion.instance, action, template, members, uid=uid, at=completion.at, timezone=self._timezone
+            completion.instance,
+            action,
+            template,
+            members,
+            self._reader.tasks(),
+            uid=uid,
+            at=completion.at,
+            timezone=self._timezone,
         )
         try:
             await self._follow_ups.create(task, completion)
@@ -202,7 +238,24 @@ class TaskActions:
             _log.info('task %r was changed or deleted elsewhere, so it is left alone', uid)
 
     def _due_again(self, task: Task, template: Template) -> DueDate | None:
-        """When an open instance is due by its template's schedule as it now is."""
+        """When an open instance is due by its template's schedule and due rule as they now are."""
+        if (finished := self._finished_before(task)) is not None:
+            previous, at = finished
+            return due_of(scheduled_occurrence(template, previous, at=at, timezone=self._timezone))
+        today = self._today()
+        return due_of(first_occurrence(template.schedule, template.due_rule, today=today, timezone=self._timezone))
+
+    def _dated_for(self, task: Task) -> Callable[[Schedule], Schedule]:
+        """How the open instance ``task`` gives a schedule its first date: as a follow-up, or else as a start."""
+        if (finished := self._finished_before(task)) is not None:
+            return partial(followed, day=finished[1].astimezone(self._timezone).date())
+        return partial(started, today=self._today())
+
+    def _today(self) -> date:
+        return self._now().astimezone(self._timezone).date()
+
+    def _finished_before(self, task: Task) -> tuple[Task, datetime] | None:
+        """The finished task that ``task`` follows, if it is held, and when it was finished."""
         for previous in self._reader.tasks():
             if previous.uid != task.prev_uid:
                 continue
@@ -215,6 +268,5 @@ class TaskActions:
                 case _:
                     at = None
             if at is not None:
-                return scheduled_due(template, previous, at=at, timezone=self._timezone)
-        today = self._now().astimezone(self._timezone).date()
-        return first_due(template.schedule, today=today, timezone=self._timezone)
+                return previous, at
+        return None

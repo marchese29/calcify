@@ -6,7 +6,7 @@ import pytest
 
 from calcify.codec import create, decode
 from calcify.model.duration import CalendarDuration
-from calcify.model.instances import Copied, copied, new_instance, next_after_skip, with_copied
+from calcify.model.instances import Copied, copied, new_instance, next_after_skip, skip_uid, with_copied
 from calcify.model.ports import UnwritableTask
 from calcify.model.tasks import Alarm, DueDate, Member, Task, TaskStatus
 from calcify.model.templates import (
@@ -16,12 +16,16 @@ from calcify.model.templates import (
     AssigneeRule,
     CalendarSchedule,
     CreateAction,
+    DueRule,
+    DueWindow,
     FixedAssignee,
     InstanceChanges,
     NoAssignee,
+    NoDeadline,
     NoSchedule,
     OffsetDue,
     RotationAssignee,
+    SameDay,
     Schedule,
     ScheduleDue,
     Template,
@@ -39,6 +43,8 @@ TEMPLATE = Template(
     alarm=ALARM,
     list_id='home',
     schedule=NoSchedule(),
+    due_rule=SameDay(),
+    assignee=NoAssignee(),
     on_completed=(),
     apply_edits_to_open_instances=True,
 )
@@ -101,14 +107,8 @@ WEDNESDAY = datetime(2027, 1, 20, 12, tzinfo=LA)
 DUE = date(2027, 1, 19)
 
 
-def create_of(
-    template_id: str = 'bins',
-    *,
-    due: ActionDue | None = None,
-    list_id: str | None = None,
-    assignee: AssigneeRule | None = None,
-) -> CreateAction:
-    return CreateAction(template_id, due or ScheduleDue(), list_id, assignee or NoAssignee())
+def create_of(template_id: str = 'bins', *, due: ActionDue | None = None, list_id: str | None = None) -> CreateAction:
+    return CreateAction(template_id, due or ScheduleDue(), list_id)
 
 
 def repeating(schedule: Schedule = TUESDAYS, *actions: Action) -> Template:
@@ -134,8 +134,12 @@ def skipped_bin(due: DueDate | None = DUE, *, uid: str = 'bin', assignee: str | 
     )
 
 
-def after_skip(template: Template, instance: Task | None = None, skipped: datetime = WEDNESDAY) -> Task:
-    task = next_after_skip(instance or skipped_bin(), template, MEMBERS, skipped=skipped, timezone=LA)
+def after_skip(
+    template: Template, instance: Task | None = None, skipped: datetime = WEDNESDAY, others: tuple[Task, ...] = ()
+) -> Task:
+    """The instance after a skip of ``instance``, when the copy holds it and ``others``."""
+    instance = instance or skipped_bin()
+    task = next_after_skip(instance, template, MEMBERS, (instance, *others), skipped=skipped, timezone=LA)
     assert task is not None
     return task
 
@@ -158,10 +162,23 @@ def test_an_after_completion_schedule_counts_from_the_skip(due: date):
     assert after_skip(repeating(EVERY_THREE_DAYS), skipped_bin(due)).due == date(2027, 1, 23)
 
 
-def test_with_no_schedule_there_is_no_due_date_and_no_alarm():
-    task = after_skip(repeating(NoSchedule()))
+@pytest.mark.parametrize(
+    ('schedule', 'rule', 'due'),
+    [
+        (NoSchedule(), SameDay(), date(2027, 1, 20)),
+        (NoSchedule(), DueWindow(CalendarDuration(days=7)), date(2027, 1, 27)),
+        # the point on the 26th, due a week after
+        (TUESDAYS, DueWindow(CalendarDuration(days=7)), date(2027, 2, 2)),
+        (NoSchedule(), NoDeadline(), None),
+        (TUESDAYS, NoDeadline(), None),
+        (EVERY_THREE_DAYS, NoDeadline(), None),
+    ],
+    ids=['no schedule', 'no schedule, a window', 'a window', 'none', 'none, calendar', 'none, after completion'],
+)
+def test_a_skip_applies_the_due_rule(schedule: Schedule, rule: DueRule, due: date | None):
+    task = after_skip(replace(repeating(schedule), due_rule=rule))
 
-    assert (task.due, task.alarm) == (None, None)
+    assert (task.due, task.alarm) == (due, None if due is None else ALARM)
 
 
 @pytest.mark.parametrize('schedule', [NoSchedule(), TUESDAYS, EVERY_THREE_DAYS])
@@ -220,9 +237,16 @@ def test_the_list_is_the_actions_or_else_the_templates(named: str | None, expect
     ids=['the next turn', 'past a member who is gone', 'a fixed member who is gone', 'nobody'],
 )
 def test_the_assignee_rule_follows_the_skipped_instance(rule: AssigneeRule, previous: str, expected: str | None):
-    template = repeating(TUESDAYS, create_of(assignee=rule))
+    template = replace(repeating(), assignee=rule)
 
     assert after_skip(template, skipped_bin(assignee=previous)).assignee == expected
+
+
+def test_the_turn_follows_the_newest_instance_not_the_skipped_one():
+    template = replace(repeating(), assignee=RotationAssignee(('a', 'b', 'c')))
+    newer = replace(skipped_bin(uid='newer', assignee='b'), created=WEDNESDAY)
+
+    assert after_skip(template, skipped_bin(assignee='a'), others=(newer,)).assignee == 'c'
 
 
 @pytest.mark.parametrize(
@@ -233,7 +257,13 @@ def test_the_assignee_rule_follows_the_skipped_instance(rule: AssigneeRule, prev
 def test_a_template_that_does_not_create_itself_has_no_next_instance(actions: tuple[Action, ...]):
     template = replace(TEMPLATE, schedule=TUESDAYS, on_completed=actions)
 
-    assert next_after_skip(skipped_bin(), template, MEMBERS, skipped=WEDNESDAY, timezone=LA) is None
+    assert next_after_skip(skipped_bin(), template, MEMBERS, (), skipped=WEDNESDAY, timezone=LA) is None
+
+
+def test_a_one_time_instance_has_no_next_instance():
+    once = replace(skipped_bin(), one_time=True)
+
+    assert next_after_skip(once, repeating(), MEMBERS, (once,), skipped=WEDNESDAY, timezone=LA) is None
 
 
 def test_the_first_create_of_the_template_itself_is_used():
@@ -255,6 +285,7 @@ def test_the_uid_is_derived_from_the_skipped_uid_alone():
     edited = replace(repeating(EVERY_THREE_DAYS, create_of(list_id='errands')), summary='Recycling')
 
     assert after_skip(repeating()).uid == uid
+    assert skip_uid(skipped_bin().uid) == uid
     assert after_skip(edited, skipped=datetime(2028, 3, 1, tzinfo=LA)).uid == uid
     assert after_skip(repeating(), skipped_bin(uid='another')).uid != uid
 
@@ -264,25 +295,32 @@ def test_the_uid_is_derived_from_the_skipped_uid_alone():
     [
         (repeating(NoSchedule(), create_of(due=OffsetDue(CalendarDuration(days=3_000_000)))), DUE),
         (repeating(), date(9999, 12, 31)),
+        (replace(repeating(), due_rule=DueWindow(CalendarDuration(days=36525))), date(9999, 12, 31)),
     ],
-    ids=['an offset past the last year', 'a calendar with no point left'],
+    ids=['an offset past the last year', 'a calendar with no point left', 'a window past the last year'],
 )
 def test_a_due_date_past_the_last_year_is_unwritable(template: Template, due: date):
     with pytest.raises(UnwritableTask):
         _ = after_skip(template, skipped_bin(due))
 
 
+def test_a_skip_with_no_point_left_is_unwritable_with_no_deadline():
+    # the Tuesday weekly pattern has no point after Friday 31 December 9999
+    with pytest.raises(UnwritableTask):
+        _ = after_skip(replace(repeating(), due_rule=NoDeadline()), skipped=datetime(9999, 12, 28, 12, tzinfo=LA))
+
+
 @pytest.mark.parametrize(
-    ('schedule', 'rule'),
+    ('rule', 'due'),
     [
-        (TUESDAYS, ScheduleDue()),
-        (NoSchedule(), OffsetDue(FOUR_HOURS)),
-        (NoSchedule(), ScheduleDue()),
+        (SameDay(), ScheduleDue()),
+        (SameDay(), OffsetDue(FOUR_HOURS)),
+        (NoDeadline(), ScheduleDue()),
     ],
     ids=['a day', 'a time', 'none'],
 )
-def test_the_codec_can_write_the_instance_after_a_skip(schedule: Schedule, rule: ActionDue):
-    task = after_skip(repeating(schedule, create_of(due=rule)))
+def test_the_codec_can_write_the_instance_after_a_skip(rule: DueRule, due: ActionDue):
+    task = after_skip(replace(repeating(TUESDAYS, create_of(due=due)), due_rule=rule))
 
     ics = create(task, now=datetime(2027, 1, 1, tzinfo=UTC), timezone=LA)
 

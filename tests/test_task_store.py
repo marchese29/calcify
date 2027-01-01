@@ -62,6 +62,15 @@ def test_every_put_gives_a_new_etag(store: InMemoryTaskStore):
     assert second.etag != first.etag
 
 
+def test_a_moved_task_is_in_the_other_list_at_the_same_etag(store: InMemoryTaskStore):
+    stored = store.put(_task('a'))
+
+    store.move(stored, ERRANDS.id)
+
+    assert _load(store).tasks == ()
+    assert _load(store, ERRANDS.id).tasks == (replace(stored, list_id=ERRANDS.id),)
+
+
 def test_sync_without_changes_is_empty(store: InMemoryTaskStore):
     _ = store.put(_task('a'))
 

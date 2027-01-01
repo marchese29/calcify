@@ -5,6 +5,7 @@ own domain objects live in ``calcify.model`` and are converted at the API bounda
 """
 
 import re
+import unicodedata
 from datetime import date, datetime
 from datetime import time as clock_time
 from typing import Annotated, Any, Literal
@@ -13,8 +14,9 @@ from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, 
 from pydantic import PlainSerializer, PlainValidator, SerializerFunctionWrapHandler, WithJsonSchema
 
 from calcify.model.changes import SyncCause
-from calcify.model.duration import CalendarDuration
+from calcify.model.duration import CalendarDuration, Months, parse_interval
 from calcify.model.tasks import ETag, ListId, MemberId, TaskRemovedReason, TaskState, TaskStatus, TaskUid, TemplateId
+from calcify.model.templates import WeekendRule
 
 
 def _whole_seconds(value: datetime) -> datetime:
@@ -27,6 +29,16 @@ def _duration(value: object) -> CalendarDuration:
             return value
         case str():
             return CalendarDuration.parse(value)
+        case _:
+            raise ValueError('not an ISO 8601 duration string')
+
+
+def _interval(value: object) -> CalendarDuration | Months:
+    match value:
+        case CalendarDuration() | Months():  # from a model object
+            return value
+        case str():
+            return parse_interval(value)
         case _:
             raise ValueError('not an ISO 8601 duration string')
 
@@ -44,6 +56,14 @@ type Duration = Annotated[
     WithJsonSchema({'type': 'string', 'format': 'duration'}),
 ]
 """An ISO 8601 duration string such as ``P1DT2H``: the days are calendar days and the time is exact."""
+
+type Interval = Annotated[
+    CalendarDuration | Months,
+    PlainValidator(_interval),
+    PlainSerializer(str),
+    WithJsonSchema({'type': 'string', 'format': 'duration'}),
+]
+"""A ``Duration``, or whole calendar months on their own, such as ``P3M``."""
 
 _HH_MM = re.compile(r'([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?', re.ASCII)
 
@@ -68,6 +88,17 @@ type Priority = Annotated[int, Field(ge=0, le=9)]
 Summary = Annotated[str, Field(pattern=r'\S')]
 """A task's title as a request gives it, with something in it besides whitespace. It is stored as sent."""
 # Not a `type` statement, which would publish a reference in place of a string in the JSON schema.
+
+
+def _one_line(text: str) -> str:
+    # Cc is the control characters, Zl and Zp are U+2028 and U+2029.
+    if any(unicodedata.category(char) in ('Cc', 'Zl', 'Zp') for char in text):
+        raise ValueError('holds a line break or another control character')
+    return text
+
+
+type BlockedReason = Annotated[str, Field(pattern=r'\S'), AfterValidator(_one_line)]
+"""Why a task is blocked, as a request gives it: one line, not only whitespace. It is stored as sent."""
 
 
 class Schema(BaseModel):
@@ -172,6 +203,10 @@ class TaskPatch(Schema):
     categories: list[str] | None = None
     alarm: Alarm | None = None
     assignee: MemberId | None = None
+    state: TaskState | None = None
+    """``null`` is to do."""
+    blocked_reason: BlockedReason | None = None
+    """Refused unless the task is blocked once patched. Leaving blocked removes it, named or not."""
 
 
 class PostponeRequest(Schema):
@@ -186,6 +221,8 @@ class InstanceCreate(Schema):
     list_id: ListId | None = None
     due: DueDate | None = None
     assignee: MemberId | None = None
+    one_time: bool | None = None
+    """Do the chore once: finishing the instance runs no actions. ``null`` is false."""
 
 
 class WriteResult(Schema):
@@ -194,6 +231,13 @@ class WriteResult(Schema):
     list_id: ListId
     uid: TaskUid
     etag: ETag
+
+
+class SkipResult(WriteResult):
+    """A ``WriteResult`` for the cancelled task, and the instance that follows it."""
+
+    next: Task | None
+    """``None`` if nothing follows it."""
 
 
 # --- Templates ---------------------------------------------------------------------------------------------------
@@ -222,26 +266,30 @@ type TemplateAlarm = Annotated[Alarm, AfterValidator(_before_due)]
 
 
 class CalendarSchedule(Schema):
-    """Due at the next point of a repeating calendar pattern, e.g. bins out every Tuesday."""
+    """The schedule date is the next point of a repeating calendar pattern, as the weekend rule moves it, e.g. bins out
+    every Tuesday."""
 
     kind: Literal['calendar'] = 'calendar'
     pattern: str
     """The value of an RRULE, such as ``FREQ=WEEKLY;BYDAY=TU``."""
-    starts: date
-    """The first day the pattern may fall on."""
+    starts: date | None = None
+    """The first day the pattern may fall on. ``null``, as when left out, until the chore is first made, which sets
+    it."""
     time: TimeOfDay | None = None
+    weekend: WeekendRule = WeekendRule.KEEP
+    """Moves a point that falls on a weekend, which can be to a day before ``starts``."""
 
 
 class AfterCompletionSchedule(Schema):
-    """Due a fixed duration after the previous instance was completed, e.g. water plants 4 days after last done."""
+    """The schedule date is this long after the previous instance was completed, e.g. water plants 4 days later."""
 
     kind: Literal['after_completion'] = 'after_completion'
-    interval: Duration
+    interval: Interval
     time: TimeOfDay | None = None
 
 
 class NoSchedule(Schema):
-    """No due date: the instance is always available."""
+    """The schedule date is the day the instance is made."""
 
     kind: Literal['none'] = 'none'
 
@@ -277,7 +325,7 @@ type AssigneeRule = Annotated[FixedAssignee | RotationAssignee | NoAssignee, Fie
 
 
 class ScheduleDue(Schema):
-    """Due per the created template's own schedule."""
+    """Due per the created template's own schedule and due rule."""
 
     kind: Literal['schedule'] = 'schedule'
 
@@ -330,7 +378,6 @@ class CreateAction(Schema):
     due: ActionDue = ScheduleDue()
     list_id: ListId | None = None
     """The list for the new instance. ``None`` means the created template's default list."""
-    assignee: AssigneeRule = NoAssignee()
 
 
 class InstanceChanges(Schema):
@@ -382,6 +429,9 @@ class TemplateCreate(Schema):
     list_id: ListId
     """Default list for the template's instances."""
     schedule: Schedule = NoSchedule()
+    due_rule: DueRule = SameDay()
+    assignee: AssigneeRule = NoAssignee()
+    """Who a new instance goes to."""
     on_completed: list[Action] = []
     """Actions run in order when an instance is completed."""
     settings: TemplateSettings = TemplateSettings()
@@ -395,13 +445,17 @@ class TemplatePatch(Schema):
     """
 
     summary: TemplateSummary = Field(default_factory=str)
-    """The default is never read, nor are those of ``list_id``, ``schedule``, ``on_completed`` and ``settings``."""
+    """The default is never read, nor are those of ``list_id``, ``schedule``, ``due_rule``, ``assignee``,
+    ``on_completed`` and ``settings``.
+    """
     description: TemplateText | None = None
     priority: Priority | None = None
     categories: list[Category] | None = None
     alarm: TemplateAlarm | None = None
     list_id: ListId = Field(default_factory=str)
     schedule: Schedule = Field(default_factory=NoSchedule)
+    due_rule: DueRule = Field(default_factory=SameDay)
+    assignee: AssigneeRule = Field(default_factory=NoAssignee)
     on_completed: list[Action] = Field(default_factory=list)
     settings: TemplateSettings = Field(default_factory=TemplateSettings)
 

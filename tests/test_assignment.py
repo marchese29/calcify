@@ -4,10 +4,18 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from calcify.model.assignment import UnknownMember, assign, next_assignee
+from calcify.model.assignment import UnknownMember, assign, assignee_in_turn, next_assignee
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import Alarm, Member, Task, TaskStatus
-from calcify.model.templates import AssigneeRule, FixedAssignee, NoAssignee, RotationAssignee
+from calcify.model.templates import (
+    AssigneeRule,
+    FixedAssignee,
+    NoAssignee,
+    NoDeadline,
+    NoSchedule,
+    RotationAssignee,
+    Template,
+)
 
 DANA = Member('dana', 'Dana B')
 SAM = Member('sam', 'Sam C')
@@ -119,3 +127,36 @@ def test_who_the_next_instance_goes_to(rule: AssigneeRule, previous: str | None,
     members = tuple(Member(member, member.upper()) for member in current)
 
     assert next_assignee(rule, previous, members) == expected
+
+
+ROTATING = Template(
+    id='bins',
+    summary='Bins out',
+    description=None,
+    priority=0,
+    categories=(),
+    alarm=None,
+    list_id='home',
+    schedule=NoSchedule(),
+    due_rule=NoDeadline(),
+    assignee=RotationAssignee(('dana', 'sam')),
+    on_completed=(),
+    apply_edits_to_open_instances=False,
+)
+
+
+@pytest.mark.parametrize(
+    ('holders', 'expected'),
+    [
+        pytest.param((), 'dana', id='no instance'),
+        pytest.param(('dana',), 'sam', id='after its holder'),
+        pytest.param(('sam', 'dana'), 'sam', id='after the newest'),
+    ],
+)
+def test_the_turn_counts_from_the_newest_instance(holders: tuple[str, ...], expected: str):
+    tasks = tuple(
+        replace(UNASSIGNED, uid=str(n), template_id='bins', assignee=holder, created=datetime(2027, 1, n, tzinfo=UTC))
+        for n, holder in enumerate(holders, start=1)
+    )
+
+    assert assignee_in_turn(ROTATING, tasks, MEMBERS, just_finished=None) == expected

@@ -8,10 +8,10 @@ from datetime import date
 import pytest
 
 from calcify.api.template_catalog import MAX_PENDING_TEMPLATE_CHANGES
-from calcify.model.changes import TemplateAdded, TemplateChange, TemplateDeleted, TemplateUpdated
+from calcify.model.changes import TemplateAdded, TemplateChange, TemplateDeleted, TemplateStarted, TemplateUpdated
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import TaskStatus, TaskUid
-from calcify.model.templates import AfterCompletionSchedule, InstanceChanges, UpdateAction
+from calcify.model.templates import AfterCompletionSchedule, InstanceChanges, SameDay, UpdateAction
 from calcify.reactor import COUNT_APART, MAX_TRIES
 from calcify.state import MAX_PENDING_CHANGES
 from tests.reactor.helpers import (
@@ -81,6 +81,7 @@ def test_an_edit_rewrites_the_open_instances_without_a_sync():
     [
         pytest.param(TemplateAdded(RENAMED), id='added'),
         pytest.param(TemplateDeleted(RENAMED), id='deleted'),
+        pytest.param(TemplateStarted(RENAMED), id='given its first date'),
         pytest.param(
             TemplateUpdated(BINS, replace(RENAMED, apply_edits_to_open_instances=False)), id='the setting off'
         ),
@@ -323,7 +324,8 @@ def test_a_completion_after_an_edit_follows_the_edited_template():
         world, _ = await bins_world()
         async with started(world):
             _ = await world.add('bin', 'bins')
-            world.edit(replace(RENAMED, schedule=AfterCompletionSchedule(CalendarDuration(days=3))))
+            schedule = AfterCompletionSchedule(CalendarDuration(days=3))
+            world.edit(replace(RENAMED, schedule=schedule, due_rule=SameDay()))
             await world.settle()
 
             _ = await world.complete('bin')

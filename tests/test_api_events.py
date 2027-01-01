@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
-from datetime import timedelta
+from datetime import date, timedelta
 from typing import Any
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
@@ -22,7 +22,7 @@ from calcify.model.changes import Change, ListAdded, ListRemoved, ListUpdated
 from calcify.model.config import OidcConfig
 from calcify.model.ports import Subscription, TaskFeed
 from calcify.model.tasks import Task, TaskList, TaskStatus
-from calcify.model.templates import Template
+from calcify.model.templates import CalendarSchedule, Template
 from calcify.state import MAX_PENDING_CHANGES, State, load_state
 from tests.support.api import SETTLE_SECONDS, a_template, hold, session_cookie, sign_in
 from tests.support.clock import Clock
@@ -170,6 +170,23 @@ def test_a_snapshot_has_the_timezone_of_the_context(run: Callable[..., None]):
             snapshot = await stream.event()
 
         assert snapshot.data['timezone'] == 'Europe/Paris'
+
+    run(test)
+
+
+def test_a_first_date_arrives_as_the_template_upserted(run: Callable[..., None], attached: Context):
+    undated = replace(a_template(), schedule=CalendarSchedule('FREQ=DAILY', None))
+    attached.database.add_template(undated)
+
+    async def test(calcify: Calcify):
+        async with calcify.events() as stream:
+            _ = await stream.event()
+            dated = await calcify.context.templates.set_first_date(undated, date(2035, 1, 1))
+            event = await stream.event()
+
+        assert dated is not None
+        assert (event.name, event.data) == ('template.upserted', wire_template(dated).model_dump(mode='json'))
+        assert event.data['schedule']['starts'] == '2035-01-01'
 
     run(test)
 

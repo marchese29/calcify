@@ -13,16 +13,27 @@ session. Sign-in through OpenID Connect, `GET /api/me`, `POST /auth/logout`, the
 `PATCH` and `DELETE /api/lists/{list}/tasks/{uid}`, `POST .../complete`,
 `POST .../reopen` and `POST .../postpone` on a task, `POST /api/templates`, `PATCH` and
 `DELETE /api/templates/{id}`, starting a template with
-`POST /api/templates/{id}/instances`, skipping a task and reading its history, and
-`GET /api/status`, which says how syncing is going, are implemented. The stream's
-snapshot gives the household's timezone, and `GET /api/me` says whether the member
-is the admin. Every other
-path serves the front end, for now a placeholder page. At startup
-calcify loads every task list before it listens, then polls the CalDAV server for
-changes. Completing an instance, in calcify or in another client, runs its
-template's actions. Un-completing it removes the follow-ups nobody has changed,
-except those made before the last restart. An edit of a template reaches its open
-instances, unless the template opts out. The server shows the schema at `/api/docs`.
+`POST /api/templates/{id}/instances`, skipping a task and reading its history,
+`GET /api/tasks/finished`, which lists the tasks completed or skipped since a
+given time, and `GET /api/status`, which says how syncing is going, are
+implemented. A task can
+be started, blocked and unblocked with `PATCH`. A skip can be taken back, which
+removes the next instance unless somebody changed it or calcify was restarted
+since. The stream's snapshot gives the household's timezone, and `GET /api/me`
+says whether the member is the admin.
+Every other path serves the front end, for now a placeholder page. At
+startup calcify loads every task list before it listens, then polls the CalDAV
+server for changes. Completing an instance, in calcify or in another client, runs its
+template's actions. A chore can be due on its date, some days later or never.
+A chore on a calendar pattern that has no first date gets one when it is first
+made. A chore's instances take turns by its rule, however they
+are made: on completion, on a skip or by starting it. A chore can be done once
+without starting it again, with `one_time` on the start call: that instance uses
+up no turn, and completing or skipping it runs no actions. Un-completing an
+instance removes the follow-ups nobody has changed, except those made before the
+last restart. An edit of a template reaches its open instances, unless the
+template opts out.
+The server shows the schema at `/api/docs`.
 
 ## Configure
 

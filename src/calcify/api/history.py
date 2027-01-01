@@ -1,9 +1,31 @@
-"""The chain of earlier instances behind a task (design doc 6.5)."""
+"""Finished tasks: the chain behind a task, and the tasks finished since a time (design doc 6.5 and 7.3)."""
 
 from collections.abc import Iterable
+from datetime import datetime
 
 from calcify.model.ports import NotFound
-from calcify.model.tasks import ListId, Task, TaskUid
+from calcify.model.tasks import UTC_EPOCH, ListId, Task, TaskUid, TemplateId, age_rank
+
+
+def finished_since(tasks: Iterable[Task], since: datetime, template_id: TemplateId | None) -> list[Task]:
+    """The tasks that finished at ``since`` or later, newest first, only those of ``template_id`` unless it is ``None``.
+
+    Tasks that finished at the same time go by ``created``, the later first and those without one last, then by UID
+    and list id.
+    """
+    # times are compared as instants: `<` can't tell the two passes of a repeated hour apart in one zone
+    earliest = since - UTC_EPOCH
+    found = [
+        (at - UTC_EPOCH, task)
+        for task in tasks
+        if (at := task.finished_at) is not None
+        and at - UTC_EPOCH >= earliest
+        and (template_id is None or task.template_id == template_id)
+    ]
+    # Sorting is stable, so this order stays among those the second sort ties.
+    found.sort(key=lambda each: (each[1].uid, each[1].list_id))
+    found.sort(key=lambda each: (each[0], age_rank(each[1].created)), reverse=True)
+    return [task for _, task in found]
 
 
 def earlier_instances(tasks: Iterable[Task], list_id: ListId, uid: TaskUid) -> list[Task]:

@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import pytest
 
 from calcify.model.duration import CalendarDuration
-from calcify.model.ports import Conflict, StoreError, UnwritableTask
+from calcify.model.ports import Conflict, NotFound, StoreError, UnwritableTask
 from calcify.model.schedules import postponed
 from calcify.model.tasks import Alarm, DueDate, Member, Task, TaskStatus, TemplateId
 from calcify.model.templates import (
@@ -17,15 +17,20 @@ from calcify.model.templates import (
     AfterCompletionSchedule,
     CalendarSchedule,
     CreateAction,
+    DueRule,
+    DueWindow,
     FixedAssignee,
     InstanceChanges,
+    NoDeadline,
     NoSchedule,
     OffsetDue,
     RotationAssignee,
+    SameDay,
     Schedule,
     ScheduleDue,
     Template,
     UpdateAction,
+    WeekendRule,
 )
 from calcify.reactor import Completion
 from tests.reactor.helpers import (
@@ -112,6 +117,107 @@ def test_the_new_instance_takes_the_fields_of_the_created_template(created: Temp
     asyncio.run(run())
 
 
+FOURTH_SATURDAY = CalendarSchedule('FREQ=WEEKLY;INTERVAL=4;BYDAY=SA', None, weekend=WeekendRule.AFTER)
+# `NOON` is on Wednesday 2026-12-30: the next Saturday is the first date, and the weekend rule moves it to the Monday
+FIRST_DATE = date(2027, 1, 2)
+
+
+def undated(template_id: TemplateId) -> Template:
+    return made_from(template_id, schedule=FOURTH_SATURDAY, due_rule=SameDay())
+
+
+def dated(template_id: TemplateId) -> Template:
+    return replace(undated(template_id), schedule=replace(FOURTH_SATURDAY, starts=FIRST_DATE))
+
+
+@pytest.mark.parametrize('created', ['bins', 'other'], ids=['its own template', 'another template'])
+@pytest.mark.parametrize(
+    ('due', 'expected'),
+    [(ScheduleDue(), date(2027, 1, 4)), (OffsetDue(ONE_DAY), date(2026, 12, 31))],
+    ids=['by the schedule', 'at an offset'],
+)
+def test_a_create_sets_the_first_date(created: TemplateId, due: ActionDue, expected: date):
+    async def run():
+        world, _ = await real_world(undated(created))
+
+        await run_action(world, create(created, due=due), Completion(completed_bin(), NOON))
+
+        (task,) = world.state.tasks()
+        assert task.due == expected
+        assert world.definitions.started == [dated(created)]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('restarted', [False, True], ids=['a retry', 'after a restart'])
+def test_a_create_tried_again_on_a_later_day_counts_from_the_date_saved(restarted: bool):
+    async def run():
+        bins = replace(undated('bins'), on_completed=(create('bins'),))
+        world, store = await real_world(bins)
+        async with started(world):
+            _ = await world.add('bin', 'bins')
+            store.refusals = {'bins': StoreError('down')}
+            _ = await world.complete('bin')
+            await world.settle()
+            assert follow_ups(world) == {}
+            [saved] = world.definitions.started
+            store.refusals = {}
+            world.now = A_DAY_LATER
+            if not restarted:
+                await world.sync()
+        if restarted:
+            world.actions = RealActions(world)
+            async with started(world):
+                await world.settle()
+
+        assert follow_ups(world)['bins'].due == date(2027, 1, 4)
+        assert world.definitions.started == [saved]
+
+    asyncio.run(run())
+
+
+def test_a_schedule_edited_before_the_date_is_saved_gives_both_dates():
+    async def run():
+        world, _ = await real_world(undated('bins'))
+        fridays = replace(undated('bins'), schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=FR', None))
+        world.definitions.before_first_date = lambda: world.definitions.add(fridays)
+
+        await run_action(world, create('bins'), Completion(completed_bin(), NOON))
+
+        (task,) = world.state.tasks()
+        assert task.due == date(2027, 1, 1)
+        assert world.definitions.templates['bins'].schedule == replace(fridays.schedule, starts=date(2027, 1, 1))
+
+    asyncio.run(run())
+
+
+def test_a_template_deleted_before_the_date_is_saved_writes_nothing():
+    async def run():
+        world, _ = await real_world(undated('bins'))
+        world.definitions.before_first_date = lambda: world.definitions.templates.clear()
+
+        with pytest.raises(NotFound):
+            await run_action(world, create('bins'), Completion(completed_bin(), NOON))
+
+        assert world.state.tasks() == ()
+
+    asyncio.run(run())
+
+
+def test_two_creates_of_one_completion_set_one_first_date():
+    async def run():
+        world, _ = await real_world(undated('bins'))
+        completion = Completion(completed_bin(), NOON)
+
+        for position in (0, 1):
+            await run_action(world, create('bins'), completion, position)
+
+        assert [task.due for task in world.state.tasks()] == [date(2027, 1, 4)] * 2
+        assert world.definitions.started == [dated('bins')]
+
+    asyncio.run(run())
+
+
 @pytest.mark.parametrize(
     ('completed', 'uid'),
     [(NOON, BIN_FIRST), (None, BIN_FIRST_WITHOUT_A_TIME)],
@@ -171,24 +277,37 @@ def test_the_list_of_the_new_instance(named: str | None, expected: str):
     asyncio.run(run())
 
 
+A_WEEK = DueWindow(CalendarDuration(days=7))
+EVERY_FOUR_DAYS = AfterCompletionSchedule(CalendarDuration(days=4))
+
+
 @pytest.mark.parametrize(
-    ('schedule', 'due', 'expected'),
+    ('schedule', 'rule', 'due', 'expected'),
     [
         pytest.param(
-            NoSchedule(), OffsetDue(FOUR_HOURS), datetime(2027, 1, 15, 3, 30, tzinfo=TIMEZONE), id='hours after'
+            NoSchedule(),
+            A_WEEK,
+            OffsetDue(FOUR_HOURS),
+            datetime(2027, 1, 15, 3, 30, tzinfo=TIMEZONE),
+            id='hours after, whatever the rule',
         ),
-        pytest.param(NoSchedule(), OffsetDue(ONE_DAY), date(2027, 1, 15), id='a day after'),
-        pytest.param(
-            AfterCompletionSchedule(CalendarDuration(days=4)), ScheduleDue(), date(2027, 1, 18), id='after completion'
-        ),
-        pytest.param(NoSchedule(), ScheduleDue(), None, id='no schedule'),
+        pytest.param(NoSchedule(), NoDeadline(), OffsetDue(ONE_DAY), date(2027, 1, 15), id='a day after'),
+        pytest.param(EVERY_FOUR_DAYS, SameDay(), ScheduleDue(), date(2027, 1, 18), id='after completion'),
+        pytest.param(EVERY_FOUR_DAYS, A_WEEK, ScheduleDue(), date(2027, 1, 25), id='a window'),
+        pytest.param(NoSchedule(), SameDay(), ScheduleDue(), date(2027, 1, 14), id='no schedule'),
+        pytest.param(EVERY_FOUR_DAYS, NoDeadline(), ScheduleDue(), None, id='no deadline'),
     ],
 )
-def test_when_the_new_instance_is_due(schedule: Schedule, due: ActionDue, expected: DueDate | None):
+@pytest.mark.parametrize('created', ['bins', 'other'], ids=['its own template', 'another template'])
+def test_when_the_new_instance_is_due(
+    created: TemplateId, schedule: Schedule, rule: DueRule, due: ActionDue, expected: DueDate | None
+):
     async def run():
-        task = await made(create('bins', due=due), completed_bin(EVENING), made_from('bins', schedule=schedule))
+        template = replace(made_from(created, schedule=schedule, due_rule=rule), alarm=ALARM)
 
-        assert task.due == expected
+        task = await made(create(created, due=due), completed_bin(EVENING), template)
+
+        assert (task.due, task.alarm) == (expected, None if expected is None else ALARM)
 
     asyncio.run(run())
 
@@ -204,7 +323,7 @@ def test_a_calendar_schedule_skips_the_previous_due_day_of_its_own_template(crea
         monday = datetime(2027, 1, 18, 20, tzinfo=UTC)
         instance = completed_bin(monday, due=date(2027, 1, 19))
 
-        task = await made(create(created), instance, made_from(created, schedule=tuesdays))
+        task = await made(create(created), instance, made_from(created, schedule=tuesdays, due_rule=SameDay()))
 
         assert task.due == expected
 
@@ -222,7 +341,7 @@ def test_a_calendar_schedule_skips_the_previous_due_day_of_its_own_template(crea
 def test_the_next_instance_counts_from_a_postponed_due_date(postponed_to: date, completed: date, expected: date):
     async def run():
         tuesdays = CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5))
-        bins = made_from('bins', create('bins'), schedule=tuesdays)
+        bins = made_from('bins', create('bins'), schedule=tuesdays, due_rule=SameDay())
         world, _ = await real_world(bins)
         async with started(world):
             _ = await world.add('bin', 'bins', due=date(2027, 1, 19))
@@ -247,7 +366,9 @@ def test_a_completion_without_a_time_is_due_from_when_it_counts(at: datetime, ex
     async def run():
         schedule = AfterCompletionSchedule(CalendarDuration(days=4))
 
-        task = await made(create('bins'), completed_bin(None), made_from('bins', schedule=schedule), at=at)
+        bins = made_from('bins', schedule=schedule, due_rule=SameDay())
+
+        task = await made(create('bins'), completed_bin(None), bins, at=at)
 
         assert (task.uid, task.due) == (BIN_FIRST_WITHOUT_A_TIME, expected)
 
@@ -255,16 +376,16 @@ def test_a_completion_without_a_time_is_due_from_when_it_counts(at: datetime, ex
 
 
 @pytest.mark.parametrize(
-    ('schedule', 'due', 'alarm'),
+    ('rule', 'due', 'alarm'),
     [
-        pytest.param(AfterCompletionSchedule(ONE_DAY), ScheduleDue(), ALARM, id='due by the schedule'),
-        pytest.param(NoSchedule(), OffsetDue(FOUR_HOURS), ALARM, id='due by an offset'),
-        pytest.param(NoSchedule(), ScheduleDue(), None, id='not due'),
+        pytest.param(SameDay(), ScheduleDue(), ALARM, id='due by the schedule'),
+        pytest.param(NoDeadline(), OffsetDue(FOUR_HOURS), ALARM, id='due by an offset'),
+        pytest.param(NoDeadline(), ScheduleDue(), None, id='not due'),
     ],
 )
-def test_the_alarm_is_copied_only_with_a_due_date(schedule: Schedule, due: ActionDue, alarm: Alarm | None):
+def test_the_alarm_is_copied_only_with_a_due_date(rule: DueRule, due: ActionDue, alarm: Alarm | None):
     async def run():
-        alarmed = replace(made_from('bins', schedule=schedule), alarm=ALARM)
+        alarmed = replace(made_from('bins', schedule=AfterCompletionSchedule(ONE_DAY), due_rule=rule), alarm=ALARM)
 
         task = await made(create('bins', due=due), completed_bin(), alarmed)
 
@@ -274,13 +395,21 @@ def test_the_alarm_is_copied_only_with_a_due_date(schedule: Schedule, due: Actio
 
 
 @pytest.mark.parametrize('created', ['bins', 'other'], ids=['its own template', 'another template'])
-def test_a_rotation_follows_the_assignee_at_completion(created: TemplateId):
+def test_a_rotation_counts_from_the_newest_instance_as_it_is_held(created: TemplateId):
     async def run():
-        rotating = CreateAction(created, ScheduleDue(), None, ROTATION)
-        world, _ = await real_world(made_from('other'), made_from('bins', rotating))
+        # the rule is that of the template the instance is made from, not of the one with the action
+        templates = {
+            'other': made_from('other'),
+            'bins': replace(made_from('bins', create(created)), assignee=FixedAssignee('a')),
+        }
+        templates[created] = replace(templates[created], assignee=ROTATION)
+        world, _ = await real_world(*templates.values())
         async with started(world):
             _ = await world.add('bin', 'bins', assignee='a')
-            _ = await world.change('bin', assignee='b')
+            newest = 'bin' if created == 'bins' else 'last'
+            if newest != 'bin':
+                _ = await world.add(newest, created, assignee='a')
+            _ = await world.change(newest, assignee='b')
             _ = await world.complete('bin')
             await world.settle()
 
@@ -289,13 +418,74 @@ def test_a_rotation_follows_the_assignee_at_completion(created: TemplateId):
     asyncio.run(run())
 
 
+def test_completing_an_older_instance_gives_the_turn_after_the_newest():
+    async def run():
+        world, _ = await real_world(replace(made_from('bins', create('bins')), assignee=ROTATION))
+        async with started(world):
+            _ = await world.add('bin', 'bins', assignee='a', created=EARLIER)
+            _ = await world.add('newer', 'bins', assignee='b', created=NOON)
+            _ = await world.complete('bin')
+            await world.settle()
+
+            assert follow_ups(world)['bins'].assignee == 'c'
+
+    asyncio.run(run())
+
+
+def test_completing_again_after_an_un_completion_gives_the_same_turn():
+    async def run():
+        world, _ = await real_world(replace(made_from('bins', create('bins')), assignee=ROTATION))
+        async with started(world):
+            await complete_bin(world, assignee='a')
+            assert follow_ups(world)['bins'].assignee == 'b'
+            _ = await world.reopen('bin')
+            await world.settle()
+            assert follow_ups(world) == {}
+
+            _ = await world.complete('bin')
+            await world.settle()
+
+            assert follow_ups(world)['bins'].assignee == 'b'
+
+    asyncio.run(run())
+
+
+def test_a_retried_create_reads_the_newest_instance_again():
+    async def run():
+        world, store = await real_world(replace(made_from('bins', create('bins')), assignee=ROTATION))
+        async with started(world):
+            _ = await world.add('bin', 'bins', assignee='a')
+            store.refusals['bins'] = StoreError('down')
+            _ = await world.complete('bin')
+            await world.settle()
+            _ = await world.change('bin', assignee='b')
+            store.refusals.clear()
+
+            await world.sync()
+
+            assert follow_ups(world)['bins'].assignee == 'c'
+
+    asyncio.run(run())
+
+
+def test_two_creates_of_one_completion_take_two_turns():
+    async def run():
+        twice = made_from('bins', create('bins'), create('bins'))
+        world, _ = await real_world(replace(twice, assignee=ROTATION))
+        async with started(world):
+            await complete_bin(world, assignee='a')
+
+            assert [task.assignee for task in world.state.tasks() if task.is_open] == ['b', 'c']
+
+    asyncio.run(run())
+
+
 def test_the_members_are_the_current_ones():
     async def run():
-        world, _ = await real_world(made_from('bins'))
+        world, _ = await real_world(replace(made_from('bins'), assignee=FixedAssignee('a')))
         world.definitions.household = ()
-        fixed = CreateAction('bins', ScheduleDue(), None, FixedAssignee('a'))
 
-        await run_action(world, fixed, Completion(completed_bin(), NOON))
+        await run_action(world, create('bins'), Completion(completed_bin(), NOON))
 
         assert [task.assignee for task in world.state.tasks()] == [None]
 
@@ -463,8 +653,10 @@ def test_log_lines_name_tasks_by_uid_and_hold_none_of_their_text(caplog: pytest.
 
     async def run():
         title, note, tag, member = secrets
-        secret = replace(made_from('other'), summary=title, description=note, categories=(tag,))
-        assigned = CreateAction('other', ScheduleDue(), None, FixedAssignee(member))
+        secret = replace(
+            made_from('other'), summary=title, description=note, categories=(tag,), assignee=FixedAssignee(member)
+        )
+        assigned = create('other')
         world, store = await real_world(secret, made_from('bins', assigned, assigned, create('gone')))
         world.definitions.household = (Member(member, member),)
         store.refusals['other'] = StoreError('down')
@@ -519,6 +711,54 @@ def test_an_update_changes_only_the_fields_it_sets(changes: InstanceChanges, exp
         await update_bins(world, changes)
 
         assert replace(world.held('one'), etag='') == replace(replace(before, etag=''), **expected)
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('how', ['by calcify', 'by another client', 'first seen completed', 'while stopped'])
+def test_completing_a_one_time_instance_runs_no_action(how: str):
+    async def run():
+        actions = (create('bins'), create('other'), UpdateAction('third', RENAME))
+        world, store = await real_world(made_from('other'), made_from('third'), made_from('bins', *actions))
+        third = await world.add('third', 'third')
+        ordinary = await world.add('ordinary', 'bins')
+        once = Task(CHORES.id, 'once', '', 'once', template_id='bins', one_time=True)
+        done = replace(once, status=TaskStatus.COMPLETED, completed=NOON)
+        if how in ('by calcify', 'by another client'):
+            once = await world.state.create(once)
+        elif how == 'while stopped':
+            _ = await world.state.create(done)
+
+        async with started(world):
+            if how == 'by calcify':
+                _ = await world.complete('once')
+            elif how == 'by another client':
+                _ = store.put(replace(once, status=TaskStatus.COMPLETED, completed=NOON))
+                await world.state.sync()
+            elif how == 'first seen completed':
+                _ = store.put(done)
+                await world.state.sync()
+            await world.settle()
+
+            assert follow_ups(world, 'once') == {}
+            assert (world.held('third'), world.held('ordinary')) == (third, ordinary)
+
+            await complete_bin(world)
+
+            assert follow_ups(world).keys() == {'bins', 'other'}
+            assert world.held('third').summary == 'New'
+
+    asyncio.run(run())
+
+
+def test_an_update_reaches_an_open_one_time_instance():
+    async def run():
+        world, _ = await real_world(made_from('bins'))
+        _ = await world.add('once', 'bins', one_time=True)
+
+        await update_bins(world, RENAME)
+
+        assert (world.held('once').summary, world.held('once').one_time) == ('New', True)
 
     asyncio.run(run())
 

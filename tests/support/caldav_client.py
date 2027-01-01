@@ -207,7 +207,10 @@ def lines_by_uid(client: httpx2.Client, calendar: str) -> dict[str, list[str]]:
     </c:calendar-query>"""
     report = multistatus(client.request('REPORT', calendar, content=body, headers={'Depth': '1'}))
     objects = (
-        _unfolded(response.findtext(f'.//{CALDAV}calendar-data', '')) for response in report.findall(f'{DAV}response')
+        _unfolded(response.findtext(f'.//{CALDAV}calendar-data', ''))
+        for response in report.findall(f'{DAV}response')
+        # Stalwart answers 404 for an object deleted while it runs the query.
+        if ' 404 ' not in response.findtext(f'{DAV}status', '')
     )
     return {_uid(lines): lines for lines in objects}
 

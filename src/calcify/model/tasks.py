@@ -1,6 +1,6 @@
 """Tasks, task lists and members."""
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, date, datetime, time
 from enum import StrEnum
 from zoneinfo import ZoneInfo
@@ -123,10 +123,25 @@ class Task:
     """The first ``COMMENT``, and only while ``state`` is blocked."""
     one_time: bool = False
     """``X-CALCIFY-ONE-TIME``: an instance outside its template's chain."""
+    # Read-only: what a caller puts here is ignored. `create` writes CREATED; `update` never changes it.
+    # Left out of `==`, or no written task would equal the one asked for. The ETag still shows the change.
+    created: datetime | None = field(default=None, compare=False)
+    """``CREATED``."""
+    modified: datetime | None = field(default=None, compare=False)
+    """``LAST-MODIFIED``, or else ``DTSTAMP``."""
 
     @property
     def is_open(self) -> bool:
         return self.status == TaskStatus.NEEDS_ACTION
+
+    @property
+    def finished_at(self) -> datetime | None:
+        """``completed`` for a completed task that has it, else ``modified``. ``None`` for an open one."""
+        if self.is_open:
+            return None
+        if self.status == TaskStatus.COMPLETED and self.completed is not None:
+            return self.completed
+        return self.modified
 
 
 @dataclass(frozen=True, slots=True)

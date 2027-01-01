@@ -57,6 +57,11 @@ def wire_task(task: Task) -> schemas.Task:
     return schemas.Task.model_validate(shown, from_attributes=True)
 
 
+def wire_finished_task(task: Task) -> schemas.FinishedTask:
+    """A finished task as sent, with the time it finished. Its ``finished_at`` must not be ``None``."""
+    return schemas.FinishedTask.model_validate({**dict(wire_task(task)), 'finished_at': task.finished_at})
+
+
 def wire_write_result(task: Task) -> schemas.WriteResult:
     """What a mutation answers for the task as it was written."""
     return schemas.WriteResult(list_id=task.list_id, uid=task.uid, etag=task.etag)

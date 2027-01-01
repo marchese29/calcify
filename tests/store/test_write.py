@@ -455,6 +455,7 @@ _DUE_AT_NOON = replace(_task(), due=_NOON)
         (_task(), 'template_id', ('water-plants', 'water-ferns', None)),
         (_task(), 'prev_uid', ('earlier', 'earliest', None)),
         (_task(), 'assignee', ('dan', 'dana', None)),
+        (_task(), 'one_time', (True, False)),
     ],
 )
 def test_update_sets_changes_and_clears_a_field(store: _Store, given: Task, field: str, values: tuple[object, ...]):

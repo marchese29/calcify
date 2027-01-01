@@ -25,6 +25,7 @@ from calcify.api.wire import (
     encode,
     snapshot_event,
     template_change_event,
+    wire_finished_task,
     wire_list,
     wire_member,
     wire_task,
@@ -169,6 +170,18 @@ def test_a_due_date_stays_a_day_or_a_time_with_its_offset(due: date, shown: str)
 
 
 OPEN, COMPLETED, CANCELLED = TaskStatus.NEEDS_ACTION, TaskStatus.COMPLETED, TaskStatus.CANCELLED
+
+
+def test_a_finished_task_is_the_task_as_sent_with_the_time_it_finished():
+    task = replace(FULL, state=TaskState.BLOCKED, blocked_reason='No bags')
+
+    finished = wire_finished_task(task)
+
+    assert finished.model_dump(mode='json') == {
+        **wire_task(task).model_dump(mode='json'),
+        'finished_at': '2027-01-06T08:30:00-05:00',
+    }
+    assert (finished.state, finished.blocked_reason) == (None, None)
 
 
 def _task(status: TaskStatus, etag: str = '"etag-1"') -> Task:

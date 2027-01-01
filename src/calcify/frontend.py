@@ -14,6 +14,8 @@ _SERVER_PATHS = re.compile(r'/(api|auth)(/|\Z)')
 def serve_front_end(app: FastAPI, directory: Path):
     """Serve ``directory`` where no route of ``app`` matches, and its ``index.html`` where it has no file.
 
+    Where there is no ``index.html``, as before the web client is built, ``not-built.html`` stands in for it.
+
     Not ``app.frontend``, whose fallback depends on ``Accept`` and covers ``/api``, and not a mount at ``/``, which
     takes over the 405s and slash redirects of the API.
     """
@@ -30,7 +32,8 @@ def serve_front_end(app: FastAPI, directory: Path):
         except HTTPException as error:
             if error.status_code != 404:
                 raise
-            response = await files.get_response('index.html', scope)
+            index = 'index.html' if (directory / 'index.html').is_file() else 'not-built.html'
+            response = await files.get_response(index, scope)
         await response(scope, receive, send)
 
     app.router.default = front_end

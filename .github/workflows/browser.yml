@@ -51,3 +51,10 @@ jobs:
           path: web/test-results
           if-no-files-found: ignore
           retention-days: 7
+      - name: Check that the wheel holds the built client
+        working-directory: .
+        run: |
+          test -f src/calcify/web/index.html && test -d src/calcify/web/assets
+          uv build
+          missing=$(comm -23 <(cd src && find calcify/web -type f | sort) <(unzip -Z1 dist/*.whl | sort))
+          if [ -n "$missing" ]; then echo "Not in the wheel: $missing"; exit 1; fi

@@ -11,7 +11,8 @@ wheels/
 
 # Web client
 node_modules/
-web/dist/
+src/calcify/web/index.html
+src/calcify/web/assets/
 web/test-results/
 
 # Story worktrees made by the phase workflow

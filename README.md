@@ -22,7 +22,7 @@ be started, blocked and unblocked with `PATCH`. A skip can be taken back, which
 removes the next instance unless somebody changed it or calcify was restarted
 since. The stream's snapshot gives the household's timezone, and `GET /api/me`
 says whether the member is the admin.
-Every other path serves the front end, for now a placeholder page. At
+Every other path serves the front end, the [web client](#web-client). At
 startup calcify loads the task lists it manages before it listens, then polls the CalDAV
 server for changes. Completing an instance, in calcify or in another client, runs its
 template's actions. A chore can be due on its date, some days later or never.
@@ -100,6 +100,21 @@ calcify polls every 45 seconds, or every `poll_interval_seconds` if that is
 shorter. A change to a list that another account owns and shares with calcify's
 account is not announced and waits for the poll, so a household with such lists
 should keep the poll short.
+
+## Web client
+
+The web client in `web/` is not in git in its built form, so build it before you
+run calcify. With the Node version in `web/.nvmrc`, from the root of the
+checkout:
+
+```bash
+(cd web && npm ci && npm run build)
+```
+
+The build goes into the server's package, in `src/calcify/web/`. `uv run calcify`
+then serves it at `/`, and a wheel made with `uv build` holds it. Run the command
+again after the client's code changes. Without a build, `/` is a page that says
+the client is not built.
 
 ## Develop
 

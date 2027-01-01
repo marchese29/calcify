@@ -27,7 +27,8 @@ _NUMBERS = {
     'BYSETPOS': range(-366, 367),
 }
 
-_START_YEARS = range(1900, 2200)
+START_YEARS = range(1900, 2200)
+"""The years a schedule's first date may be in."""
 # the calendar repeats every 400 years, so moving the start by this changes no point and leaves at most 499 to search
 _YEARS_AHEAD = 19 * 400
 # where a pattern without a first date is tried from: 2000-01-01, moved ahead likewise
@@ -58,7 +59,7 @@ def check_pattern(pattern: str, starts: date | None):
     _check_text(pattern)
     if starts is None:
         moved = first_allowed(pattern, _ANY_DAY)
-    elif starts.year not in _START_YEARS:
+    elif starts.year not in START_YEARS:
         raise ValueError(f'the start is not in the years 1900 to 2199: {starts}')
     else:
         moved = date(starts.year + _YEARS_AHEAD, starts.month, starts.day)

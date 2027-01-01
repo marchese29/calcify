@@ -3,6 +3,7 @@
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from datetime import time as TimeOfDay
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from calcify.model.duration import CalendarDuration, Months
@@ -118,6 +119,32 @@ def one_time_occurrence(schedule: Schedule, rule: DueRule, *, today: date, timez
             return _occurrence(today, schedule.time, rule, timezone)
         case NoSchedule():
             return _occurrence(today, None, rule, timezone)
+
+
+def preview(schedule: Schedule, rule: DueRule, *, day: date, timezone: ZoneInfo) -> list[Occurrence]:
+    """The first 5 occurrences of a chore started on ``day``, each instance finished at the moment it was for.
+
+    No schedule gives one. There are fewer than 5 if the pattern has no point left, or a date passes the year 9999.
+
+    Raises ``UnwritableTask`` as ``started`` does.
+    """
+    # dated once, or each step would count `INTERVAL` from a new first date
+    schedule = started(schedule, day)
+    step = partial(first_occurrence, schedule, today=day, timezone=timezone)
+    occurrences: list[Occurrence] = []
+    try:
+        for _ in range(1 if isinstance(schedule, NoSchedule) else 5):
+            # asked twice: due the same day, an instance is due at the moment it is for, whatever `rule` is.
+            # The second search is the price of holding no date rule here.
+            occurrence, moment = step(rule), due_of(step(SameDay()))
+            if occurrence is None or moment is None:
+                break
+            occurrences.append(occurrence)
+            finished = at_midnight(moment, timezone)
+            step = partial(next_occurrence, schedule, finished=finished, previous_due=None, timezone=timezone)
+    except OverflowError:
+        pass
+    return occurrences
 
 
 def offset_due(offset: CalendarDuration, *, completed: datetime, timezone: ZoneInfo) -> DueDate:

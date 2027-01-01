@@ -17,6 +17,7 @@ from calcify.model.schedules import (
     offset_due,
     one_time_occurrence,
     postponed,
+    preview,
     started,
 )
 from calcify.model.tasks import Alarm, DueDate, Task, TaskStatus
@@ -899,3 +900,140 @@ def test_a_start_that_would_leave_the_calendar_becomes_the_due_date():
     task = held(TUESDAY, date(1, 1, 2))
 
     assert postponed(task, date(2026, 1, 5), LA).start == date(2026, 1, 5)
+
+
+def previewed(schedule: Schedule, rule: DueRule, day: date) -> list[tuple[str, str | None]]:
+    return [dates(occurrence) for occurrence in preview(schedule, rule, day=day, timezone=LA)]
+
+
+@pytest.mark.parametrize(
+    ('schedule', 'rule', 'day', 'expected'),
+    [
+        (
+            CalendarSchedule('FREQ=MONTHLY;BYMONTHDAY=31', date(2035, 1, 1), weekend=WeekendRule.BEFORE),
+            A_WEEK,
+            date(2035, 1, 1),
+            [
+                ('2035-01-31', '2035-02-07'),
+                ('2035-02-28', '2035-03-07'),
+                ('2035-03-30', '2035-04-06'),
+                ('2035-04-30', '2035-05-07'),
+                ('2035-05-31', '2035-06-07'),
+            ],
+        ),
+        (
+            FOURTH_SATURDAY,
+            SameDay(),
+            date(2035, 1, 2),
+            [(day, day) for day in ('2035-01-08', '2035-02-05', '2035-03-05', '2035-04-02', '2035-04-30')],
+        ),
+        (
+            AfterCompletionSchedule(Months(1)),
+            SameDay(),
+            date(2035, 1, 31),
+            [(day, day) for day in ('2035-01-31', '2035-02-28', '2035-03-28', '2035-04-28', '2035-05-28')],
+        ),
+        (
+            AfterCompletionSchedule(CalendarDuration(days=4), time(9)),
+            A_WEEK,
+            date(2035, 3, 3),
+            [
+                ('2035-03-03', '2035-03-10T09:00:00-08:00'),
+                ('2035-03-07', '2035-03-14T09:00:00-07:00'),
+                ('2035-03-11', '2035-03-18T09:00:00-07:00'),
+                ('2035-03-15', '2035-03-22T09:00:00-07:00'),
+                ('2035-03-19', '2035-03-26T09:00:00-07:00'),
+            ],
+        ),
+        (
+            AfterCompletionSchedule(CalendarDuration(seconds=4 * 3600)),
+            SameDay(),
+            date(2035, 1, 1),
+            [
+                ('2035-01-01', '2035-01-01'),
+                *(('2035-01-01', f'2035-01-01T{hour:02}:00:00-08:00') for hour in (4, 8, 12, 16)),
+            ],
+        ),
+        (
+            AfterCompletionSchedule(CalendarDuration(seconds=4 * 3600)),
+            NoDeadline(),
+            date(2035, 1, 1),
+            [('2035-01-01', None)] * 5,
+        ),
+        (NoSchedule(), A_WEEK, date(2035, 1, 5), [('2035-01-05', '2035-01-12')]),
+    ],
+    ids=[
+        'the 31st, moved before a weekend',
+        'every fourth saturday with no first date',
+        'a month after completion',
+        'days after completion at a time, across a clock change',
+        'hours after completion',
+        'hours after completion with no deadline',
+        'no schedule',
+    ],
+)
+def test_a_preview(schedule: Schedule, rule: DueRule, day: date, expected: list[tuple[str, str | None]]):
+    assert previewed(schedule, rule, day) == expected
+
+
+@pytest.mark.parametrize(
+    'schedule',
+    [
+        TENTH,
+        CalendarSchedule('FREQ=DAILY', date(2035, 1, 1), time(9)),
+        AfterCompletionSchedule(CalendarDuration(days=4)),
+        AfterCompletionSchedule(Months(1), time(9)),
+        AfterCompletionSchedule(CalendarDuration(seconds=30 * 3600)),
+        NoSchedule(),
+    ],
+    ids=['calendar', 'calendar at a time', 'after days', 'after months', 'after hours', 'none'],
+)
+def test_a_preview_with_no_deadline_gives_the_same_schedule_dates(schedule: Schedule):
+    day = date(2035, 1, 5)
+
+    with_deadline = previewed(schedule, SameDay(), day)
+
+    assert previewed(schedule, NoDeadline(), day) == [(schedule_date, None) for schedule_date, _ in with_deadline]
+
+
+@pytest.mark.parametrize(
+    'schedule',
+    [FOURTH_SATURDAY, CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2035, 6, 1))],
+    ids=['no first date', 'a first date to come'],
+)
+def test_a_preview_begins_with_the_occurrence_of_a_start(schedule: CalendarSchedule):
+    day = date(2035, 1, 2)
+
+    first = preview(schedule, A_WEEK, day=day, timezone=LA)[0]
+
+    assert first == first_occurrence(schedule, A_WEEK, today=day, timezone=LA)
+
+
+@pytest.mark.parametrize(
+    ('schedule', 'rule', 'day', 'expected'),
+    [
+        (
+            AfterCompletionSchedule(CalendarDuration(days=1)),
+            SameDay(),
+            date(9999, 12, 28),
+            [(day, day) for day in ('9999-12-28', '9999-12-29', '9999-12-30', '9999-12-31')],
+        ),
+        (
+            AfterCompletionSchedule(CalendarDuration(days=1)),
+            DueWindow(CalendarDuration(days=2)),
+            date(9999, 12, 28),
+            [('9999-12-28', '9999-12-30'), ('9999-12-29', '9999-12-31')],
+        ),
+        (
+            CalendarSchedule('FREQ=YEARLY;INTERVAL=300', date(2000, 1, 1)),
+            SameDay(),
+            date(9000, 1, 1),
+            [(day, day) for day in ('9200-01-01', '9500-01-01', '9800-01-01')],
+        ),
+    ],
+    ids=['no schedule date left', 'no due date left', 'no point left'],
+)
+def test_a_preview_ends_before_the_year_10000(
+    schedule: Schedule, rule: DueRule, day: date, expected: list[tuple[str, str | None]]
+):
+    assert previewed(schedule, rule, day) == expected

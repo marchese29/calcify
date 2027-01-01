@@ -15,6 +15,7 @@ from pydantic import PlainSerializer, PlainValidator, SerializerFunctionWrapHand
 
 from calcify.model.changes import SyncCause
 from calcify.model.duration import CalendarDuration, Months, parse_interval
+from calcify.model.pattern import START_YEARS
 from calcify.model.tasks import ETag, ListId, MemberId, TaskRemovedReason, TaskState, TaskStatus, TaskUid, TemplateId
 from calcify.model.templates import WeekendRule
 
@@ -472,8 +473,8 @@ class SchedulePreviewRequest(Schema):
 
     schedule: Schedule
     due_rule: DueRule
-    day: date
-    """The day to count from."""
+    day: Annotated[date, Field(ge=date(START_YEARS.start, 1, 1), le=date(START_YEARS[-1], 12, 31))]
+    """The day to count from, in the years a schedule's ``starts`` may be in."""
 
 
 class ScheduleDate(Schema):

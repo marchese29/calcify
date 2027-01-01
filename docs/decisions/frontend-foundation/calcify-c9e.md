@@ -2,7 +2,11 @@
 
 ## Accepted as is
 
+- The design doc's section 3.1 gets no line for the `[testing]` table. It lists what a deployed calcify keeps in its config file, and the table is test support, refused unless `public_url` is on this machine. The README's config section and the Frontend section of `.claude/review-loop.md` describe it. What the seed data story chose where the records were silent: the pinned day is `[testing] today` in the config file; the server's clock starts at noon of that day in the household's timezone and runs on, so a stack left up for 12 hours moves to the next day; sessions stay on the real clock; the browser's clock is pinned separately, and frozen, by `web/browser-tests/fixtures.ts`. (decided by triage, 2027-01-01)
+
 ## Deferred
+
+- The sample household's two Done today tasks, "Feed the cat" and "Empty the dishwasher", have no fixed completion times and no fixed order. The server stamps a completion from its own clock, which starts at noon of the pinned day and runs on with the process, and `COMPLETED` keeps whole seconds: the two usually tie, and `finished_since` then orders them by a random UID. The boards show 8:05 AM and 9:40 AM. Fixing it needs a way for `tests/support/household.py` to set the pinned clock's time before each completion, which is a new seam in the server's test-only clock (`src/calcify/clock.py`, `_lifespan` in `src/calcify/app.py`), and the seed data story kept server changes small while calcify-dtz.6 edited the same routes. Until then a browser test or screenshot of the Done today group must not depend on the order or the times of these two cards. (decided by triage, 2027-01-01)
 
 ## Rework agreed
 
@@ -13,6 +17,7 @@
 - The browser test stack serves the server's own `src/calcify/web` folder with `web/dist` laid over it, so `/sign-in-failed.html` answers with the failed sign-in page and not the app's index page. Design 7.4 wants that page, and the E6.1 browser tests cover it. The overlay lives in `tests/support/browser_stack.py` and goes when the build is put in `src/calcify/web`, which no story tracks yet (E5.2 plan, section 4). (decided by triage, 2027-01-01)
 - `write_config` lives in `tests/support`, and `phase_tests` imports it from there. Two suites use it, and `tests/support` does not import from `phase_tests`: the dependency runs one way. (decided by triage, 2027-01-01)
 - The browser suite keeps a Playwright trace for a failed test, and `browser.yml` uploads `web/test-results` when the job fails. The suite is a CI-only gate, and CI failures are fixed from what the run leaves behind. (decided by triage, 2027-01-01)
+- `tests/test_pinned_day.py` pins the whole sample household, not only its due days: each open task's assignee, the blocked reason, which task is a one-time one, and which chores are running, on demand and not running. Later screens are judged against the seed, and it is loaded through routes that other stories change, so a chore that moves to another group has to fail here and not first show as a wrong screen. (decided by triage, 2027-01-01)
 
 ## Review-pass rules
 

@@ -471,7 +471,7 @@ const pre = await ops(
 - bd dolt pull; git fetch origin.
 - The main checkout is on ${defaultBranch}, clean, and equal to origin/${defaultBranch}.
 - CI on origin/${defaultBranch} head is green (gh run list --branch ${defaultBranch} --limit 5).
-- ${N > 1 ? `The report of front-end phase ${N - 1}, docs/reports/frontend-phase-${N - 1}.md, exists on ${defaultBranch}.` : "No earlier front-end phase report is needed for this phase."}
+- ${N > 1 ? `The report of the phase before this one exists on ${defaultBranch}: docs/reports/frontend-phase-${N - 1}.md, or docs/reports/phase-${N - 1}.md when that phase was a server phase. Phases share one numbering, so the first front-end phase follows a server phase.` : "No earlier phase report is needed for this phase."}
 - gh auth status works and can push to origin.
 - Stage the loops' scripts: mkdir -p ${loopScripts}; then copy, overwriting older copies:
   cp ${loopDir}/light.js ${script("light")}

@@ -117,7 +117,7 @@ def _alarm(alarm: schemas.Alarm | None) -> Alarm | None:
 def _schedule(schedule: schemas.Schedule) -> Schedule:
     match schedule:
         case schemas.CalendarSchedule():
-            return CalendarSchedule(schedule.pattern, schedule.starts, schedule.time)
+            return CalendarSchedule(schedule.pattern, schedule.starts, schedule.time, schedule.weekend)
         case schemas.AfterCompletionSchedule():
             return AfterCompletionSchedule(schedule.interval, schedule.time)
         case schemas.NoSchedule():

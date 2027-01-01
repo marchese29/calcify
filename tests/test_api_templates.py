@@ -46,7 +46,13 @@ EVERY_FIELD: dict[str, Any] = {
     'categories': ['kitchen', 'evening'],
     'alarm': {'before_due': 'PT15M'},
     'list_id': CHORES.id,
-    'schedule': {'kind': 'calendar', 'pattern': 'FREQ=DAILY', 'starts': '2027-01-02', 'time': '19:30:00'},
+    'schedule': {
+        'kind': 'calendar',
+        'pattern': 'FREQ=DAILY',
+        'starts': '2027-01-02',
+        'time': '19:30:00',
+        'weekend': 'after',
+    },
     'due_rule': {'kind': 'window', 'length': 'P7D'},
     'assignee': {'kind': 'rotation', 'members': ['sam', 'dan']},
     'on_completed': [
@@ -160,13 +166,68 @@ def test_every_field_of_a_body_is_kept(run: Callable[[Test], None]):
         {'kind': 'after_completion', 'interval': 'P4D', 'time': '08:00:00'},
         {'kind': 'after_completion', 'interval': 'PT4H', 'time': None},
         {'kind': 'after_completion', 'interval': 'P3M', 'time': '08:00:00'},
-        {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY;BYDAY=TU', 'starts': '2027-01-05', 'time': None},
+        {
+            'kind': 'calendar',
+            'pattern': 'FREQ=WEEKLY;BYDAY=TU',
+            'starts': '2027-01-05',
+            'time': None,
+            'weekend': 'keep',
+        },
         {'kind': 'none'},
     ],
 )
 def test_each_schedule_is_kept(run: Callable[[Test], None], schedule: dict[str, Any]):
     async def test(calcify: Calcify):
         assert (await calcify.create(MINIMAL | {'schedule': schedule}))['schedule'] == schedule
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('named', 'shown'),
+    [
+        pytest.param({}, 'keep', id='left out'),
+        *(pytest.param({'weekend': value}, value, id=value) for value in ('keep', 'before', 'after')),
+    ],
+)
+def test_each_weekend_rule_is_taken_and_shown(run: Callable[[Test], None], named: dict[str, str], shown: str):
+    schedule = calendar('FREQ=DAILY') | named
+
+    async def test(calcify: Calcify):
+        created = await calcify.create(MINIMAL | {'schedule': schedule})
+        other = await calcify.create(MINIMAL)
+
+        changed = await calcify.change(other['id'], {'schedule': schedule})
+
+        assert (created['schedule']['weekend'], changed['schedule']['weekend']) == (shown, shown)
+        async with calcify.client.stream('GET', '/api/events') as later:
+            snapshot = await EventStream(later).event()
+            held = {template['id']: template['schedule'] for template in snapshot.data['templates']}
+            assert (held[created['id']]['weekend'], held[other['id']]['weekend']) == (shown, shown)
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    'schedule',
+    [
+        pytest.param({'kind': 'calendar', 'pattern': 'FREQ=DAILY', 'starts': '2027-01-05', 'weekend': None}, id='null'),
+        pytest.param(
+            {'kind': 'calendar', 'pattern': 'FREQ=DAILY', 'starts': '2027-01-05', 'weekend': 'skip'}, id='unknown'
+        ),
+        pytest.param({'kind': 'after_completion', 'interval': 'P4D', 'weekend': 'keep'}, id='after completion'),
+        pytest.param({'kind': 'none', 'weekend': 'keep'}, id='no schedule'),
+    ],
+)
+@pytest.mark.parametrize(('method', 'path'), [('POST', '/api/templates'), ('PATCH', f'/api/templates/{EMPTY.id}')])
+def test_a_refused_weekend_rule_changes_nothing(
+    run: Callable[[Test], None], method: str, path: str, schedule: dict[str, Any]
+):
+    async def test(calcify: Calcify):
+        response = await calcify.client.request(method, path, json=MINIMAL | {'schedule': schedule})
+
+        assert response.status_code == 422
+        await calcify.assert_nothing_happened()
 
     run(test)
 

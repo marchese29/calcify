@@ -3,11 +3,11 @@
 from dataclasses import dataclass
 from datetime import date
 from datetime import time as TimeOfDay
-from enum import Enum, StrEnum, auto
+from enum import Enum, auto
 from typing import Final, Literal
 
 from calcify.model.duration import CalendarDuration, Months
-from calcify.model.pattern import check_pattern
+from calcify.model.pattern import WeekendRule, check_pattern
 from calcify.model.tasks import Alarm, ListId, MemberId, TemplateId
 
 _DAY = 86400
@@ -21,13 +21,15 @@ class InvalidSchedule(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class CalendarSchedule:
-    """The schedule date is the next point of a repeating calendar pattern."""
+    """The schedule date is the next point of a repeating calendar pattern, as the weekend rule moves it."""
 
     pattern: str
     """The value of an RRULE, such as ``FREQ=WEEKLY;BYDAY=TU``."""
     starts: date
     """The first day the pattern may fall on."""
     time: TimeOfDay | None = None
+    weekend: WeekendRule = WeekendRule.KEEP
+    """Moves a point that falls on a weekend, which can be to a day before ``starts``."""
 
     def __post_init__(self):
         try:
@@ -59,14 +61,6 @@ class NoSchedule:
 
 
 type Schedule = CalendarSchedule | AfterCompletionSchedule | NoSchedule
-
-
-class WeekendRule(StrEnum):
-    """What becomes of a schedule date on a Saturday or Sunday."""
-
-    KEEP = 'keep'
-    BEFORE = 'before'
-    AFTER = 'after'
 
 
 @dataclass(frozen=True, slots=True)

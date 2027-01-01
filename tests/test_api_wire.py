@@ -345,7 +345,13 @@ def test_a_template_event_holds_the_whole_template(
         'categories': ['outside'],
         'alarm': {'before_due': 'PT1H'},
         'list_id': 'home',
-        'schedule': {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY;BYDAY=TU', 'starts': '2027-01-05', 'time': '19:30:00'},
+        'schedule': {
+            'kind': 'calendar',
+            'pattern': 'FREQ=WEEKLY;BYDAY=TU',
+            'starts': '2027-01-05',
+            'time': '19:30:00',
+            'weekend': 'keep',
+        },
         'due_rule': {'kind': 'no_deadline'},
         'assignee': {'kind': 'nobody'},
         'on_completed': [

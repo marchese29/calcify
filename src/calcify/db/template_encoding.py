@@ -34,6 +34,7 @@ from calcify.model.templates import (
     ScheduleDue,
     Template,
     UpdateAction,
+    WeekendRule,
 )
 
 
@@ -80,6 +81,7 @@ class _CalendarSchedule(_Stored):
     pattern: str
     starts: date
     time: TimeOfDay | None
+    weekend: WeekendRule
 
 
 class _AfterCompletionSchedule(_Stored):
@@ -217,8 +219,8 @@ def decode_template(template_id: TemplateId, text: str) -> Template:
 
 def _stored_schedule(schedule: Schedule) -> _Schedule:
     match schedule:
-        case CalendarSchedule(pattern, starts, time):
-            return _CalendarSchedule(kind='calendar', pattern=pattern, starts=starts, time=time)
+        case CalendarSchedule(pattern, starts, time, weekend):
+            return _CalendarSchedule(kind='calendar', pattern=pattern, starts=starts, time=time, weekend=weekend)
         case AfterCompletionSchedule(interval, time):
             return _AfterCompletionSchedule(kind='after_completion', interval=interval, time=time)
         case NoSchedule():
@@ -230,7 +232,7 @@ def _stored_schedule(schedule: Schedule) -> _Schedule:
 def _schedule(stored: _Schedule) -> Schedule:
     match stored:
         case _CalendarSchedule():
-            return CalendarSchedule(stored.pattern, stored.starts, stored.time)
+            return CalendarSchedule(stored.pattern, stored.starts, stored.time, stored.weekend)
         case _AfterCompletionSchedule():
             return AfterCompletionSchedule(stored.interval, stored.time)
         case _NoSchedule():

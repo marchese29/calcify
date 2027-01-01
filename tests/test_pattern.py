@@ -3,7 +3,7 @@ from time import perf_counter
 
 import pytest
 
-from calcify.model.pattern import check_pattern, first_point
+from calcify.model.pattern import WeekendRule, check_pattern, first_point
 
 # a Tuesday
 STARTS = date(2027, 1, 5)
@@ -145,12 +145,12 @@ def test_the_search_for_points_is_bounded():
     assert perf_counter() - began < 2
 
 
-def points(pattern: str, starts: date, count: int) -> list[str]:
-    """The first ``count`` points from ``starts``, each the first after the one before it."""
+def points(pattern: str, starts: date, count: int, weekend: WeekendRule = WeekendRule.KEEP) -> list[str]:
+    """The first ``count`` points on or after ``starts``, each the first after the one before it."""
     found: list[str] = []
     day, inclusive = starts, True
     for _ in range(count):
-        point = first_point(pattern, starts, day, inclusive=inclusive)
+        point = first_point(pattern, starts, day, weekend=weekend, inclusive=inclusive)
         assert point is not None
         found.append(point.isoformat())
         day, inclusive = point, False
@@ -213,5 +213,54 @@ def test_the_points_of_a_pattern(pattern: str, starts: date, expected: list[str]
 @pytest.mark.parametrize(('inclusive', 'expected'), [(True, date(2035, 2, 28)), (False, date(2035, 3, 31))])
 def test_a_day_fallen_back_to_is_counted_if_inclusive(inclusive: bool, expected: date):
     day = date(2035, 2, 28)
+    point = first_point(
+        'FREQ=MONTHLY;BYMONTHDAY=31', date(2035, 1, 1), day, weekend=WeekendRule.KEEP, inclusive=inclusive
+    )
 
-    assert first_point('FREQ=MONTHLY;BYMONTHDAY=31', date(2035, 1, 1), day, inclusive=inclusive) == expected
+    assert point == expected
+
+
+# 31 March 2035 is a Saturday
+@pytest.mark.parametrize(
+    ('weekend', 'third'),
+    [(WeekendRule.KEEP, '2035-03-31'), (WeekendRule.BEFORE, '2035-03-30'), (WeekendRule.AFTER, '2035-04-02')],
+)
+def test_a_point_on_a_weekend_is_moved_by_the_weekend_rule(weekend: WeekendRule, third: str):
+    expected = ['2035-01-31', '2035-02-28', third, '2035-04-30', '2035-05-31']
+
+    assert points('FREQ=MONTHLY;BYMONTHDAY=31', date(2035, 1, 1), 5, weekend) == expected
+
+
+# 1 January 2035 is a Monday
+@pytest.mark.parametrize('weekend', [WeekendRule.BEFORE, WeekendRule.AFTER])
+def test_points_moved_to_the_same_day_count_once(weekend: WeekendRule):
+    expected = ['2035-01-01', '2035-01-02', '2035-01-03', '2035-01-04', '2035-01-05', '2035-01-08', '2035-01-09']
+
+    assert points('FREQ=DAILY', date(2035, 1, 1), len(expected), weekend) == expected
+
+
+@pytest.mark.parametrize(
+    ('weekend', 'day', 'moved'),
+    [
+        (WeekendRule.BEFORE, date(2035, 1, 6), date(2035, 1, 5)),
+        (WeekendRule.BEFORE, date(2035, 1, 7), date(2035, 1, 5)),
+        (WeekendRule.AFTER, date(2035, 1, 6), date(2035, 1, 8)),
+        (WeekendRule.AFTER, date(2035, 1, 7), date(2035, 1, 8)),
+        *((weekend, date(2035, 1, number), date(2035, 1, number)) for weekend in WeekendRule for number in range(1, 6)),
+        (WeekendRule.KEEP, date(2035, 1, 6), date(2035, 1, 6)),
+        (WeekendRule.KEEP, date(2035, 1, 7), date(2035, 1, 7)),
+    ],
+)
+def test_only_a_weekend_day_is_moved(weekend: WeekendRule, day: date, moved: date):
+    assert weekend.moved(day) == moved
+
+
+def test_a_moved_day_may_lie_before_the_first_date():
+    # a Saturday
+    starts = date(2035, 9, 1)
+
+    point = first_point(
+        'FREQ=MONTHLY;BYMONTHDAY=1', starts, date(2035, 8, 15), weekend=WeekendRule.BEFORE, inclusive=True
+    )
+
+    assert point == date(2035, 8, 31)

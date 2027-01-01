@@ -16,6 +16,7 @@ from pydantic import PlainSerializer, PlainValidator, SerializerFunctionWrapHand
 from calcify.model.changes import SyncCause
 from calcify.model.duration import CalendarDuration, Months, parse_interval
 from calcify.model.tasks import ETag, ListId, MemberId, TaskRemovedReason, TaskState, TaskStatus, TaskUid, TemplateId
+from calcify.model.templates import WeekendRule
 
 
 def _whole_seconds(value: datetime) -> datetime:
@@ -259,7 +260,8 @@ type TemplateAlarm = Annotated[Alarm, AfterValidator(_before_due)]
 
 
 class CalendarSchedule(Schema):
-    """The schedule date is the next point of a repeating calendar pattern, e.g. bins out every Tuesday."""
+    """The schedule date is the next point of a repeating calendar pattern, as the weekend rule moves it, e.g. bins out
+    every Tuesday."""
 
     kind: Literal['calendar'] = 'calendar'
     pattern: str
@@ -267,6 +269,8 @@ class CalendarSchedule(Schema):
     starts: date
     """The first day the pattern may fall on."""
     time: TimeOfDay | None = None
+    weekend: WeekendRule = WeekendRule.KEEP
+    """Moves a point that falls on a weekend, which can be to a day before ``starts``."""
 
 
 class AfterCompletionSchedule(Schema):

@@ -52,7 +52,7 @@ def next_occurrence(
             previous = None if previous_due is None else _schedule_date(previous_due, rule, timezone)
             if previous is not None:
                 latest = max(latest, previous)
-            point = first_point(schedule.pattern, schedule.starts, latest, inclusive=False)
+            point = first_point(schedule.pattern, schedule.starts, latest, weekend=schedule.weekend, inclusive=False)
             return None if point is None else _occurrence(point, schedule.time, rule, timezone)
         case AfterCompletionSchedule():
             if isinstance(schedule.interval, Months):
@@ -74,7 +74,7 @@ def first_occurrence(schedule: Schedule, rule: DueRule, *, today: date, timezone
     """
     match schedule:
         case CalendarSchedule():
-            point = first_point(schedule.pattern, schedule.starts, today, inclusive=True)
+            point = first_point(schedule.pattern, schedule.starts, today, weekend=schedule.weekend, inclusive=True)
             return None if point is None else _occurrence(point, schedule.time, rule, timezone)
         case AfterCompletionSchedule() | NoSchedule():
             return one_time_occurrence(schedule, rule, today=today, timezone=timezone)

@@ -1,0 +1,264 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Repeats, pick a kind</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#111}a:hover{color:#444}
+input::placeholder{color:#777}
+</style>
+</helmet>
+<div style="width:393px; height:852px; box-sizing:border-box; border:3px solid #111; border-radius:48px; overflow:hidden; position:relative; background:#fff; font-family:Inter, system-ui, sans-serif; color:#111; display:flex; flex-direction:column">
+<div style="height:54px; flex-shrink:0"></div><sc-if value="{{isMain}}" hint-placeholder-val="{{ true }}"><div style="flex:1; display:flex; flex-direction:column">
+<div style="display:flex; align-items:center; justify-content:space-between; padding:0 12px 8px">
+<a href="Main.dc.html" style="height:44px; display:flex; align-items:center; padding:0 8px; color:#111; font-size:15px">Cancel</a>
+<div style="font-size:16px; font-weight:700">New chore</div>
+<button style="height:40px; padding:0 18px; border:none; border-radius:20px; font-size:15px; font-weight:600; background:#111; color:#fff; font:inherit; cursor:pointer; box-sizing:border-box">Save</button>
+</div>
+<div style="flex:1; padding:20px 20px 0; display:flex; flex-direction:column; gap:20px">
+<input aria-label="Chore name" value="{{name}}" onChange="{{setName}}" placeholder="What needs doing?" style="font:inherit; font-size:26px; font-weight:700; color:#111; border:none; border-bottom:2px solid #111; padding:6px 0; outline:none; background:transparent">
+<div style="display:flex; flex-wrap:wrap; gap:10px">
+<button onClick="{{openKind}}" style="min-height:44px; padding:8px 16px; border:1px solid #888; border-radius:22px; background:#fff; color:#111; font-size:15px; text-align:left; line-height:1.3; font:inherit; cursor:pointer; box-sizing:border-box"><span style="color:#555">repeats</span> <span style="font-weight:700">{{repeatText}}</span></button>
+<button onClick="{{openStart}}" style="min-height:44px; padding:8px 16px; border:1px solid #888; border-radius:22px; background:#fff; color:#111; font-size:15px; text-align:left; line-height:1.3; font:inherit; cursor:pointer; box-sizing:border-box"><span style="color:#555">starts</span> <span style="font-weight:700">{{startText}}</span></button>
+<button onClick="{{openDue}}" style="min-height:44px; padding:8px 16px; border:1px solid #888; border-radius:22px; background:#fff; color:#111; font-size:15px; text-align:left; line-height:1.3; font:inherit; cursor:pointer; box-sizing:border-box"><span style="color:#555">due</span> <span style="font-weight:700">{{dueText}}</span></button>
+<button onClick="{{openWho}}" style="min-height:44px; padding:8px 16px; border:1px solid #888; border-radius:22px; background:#fff; color:#111; font-size:15px; text-align:left; line-height:1.3; font:inherit; cursor:pointer; box-sizing:border-box"><span style="color:#555">done by</span> <span style="font-weight:700">{{whoText}}</span></button>
+</div>
+<div style="margin-top:12px; display:flex; flex-direction:column; gap:8px">
+<div style="font-size:12px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#444">On the dashboard</div>
+<sc-if value="{{running}}" hint-placeholder-val="{{ true }}"><div style="background:#fff; border:1px solid #9a9a9a; border-radius:12px; padding:8px 6px 8px 14px; display:flex; align-items:center; gap:10px; min-height:60px; box-sizing:border-box">
+<svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9" fill="none" stroke="#111" stroke-width="2"></circle></svg>
+<span style="flex:1; font-size:16px; font-weight:600">{{name}}</span>
+<sc-if value="{{prevAssigned}}" hint-placeholder-val="{{ true }}"><span style="width:44px; height:44px; display:flex; align-items:center; justify-content:center"><span style="width:32px; height:32px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; {{prevAv}}">{{prevInitial}}</span></span></sc-if><sc-if value="{{prevNobody}}" hint-placeholder-val="{{ false }}"><span style="width:44px; height:44px; display:flex; align-items:center; justify-content:center"><span style="width:30px; height:30px; border-radius:50%; border:1.5px dashed #555"></span></span></sc-if></div></sc-if>
+<sc-if value="{{notRunning}}" hint-placeholder-val="{{ false }}"><div style="border:1.5px dashed #888; border-radius:12px; padding:14px; font-size:14px; color:#333; line-height:1.4">Nothing yet. It waits on the chore list until someone starts it.</div></sc-if>
+</div>
+<div style="flex:1"></div>
+<button onClick="{{openMore}}" style="align-self:center; height:44px; border:none; background:none; color:#333; font-size:14px; text-decoration:underline; margin-bottom:28px; font:inherit; cursor:pointer; box-sizing:border-box">More options</button>
+</div></div></sc-if><sc-if value="{{isCal}}" hint-placeholder-val="{{ false }}"><div style="flex:1; display:flex; flex-direction:column; min-height:0">
+<div style="display:flex; align-items:center; gap:4px; padding:0 12px 8px">
+<button onClick="{{back}}" style="height:44px; padding:0 8px; border:none; background:none; color:#111; font-size:15px; display:flex; align-items:center; gap:4px; font:inherit; cursor:pointer; box-sizing:border-box"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 3L5 9l6 6" stroke="#111" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>Back</button>
+<div style="flex:1; text-align:center; font-size:16px; font-weight:700; margin-right:64px">On the calendar</div></div>
+<div style="flex:1; overflow:auto; padding:8px 16px 16px; display:flex; flex-direction:column; gap:16px">
+<div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px"><sc-for list="{{shapes}}" as="o" hint-placeholder-count="4"><button onClick="{{o.go}}" style="height:44px; border:1px solid #888; border-radius:10px; font-size:14px; {{o.style}}; font:inherit; cursor:pointer; box-sizing:border-box">{{o.label}}</button></sc-for></div>
+<sc-if value="{{isDom}}" hint-placeholder-val="{{ true }}"><div style="display:flex; flex-direction:column; gap:14px">
+<div style="display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:4px"><sc-for list="{{domCells}}" as="o" hint-placeholder-count="32"><button onClick="{{o.go}}" style="height:36px; border:1px solid #bbb; border-radius:8px; font-size:13px; padding:0; {{o.style}}; font:inherit; cursor:pointer; box-sizing:border-box">{{o.label}}</button></sc-for></div>
+<div style="display:flex; align-items:center; gap:14px; font-size:15px">Every<button onClick="{{monthsMinus}}" aria-label="Fewer months" style="width:44px; height:44px; border-radius:50%; border:1px solid #111; background:#fff; font-size:20px; font:inherit; cursor:pointer; box-sizing:border-box">−</button><b style="font-size:20px">{{everyM}}</b><button onClick="{{monthsPlus}}" aria-label="More months" style="width:44px; height:44px; border-radius:50%; border:1px solid #111; background:#fff; font-size:20px; font:inherit; cursor:pointer; box-sizing:border-box">+</button>{{monthWord}}</div>
+<div style="font-size:14px; font-weight:600">If it lands on a weekend</div>
+<div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:6px"><sc-for list="{{adjustOpts}}" as="o" hint-placeholder-count="3"><button onClick="{{o.go}}" style="height:44px; border:1px solid #888; border-radius:10px; font-size:13px; padding:0 4px; {{o.style}}; font:inherit; cursor:pointer; box-sizing:border-box">{{o.label}}</button></sc-for></div>
+</div></sc-if>
+<sc-if value="{{isWom}}" hint-placeholder-val="{{ false }}"><div style="display:flex; flex-direction:column; gap:10px">
+<div style="display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:6px"><sc-for list="{{ordOpts}}" as="o" hint-placeholder-count="5"><button onClick="{{o.go}}" style="height:44px; border:1px solid #888; border-radius:10px; font-size:14px; {{o.style}}; font:inherit; cursor:pointer; box-sizing:border-box">{{o.label}}</button></sc-for></div>
+<div style="display:grid; grid-template-columns:repeat(4, minmax(0, 1fr)); gap:6px"><sc-for list="{{wdayOpts}}" as="o" hint-placeholder-count="8"><button onClick="{{o.go}}" style="height:44px; border:1px solid #888; border-radius:10px; font-size:14px; {{o.style}}; font:inherit; cursor:pointer; box-sizing:border-box">{{o.label}}</button></sc-for></div>
+<div style="display:flex; align-items:center; gap:14px; font-size:15px">Every<button onClick="{{monthsMinus}}" aria-label="Fewer months" style="width:44px; height:44px; border-radius:50%; border:1px solid #111; background:#fff; font-size:20px; font:inherit; cursor:pointer; box-sizing:border-box">−</button><b style="font-size:20px">{{everyM}}</b><button onClick="{{monthsPlus}}" aria-label="More months" style="width:44px; height:44px; border-radius:50%; border:1px solid #111; background:#fff; font-size:20px; font:inherit; cursor:pointer; box-sizing:border-box">+</button>{{monthWord}}</div>
+</div></sc-if>
+<sc-if value="{{isDow}}" hint-placeholder-val="{{ false }}"><div style="display:flex; flex-direction:column; gap:12px">
+<div style="display:grid; grid-template-columns:repeat(7, minmax(0, 1fr)); gap:4px"><sc-for list="{{dowOpts}}" as="o" hint-placeholder-count="7"><button onClick="{{o.go}}" aria-label="{{o.full}}" style="height:44px; border:1px solid #888; border-radius:22px; font-size:14px; font-weight:600; {{o.style}}; font:inherit; cursor:pointer; box-sizing:border-box">{{o.label}}</button></sc-for></div>
+<div style="display:flex; align-items:center; gap:14px; font-size:15px">Every<button onClick="{{everyMinus}}" aria-label="Fewer weeks" style="width:44px; height:44px; border-radius:50%; border:1px solid #111; background:#fff; font-size:20px; font:inherit; cursor:pointer; box-sizing:border-box">−</button><b style="font-size:20px">{{every}}</b><button onClick="{{everyPlus}}" aria-label="More weeks" style="width:44px; height:44px; border-radius:50%; border:1px solid #111; background:#fff; font-size:20px; font:inherit; cursor:pointer; box-sizing:border-box">+</button>week(s)</div>
+</div></sc-if>
+<sc-if value="{{isYearly}}" hint-placeholder-val="{{ false }}"><button style="height:48px; border:1px solid #888; border-radius:10px; background:#fff; font-size:15px; text-align:left; padding:0 14px; font:inherit; cursor:pointer; box-sizing:border-box">Mar 1</button></sc-if>
+<div style="background:#f2f2f2; border-radius:12px; padding:12px 14px; font-size:14px; line-height:1.5">Next: <b>{{nextText}}</b><br>Then: {{afterText}}</div>
+</div>
+<div style="padding:0 16px 36px"><button onClick="{{finish}}" style="width:100%; height:48px; border:none; border-radius:10px; background:#111; color:#fff; font-size:15px; font-weight:600; font:inherit; cursor:pointer; box-sizing:border-box">Done</button></div>
+</div></sc-if><sc-if value="{{isElapsed}}" hint-placeholder-val="{{ false }}"><div style="flex:1; display:flex; flex-direction:column">
+<div style="display:flex; align-items:center; gap:4px; padding:0 12px 8px">
+<button onClick="{{back}}" style="height:44px; padding:0 8px; border:none; background:none; color:#111; font-size:15px; display:flex; align-items:center; gap:4px; font:inherit; cursor:pointer; box-sizing:border-box"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 3L5 9l6 6" stroke="#111" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>Back</button>
+<div style="flex:1; text-align:center; font-size:16px; font-weight:700; margin-right:64px">{{elapsedTitle}}</div></div>
+<div style="flex:1; padding:40px 20px; display:flex; flex-direction:column; gap:20px; align-items:stretch">
+<div style="display:flex; align-items:center; justify-content:center; gap:28px"><button onClick="{{minus}}" aria-label="Fewer" style="width:56px; height:56px; border-radius:50%; border:1px solid #111; background:#fff; font-size:24px; font:inherit; cursor:pointer; box-sizing:border-box">−</button><span style="font-size:44px; font-weight:700; min-width:60px; text-align:center">{{n}}</span><button onClick="{{plus}}" aria-label="More" style="width:56px; height:56px; border-radius:50%; border:1px solid #111; background:#fff; font-size:24px; font:inherit; cursor:pointer; box-sizing:border-box">+</button></div>
+<div style="display:grid; grid-template-columns:repeat(3, minmax(0, 1fr)); gap:8px"><sc-for list="{{unitOpts}}" as="o" hint-placeholder-count="3"><button onClick="{{o.go}}" style="height:44px; border:1px solid #888; border-radius:10px; font-size:14px; {{o.style}}; font:inherit; cursor:pointer; box-sizing:border-box">{{o.label}}</button></sc-for></div>
+<div style="font-size:14px; color:#333; text-align:center">{{elapsedCaption}}</div>
+<div style="flex:1"></div>
+<button onClick="{{finish}}" style="height:48px; border:none; border-radius:10px; background:#111; color:#fff; font-size:15px; font-weight:600; margin-bottom:16px; font:inherit; cursor:pointer; box-sizing:border-box">Done</button>
+</div></div></sc-if><sc-if value="{{isMore}}" hint-placeholder-val="{{ false }}"><div style="flex:1; display:flex; flex-direction:column">
+<div style="display:flex; align-items:center; gap:4px; padding:0 12px 8px">
+<button onClick="{{backMain}}" style="height:44px; padding:0 8px; border:none; background:none; color:#111; font-size:15px; display:flex; align-items:center; gap:4px; font:inherit; cursor:pointer; box-sizing:border-box"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 3L5 9l6 6" stroke="#111" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>Back</button>
+<div style="flex:1; text-align:center; font-size:16px; font-weight:700; margin-right:64px">More options</div></div>
+<div style="flex:1; padding:16px 16px; display:flex; flex-direction:column; gap:22px">
+<div style="display:flex; flex-direction:column; gap:8px"><div style="font-size:12px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#444">List</div>
+<button style="height:52px; display:flex; align-items:center; justify-content:space-between; padding:0 14px; border:1px solid #bbb; border-radius:12px; background:#fff; color:#111; font-size:15px; font:inherit; cursor:pointer; box-sizing:border-box"><span>House</span><span style="color:#444; font-size:13px">your default</span></button></div>
+<div style="display:flex; flex-direction:column; gap:8px"><div style="font-size:12px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#444">When it's done</div>
+<a href="#" style="height:52px; display:flex; align-items:center; padding:0 14px; border:1px solid #bbb; border-radius:12px; color:#111; text-decoration:none; font-size:15px">Custom rules</a></div>
+</div></div></sc-if><sc-if value="{{isWho}}" hint-placeholder-val="{{ false }}"><div style="flex:1; display:flex; flex-direction:column">
+<div style="display:flex; align-items:center; gap:4px; padding:0 12px 8px">
+<button onClick="{{backMain}}" style="height:44px; padding:0 8px; border:none; background:none; color:#111; font-size:15px; display:flex; align-items:center; gap:4px; font:inherit; cursor:pointer; box-sizing:border-box"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 3L5 9l6 6" stroke="#111" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>Back</button>
+<div style="flex:1; text-align:center; font-size:16px; font-weight:700; margin-right:64px">Done by</div></div>
+<div style="flex:1; padding:12px 16px; display:flex; flex-direction:column; gap:20px">
+<div style="display:flex; flex-direction:column; gap:8px"><div style="font-size:12px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#444">Who can do it</div>
+<div style="display:flex; gap:10px; flex-wrap:wrap"><sc-for list="{{peopleOpts}}" as="p" hint-placeholder-count="3"><button onClick="{{p.toggle}}" aria-pressed="{{p.on}}" style="width:96px; height:96px; display:flex; flex-direction:column; align-items:center; justify-content:center; gap:8px; border-radius:16px; background:#fff; color:#111; font-size:14px; position:relative; {{p.style}}; font:inherit; cursor:pointer; box-sizing:border-box"><span style="width:40px; height:40px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:15px; font-weight:700; box-sizing:border-box; {{p.av}}">{{p.initial}}</span>{{p.name}}<sc-if value="{{p.on}}" hint-placeholder-val="{{ false }}"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true" style="position:absolute; top:6px; right:6px"><circle cx="10" cy="10" r="9" fill="#111"></circle><path d="M6 10.5l2.5 2.5 5-5.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if></button></sc-for></div></div>
+<sc-if value="{{hasOrder}}" hint-placeholder-val="{{ true }}"><div style="display:flex; flex-direction:column; gap:8px"><div style="font-size:12px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#444">Taking turns, in this order</div>
+<sc-for list="{{orderRows}}" as="r" hint-placeholder-count="2"><div style="height:56px; display:flex; align-items:center; gap:12px; padding:0 6px 0 14px; border:1px solid #bbb; border-radius:12px"><span style="width:18px; font-size:14px; color:#444">{{r.pos}}</span><span style="width:32px; height:32px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; box-sizing:border-box; {{r.av}}">{{r.initial}}</span><span style="flex:1; font-size:15px">{{r.name}}</span><sc-if value="{{r.next}}" hint-placeholder-val="{{ false }}"><span style="font-size:12px; color:#333">goes first</span></sc-if><sc-if value="{{r.canUp}}" hint-placeholder-val="{{ true }}"><button onClick="{{r.up}}" aria-label="Move {{r.name}} earlier" style="width:44px; height:44px; border:none; background:none; display:flex; align-items:center; justify-content:center; font:inherit; cursor:pointer; box-sizing:border-box"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M5 12l5-5 5 5" stroke="#111" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg></button></sc-if><sc-if value="{{r.noUp}}" hint-placeholder-val="{{ false }}"><span style="width:44px"></span></sc-if></div></sc-for></div></sc-if>
+<sc-if value="{{isSingle}}" hint-placeholder-val="{{ false }}"><div style="font-size:14px; color:#333">Always {{single}}.</div></sc-if>
+<sc-if value="{{isAnyone}}" hint-placeholder-val="{{ false }}"><div style="font-size:14px; color:#333">Nobody picked: anyone can take it.</div></sc-if>
+<div style="flex:1"></div>
+<button onClick="{{backMain}}" style="height:48px; border:none; border-radius:10px; background:#111; color:#fff; font-size:15px; font-weight:600; margin-bottom:16px; font:inherit; cursor:pointer; box-sizing:border-box">Done</button>
+</div></div></sc-if><sc-if value="{{isDue}}" hint-placeholder-val="{{ false }}"><div style="flex:1; display:flex; flex-direction:column">
+<div style="display:flex; align-items:center; gap:4px; padding:0 12px 8px">
+<button onClick="{{backMain}}" style="height:44px; padding:0 8px; border:none; background:none; color:#111; font-size:15px; display:flex; align-items:center; gap:4px; font:inherit; cursor:pointer; box-sizing:border-box"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 3L5 9l6 6" stroke="#111" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>Back</button>
+<div style="flex:1; text-align:center; font-size:16px; font-weight:700; margin-right:64px">When is it due?</div></div>
+<div style="flex:1; padding:12px 16px; display:flex; flex-direction:column; gap:16px">
+<div style="display:flex; flex-direction:column; gap:8px"><sc-for list="{{dueCards}}" as="k" hint-placeholder-count="3"><button onClick="{{k.go}}" style="min-height:60px; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:2px; padding:8px 14px; border-radius:12px; background:#fff; color:#111; text-align:left; {{k.style}}; font:inherit; cursor:pointer; box-sizing:border-box"><span style="font-size:16px; font-weight:700">{{k.title}}</span><span style="font-size:13px; color:#444">{{k.desc}}</span></button></sc-for></div>
+<sc-if value="{{dueAfter}}" hint-placeholder-val="{{ true }}"><div style="display:flex; flex-direction:column; gap:10px; padding:12px; background:#f2f2f2; border-radius:12px">
+<div style="display:flex; align-items:center; justify-content:center; gap:24px"><button onClick="{{dueMinus}}" aria-label="Less time" style="width:48px; height:48px; border-radius:50%; border:1px solid #111; background:#fff; font-size:22px; font:inherit; cursor:pointer; box-sizing:border-box">−</button><span style="font-size:36px; font-weight:700; min-width:48px; text-align:center">{{dueDays}}</span><button onClick="{{duePlus}}" aria-label="More time" style="width:48px; height:48px; border-radius:50%; border:1px solid #111; background:#fff; font-size:22px; font:inherit; cursor:pointer; box-sizing:border-box">+</button></div>
+<div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:6px"><sc-for list="{{dueUnitOpts}}" as="o" hint-placeholder-count="2"><button onClick="{{o.go}}" style="height:44px; border:1px solid #888; border-radius:10px; font-size:14px; {{o.style}}; font:inherit; cursor:pointer; box-sizing:border-box">{{o.label}}</button></sc-for></div>
+<div style="font-size:13px; color:#444; text-align:center">after it starts</div></div></sc-if>
+<div style="display:flex; align-items:stretch; gap:0; border:1px solid #bbb; border-radius:12px; overflow:hidden">
+<div style="flex:1; padding:12px 14px; display:flex; flex-direction:column; gap:2px"><span style="font-size:12px; color:#444; text-transform:uppercase; letter-spacing:0.06em; font-weight:700">Shows up</span><span style="font-size:16px; font-weight:700">{{tlStart}}</span></div>
+<div aria-hidden="true" style="display:flex; align-items:center; padding:0 4px"><svg width="24" height="24" viewBox="0 0 24 24"><path d="M5 12h14M13 6l6 6-6 6" stroke="#111" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg></div>
+<div style="flex:1; padding:12px 14px; display:flex; flex-direction:column; gap:2px"><span style="font-size:12px; color:#444; text-transform:uppercase; letter-spacing:0.06em; font-weight:700">Due</span><span style="font-size:16px; font-weight:700">{{tlDue}}</span></div></div>
+<div style="font-size:13px; color:#444">Postponing a task moves its due date.</div>
+<div style="flex:1"></div>
+<button onClick="{{backMain}}" style="height:48px; border:none; border-radius:10px; background:#111; color:#fff; font-size:15px; font-weight:600; margin-bottom:16px; font:inherit; cursor:pointer; box-sizing:border-box">Done</button>
+</div></div></sc-if><sc-if value="{{kindSheet}}" hint-placeholder-val="{{ false }}"><div style="position:absolute; inset:0; background:rgba(0,0,0,0.4); display:flex; align-items:flex-end; z-index:5"><div role="dialog" aria-label="How does it repeat?" style="background:#fff; width:100%; border-radius:16px 16px 0 0; padding:18px 16px 36px; display:flex; flex-direction:column; gap:10px; box-sizing:border-box">
+<div style="font-size:18px; font-weight:700">How does it repeat?</div>
+<div style="display:flex; flex-direction:column; gap:8px"><sc-for list="{{kinds}}" as="k" hint-placeholder-count="4"><button onClick="{{k.go}}" style="min-height:60px; display:flex; flex-direction:column; align-items:flex-start; justify-content:center; gap:2px; padding:8px 14px; border-radius:12px; background:#fff; color:#111; text-align:left; {{k.style}}; font:inherit; cursor:pointer; box-sizing:border-box"><span style="font-size:16px; font-weight:700">{{k.title}}</span><span style="font-size:13px; color:#444">{{k.desc}}</span></button></sc-for></div>
+<button onClick="{{close}}" style="height:44px; border:none; background:none; color:#111; font-size:15px; text-decoration:underline; font:inherit; cursor:pointer; box-sizing:border-box">Cancel</button></div></div></sc-if><sc-if value="{{startSheet}}" hint-placeholder-val="{{ false }}"><div style="position:absolute; inset:0; background:rgba(0,0,0,0.4); display:flex; align-items:flex-end; z-index:5"><div role="dialog" aria-label="When does it start?" style="background:#fff; width:100%; border-radius:16px 16px 0 0; padding:18px 16px 36px; display:flex; flex-direction:column; gap:10px; box-sizing:border-box">
+<div style="font-size:18px; font-weight:700">When does it start?</div>
+<div style="display:flex; flex-direction:column; gap:8px"><sc-for list="{{startOpts}}" as="o" hint-placeholder-count="3"><button onClick="{{o.go}}" style="height:48px; padding:0 14px; border:1px solid #888; border-radius:10px; font-size:15px; text-align:left; {{o.style}}; font:inherit; cursor:pointer; box-sizing:border-box">{{o.label}}</button></sc-for></div>
+<div style="font-size:13px; color:#444; line-height:1.4">{{startHint}}</div>
+<button onClick="{{close}}" style="height:48px; border:none; border-radius:10px; background:#111; color:#fff; font-size:15px; font-weight:600; margin-top:4px; font:inherit; cursor:pointer; box-sizing:border-box">Done</button></div></div></sc-if><sc-if value="{{dueSheet}}" hint-placeholder-val="{{ false }}"><div style="position:absolute; inset:0; background:rgba(0,0,0,0.4); display:flex; align-items:flex-end; z-index:5"><div role="dialog" aria-label="When is it due?" style="background:#fff; width:100%; border-radius:16px 16px 0 0; padding:18px 16px 36px; display:flex; flex-direction:column; gap:10px; box-sizing:border-box">
+<div style="font-size:18px; font-weight:700">When is it due?</div>
+<div style="display:flex; flex-direction:column; gap:8px"><sc-for list="{{dueOpts}}" as="o" hint-placeholder-count="3"><button onClick="{{o.go}}" style="height:48px; padding:0 14px; border:1px solid #888; border-radius:10px; font-size:15px; text-align:left; {{o.style}}; font:inherit; cursor:pointer; box-sizing:border-box">{{o.label}}</button></sc-for></div>
+<sc-if value="{{dueAfter}}" hint-placeholder-val="{{ false }}"><div style="display:flex; align-items:center; justify-content:center; gap:20px; padding:10px; background:#f2f2f2; border-radius:12px"><button onClick="{{dueMinus}}" aria-label="Fewer days" style="width:44px; height:44px; border-radius:50%; border:1px solid #111; background:#fff; font-size:20px; font:inherit; cursor:pointer; box-sizing:border-box">−</button><span style="font-size:15px"><b style="font-size:24px">{{dueDays}}</b> days after it starts</span><button onClick="{{duePlus}}" aria-label="More days" style="width:44px; height:44px; border-radius:50%; border:1px solid #111; background:#fff; font-size:20px; font:inherit; cursor:pointer; box-sizing:border-box">+</button></div></sc-if>
+<div style="font-size:13px; color:#444; line-height:1.4">The task shows up when it starts. Postponing moves the due date.</div>
+<button onClick="{{close}}" style="height:48px; border:none; border-radius:10px; background:#111; color:#fff; font-size:15px; font-weight:600; margin-top:4px; font:inherit; cursor:pointer; box-sizing:border-box">Done</button></div></div></sc-if><sc-if value="{{whoSheet}}" hint-placeholder-val="{{ false }}"><div style="position:absolute; inset:0; background:rgba(0,0,0,0.4); display:flex; align-items:flex-end; z-index:5"><div role="dialog" aria-label="Who does it" style="background:#fff; width:100%; border-radius:16px 16px 0 0; padding:18px 16px 36px; display:flex; flex-direction:column; gap:10px; box-sizing:border-box">
+<div style="font-size:18px; font-weight:700">Who does it</div>
+<div style="font-size:14px; color:#333">(Assignment is on hold while we settle repetition. Same as the earlier who sheet.)</div>
+<button onClick="{{close}}" style="height:48px; border:none; border-radius:10px; background:#111; color:#fff; font-size:15px; font-weight:600; margin-top:4px; font:inherit; cursor:pointer; box-sizing:border-box">Done</button></div></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 393, "height": 852}}'>
+class Component extends DCLogic {
+  st() {
+    const base = {name:'Water the plants', kind:'calendar', shape:'dom', dom:15, adjust:'earlier', ord:'Last', wday:'weekday', days:[1], every:1, everyM:1, n:4, unit:'weeks', start:'next', sel:['Dan','Teela'], people:['Dan','Teela','Sam'], screen:'main', sheet:null, dueMode:'same', dueDays:3, dueUnit:'days'};
+    return Object.assign(base, {"sheet": "kind"}, this.state || {});
+  }
+  nextDate(s, from) {
+    const f = new Date(from.getFullYear(), from.getMonth(), from.getDate());
+    const names = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+    if (s.shape==='dow') {
+      for (let i=0; i<21; i++) { const d = new Date(f); d.setDate(f.getDate()+i); const wd = (d.getDay()+6)%7; if (s.days.indexOf(wd)>=0) return d; }
+      return null;
+    }
+    for (let m=0; m<15; m++) { const d = this.monthDate(s, f.getFullYear(), f.getMonth()+m); if (d && d >= f) return d; }
+    return null;
+  }
+  monthDate(s, y, mo) {
+    const names = ['Sun','Mon','Tue','Wed','Thu','Fri','Sat'];
+    const last = new Date(y, mo+1, 0).getDate();
+    let d;
+    if (s.shape==='dom') {
+      d = new Date(y, mo, s.dom==='last' ? last : Math.min(s.dom, last));
+      const wd = d.getDay();
+      if (s.adjust==='earlier' && (wd===0 || wd===6)) d.setDate(d.getDate() - (wd===6 ? 1 : 2));
+      if (s.adjust==='later' && (wd===0 || wd===6)) d.setDate(d.getDate() + (wd===6 ? 2 : 1));
+    } else if (s.shape==='wom') {
+      const hits = [];
+      for (let day=1; day<=last; day++) { const x = new Date(y, mo, day); const wd = x.getDay(); const ok = s.wday==='weekday' ? (wd>0 && wd<6) : names[wd]===s.wday; if (ok) hits.push(x); }
+      const idx = {'1st':0,'2nd':1,'3rd':2,'4th':3}[s.ord];
+      d = s.ord==='Last' ? hits[hits.length-1] : hits[idx];
+    } else {
+      d = new Date(y + (mo>11 ? 1 : 0), 2, 1);
+    }
+    return d;
+  }
+  renderVals() {
+    const s = this.st();
+    const set = (p) => this.setState(Object.assign({}, s, p));
+    const fmt = (d) => d ? d.toLocaleDateString([], {weekday:'short', month:'short', day:'numeric'}) : '';
+    const today = new Date();
+    const n1 = s.kind==='calendar' ? this.nextDate(s, today) : null;
+    const n2 = !n1 ? null : (s.shape==='dom' || s.shape==='wom') ? this.monthDate(s, n1.getFullYear(), n1.getMonth() + s.everyM) : (s.shape==='dow' ? this.nextDate(s, new Date(n1.getFullYear(), n1.getMonth(), n1.getDate() + 1 + 7*(s.every-1))) : new Date(n1.getFullYear()+1, 2, 1));
+    const ordinal = (n) => n + (n%10===1 && n!==11 ? 'st' : n%10===2 && n!==12 ? 'nd' : n%10===3 && n!==13 ? 'rd' : 'th');
+    const dn = ['Mon','Tue','Wed','Thu','Fri','Sat','Sun'];
+    const unitWord = s.n===1 ? s.unit.replace(/s$/, '') : s.unit;
+    let repeatText;
+    if (s.kind==='calendar') {
+      const em = s.everyM>1 ? 'every ' + s.everyM + ' months ' : '';
+      if (s.shape==='dom') repeatText = em + 'on the ' + (s.dom==='last' ? 'last day' : ordinal(s.dom)) + (s.adjust==='earlier' ? ', or the weekday before' : s.adjust==='later' ? ', or the weekday after' : '');
+      else if (s.shape==='wom') repeatText = em + 'on the ' + s.ord.toLowerCase() + ' ' + (s.wday==='weekday' ? 'weekday' : s.wday) + (s.everyM>1 ? '' : ' of the month');
+      else if (s.shape==='dow') repeatText = (s.every>1 ? 'every ' + s.every + ' weeks on ' : 'every ') + (s.days.length ? s.days.map(i => dn[i]).join(', ') : '…');
+      else repeatText = 'every year on Mar 1';
+    } else if (s.kind==='created') repeatText = 'every ' + s.n + ' ' + unitWord;
+    else if (s.kind==='completed') repeatText = s.n + ' ' + unitWord + ' after it\'s done';
+    else repeatText = 'only when asked';
+    const startD = s.kind==='calendar' ? (s.start==='after' ? n2 : n1) : (s.start==='today' || s.start==='now' ? today : null);
+    const startText = s.kind==='calendar' ? fmt(s.start==='after' ? n2 : n1) : ({notyet:'not yet', today:'today', date:'on a date', now:'now'}[s.start] || 'not yet');
+    const running = s.kind==='calendar' || s.start==='today' || s.start==='date' || s.start==='now';
+    const sel = 'background:#111; color:#fff; border-color:#111', uns = 'background:#fff; color:#111';
+    const pick = (field, val, label) => ({label: label || String(val), style: s[field]===val ? sel : uns, go: () => { const p = {}; p[field] = val; set(p); }});
+    const go = (p) => () => set(p);
+    const startOpts = s.kind==='calendar'
+      ? [pick('start','next','Next one: ' + fmt(n1)), pick('start','after','The one after: ' + fmt(n2))]
+      : (s.kind==='demand' ? [pick('start','notyet','Not yet'), pick('start','now','Now')] : [pick('start','notyet','Not yet'), pick('start','today','Today'), pick('start','date','Pick a date…')]);
+    const domCells = [];
+    for (let i=1; i<=31; i++) domCells.push(pick('dom', i));
+    domCells.push(pick('dom', 'last', 'Last'));
+    const ivDays = s.kind==='calendar' ? (n1 && n2 ? Math.round((n2-n1)/86400000) : 7) : (s.kind==='demand' ? 0 : s.n * ({days:1, weeks:7, months:30}[s.unit]));
+    const autoLead = Math.min(7, Math.round(ivDays/4));
+    const autoText = s.kind==='demand' ? 'Right away' : (autoLead===0 ? 'On the day it\'s due' : 'About ' + autoLead + (autoLead===1 ? ' day' : ' days') + ' early');
+    return {
+      dueText: s.dueMode==='same' ? 'the same day' : (s.dueMode==='none' ? 'whenever (no deadline)' : s.dueDays + ' ' + (s.dueDays===1 ? s.dueUnit.replace(/s$/, '') : s.dueUnit) + ' later'),
+      openDue: go({screen:'due', sheet:null}), dueSheet: false, isDue: s.screen==='due',
+      dueCards: [
+        {title:'The same day it starts', desc:'Shows up and is due on the same day', style: s.dueMode==='same' ? 'border:2px solid #111' : 'border:1px solid #bbb', go: go({dueMode:'same'})},
+        {title:'Some time after it starts', desc:'Shows up early so you can plan', style: s.dueMode==='after' ? 'border:2px solid #111' : 'border:1px solid #bbb', go: go({dueMode:'after'})},
+        {title:'No deadline', desc:'Shows up, never goes late', style: s.dueMode==='none' ? 'border:2px solid #111' : 'border:1px solid #bbb', go: go({dueMode:'none'})}
+      ],
+      dueUnitOpts: ['days','weeks'].map(u => pick('dueUnit', u)),
+      tlStart: startD ? fmt(startD) : 'when it starts',
+      tlDue: s.dueMode==='none' ? 'whenever' : (s.dueMode==='same' ? (startD ? fmt(startD) : 'the same day') : (startD ? fmt(new Date(startD.getFullYear(), startD.getMonth(), startD.getDate() + s.dueDays * (s.dueUnit==='weeks' ? 7 : 1))) : s.dueDays + ' ' + s.dueUnit + ' after that')),
+      dueOpts: [pick('dueMode','same','The same day it starts'), pick('dueMode','after','Some days after it starts'), pick('dueMode','none','No deadline')],
+      dueAfter: s.dueMode==='after', dueDays: s.dueDays, dueMinus: () => set({dueDays: Math.max(1, s.dueDays-1)}), duePlus: () => set({dueDays: s.dueDays+1}),
+      isMore: s.screen==='more', openMore: go({screen:'more'}), backMain: go({screen:'main'}),
+      autoText: autoText, leadAuto: s.lead==='auto', leadSet: s.lead==='set',
+      autoStyle: s.lead==='auto' ? 'border:2px solid #111' : 'border:1px solid #bbb', setStyle: s.lead==='set' ? 'border:2px solid #111' : 'border:1px solid #bbb',
+      pickAuto: go({lead:'auto'}), pickSet: go({lead:'set'}),
+      leadDays: s.leadDays, leadMinus: () => set({leadDays: Math.max(0, s.leadDays-1)}), leadPlus: () => set({leadDays: s.leadDays+1}),
+      name: s.name, setName: (e) => set({name: e.target.value}),
+      repeatText: repeatText, startText: startText, whoText: s.sel.length===0 ? 'anyone' : s.sel.join(' → '),
+      running: running, notRunning: !running,
+      prevInitial: s.sel.length ? s.sel[0][0] : '', prevAv: s.sel[0]==='Dan' ? 'background:#111; color:#fff' : (s.sel[0]==='Teela' ? 'background:#cfcfcf; color:#111' : 'background:#fff; color:#111; border:1.5px solid #111'), prevAssigned: s.sel.length>0, prevNobody: s.sel.length===0,
+      isMain: s.screen==='main', isCal: s.screen==='calendar', isElapsed: s.screen==='elapsed',
+      kindSheet: s.sheet==='kind', startSheet: s.sheet==='start', whoSheet: s.sheet==='who',
+      openKind: go({sheet:'kind'}), openStart: go({sheet:'start'}), openWho: go({screen:'who', sheet:null}), close: go({sheet:null}),
+      back: go({screen:'main', sheet:'kind'}), finish: go({screen:'main', sheet:null}),
+      kinds: [
+        {title:'On the calendar', desc:'Like the 10th, or every Tuesday', style: s.kind==='calendar' ? 'border:2px solid #111' : 'border:1px solid #bbb', go: go({kind:'calendar', start:'next', screen:'calendar', sheet:null})},
+        {title:'Every so often', desc:'Every 4 weeks, counted from the first one', style: s.kind==='created' ? 'border:2px solid #111' : 'border:1px solid #bbb', go: go({kind:'created', start:'notyet', screen:'elapsed', sheet:null})},
+        {title:'After it\'s done', desc:'4 weeks after the last one was done', style: s.kind==='completed' ? 'border:2px solid #111' : 'border:1px solid #bbb', go: go({kind:'completed', start:'notyet', screen:'elapsed', sheet:null})},
+        {title:'Only when I ask', desc:'No schedule. Start one from the chore list', style: s.kind==='demand' ? 'border:2px solid #111' : 'border:1px solid #bbb', go: go({kind:'demand', start:'notyet', sheet:null})}
+      ],
+      shapes: [pick('shape','dom','Day of month'), pick('shape','wom','Weekday of month'), pick('shape','dow','Days of week'), pick('shape','yearly','Once a year')],
+      isDom: s.shape==='dom', isWom: s.shape==='wom', isDow: s.shape==='dow', isYearly: s.shape==='yearly',
+      domCells: domCells,
+      adjustOpts: [pick('adjust','keep','Keep it'), pick('adjust','earlier','Weekday before'), pick('adjust','later','Weekday after')],
+      ordOpts: ['1st','2nd','3rd','4th','Last'].map(o => pick('ord', o)),
+      wdayOpts: ['Mon','Tue','Wed','Thu','Fri','Sat','Sun','weekday'].map(w => pick('wday', w, w==='weekday' ? 'Weekday' : w)),
+      dowOpts: dn.map((d, i) => ({label: d[0], full: d, style: s.days.indexOf(i)>=0 ? sel : uns, go: () => set({days: s.days.indexOf(i)>=0 ? s.days.filter(x => x!==i) : s.days.concat([i]).sort()})})),
+      everyM: s.everyM, monthsMinus: () => set({everyM: Math.max(1, s.everyM-1)}), monthsPlus: () => set({everyM: s.everyM+1}), monthWord: s.everyM===1 ? 'month' : 'months',
+      every: s.every, everyMinus: () => set({every: Math.max(1, s.every-1)}), everyPlus: () => set({every: s.every+1}),
+      nextText: fmt(n1), afterText: fmt(n2),
+      elapsedTitle: s.kind==='created' ? 'Every so often' : 'After it\'s done',
+      elapsedCaption: s.kind==='created' ? 'counted from the first one\'s date, so it never drifts' : 'counted from when the last one was done',
+      n: s.n, minus: () => set({n: Math.max(1, s.n-1)}), plus: () => set({n: s.n+1}),
+      unitOpts: ['days','weeks','months'].map(u => pick('unit', u)),
+      startOpts: startOpts,
+      startHint: s.kind==='calendar' ? 'Calendar chores start on the next matching day.' : 'Not yet: the chore waits on the chore list until someone starts it.',
+      isWho: s.screen==='who',
+      avOf: null,
+      peopleOpts: s.people.map(p => ({name: p, initial: p[0], av: p==='Dan' ? 'background:#111; color:#fff' : (p==='Teela' ? 'background:#cfcfcf; color:#111' : 'background:#fff; color:#111; border:1.5px solid #111'), on: s.sel.indexOf(p)>=0, off: s.sel.indexOf(p)<0, style: s.sel.indexOf(p)>=0 ? 'border:2px solid #111' : 'border:1px solid #bbb', toggle: () => set({sel: s.sel.indexOf(p)>=0 ? s.sel.filter(x => x!==p) : s.sel.concat([p])})})),
+      hasOrder: s.sel.length>1, isSingle: s.sel.length===1, isAnyone: s.sel.length===0,
+      single: s.sel[0] || '',
+      orderRows: s.sel.map((p, i) => ({pos: i+1, name: p, initial: p[0], av: p==='Dan' ? 'background:#111; color:#fff' : (p==='Teela' ? 'background:#cfcfcf; color:#111' : 'background:#fff; color:#111; border:1.5px solid #111'), canUp: i>0, noUp: i===0, next: i===0, up: () => { const a = s.sel.slice(); const t = a[i-1]; a[i-1] = a[i]; a[i] = t; set({sel: a}); }}))
+    };
+  }
+}
+</script>
+</body>
+</html>

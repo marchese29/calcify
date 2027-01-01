@@ -5,8 +5,10 @@ from collections.abc import Awaitable, Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 
+from calcify.model.instances import CopiedField
 from calcify.model.ports import Conflict, NotFound, StoreError, UnwritableTask, WrongStatus
-from calcify.model.tasks import Task, TaskStatus, TaskUid
+from calcify.model.schedules import Occurrence
+from calcify.model.tasks import ListId, Task, TaskStatus, TaskUid, TemplateId
 
 MAX_TRIES = 10
 """How many counted tries a waiting step may fail at before it is given up."""
@@ -41,17 +43,32 @@ class Completion:
         )
 
 
+@dataclass(frozen=True, slots=True)
+class Rewrite:
+    """What an instance is given after an edit of its template."""
+
+    list_id: ListId
+    """Where the instance was when the write was asked for."""
+    uid: TaskUid
+    template_id: TemplateId
+    fields: frozenset[CopiedField]
+    """Written with the values the template has at each try."""
+    occurrence: Occurrence | None
+    """Worked out once, so every try writes the same due date. ``None`` leaves the due date."""
+
+
 @dataclass(frozen=True, slots=True, eq=False)
 class Step:
     """One task write.
 
     ``write`` may be called again after it raises ``StoreError`` or ``Conflict``. ``completion`` is its trigger's, and
-    is left out for an un-completing or a template edit.
+    is left out for an un-completing or a template edit. ``rewrite`` is what a template edit's write gives.
     """
 
     name: str
     write: Callable[[], Awaitable[object]]
     completion: Completion | None = None
+    rewrite: Rewrite | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -108,6 +125,13 @@ class Steps:
             for step, tries in self._waiting.items()
             if step.completion is None or step.completion.instance.uid != uid
         }
+
+    def waiting_rewrites(self) -> tuple[Rewrite, ...]:
+        return tuple(step.rewrite for step in self._waiting if step.rewrite is not None)
+
+    def forget(self, rewrite: Rewrite) -> None:
+        """Forget the step that waits to make ``rewrite``, as another takes its place."""
+        self._waiting = {step: tries for step, tries in self._waiting.items() if step.rewrite is not rewrite}
 
     def waits_for(self, completion: Completion) -> bool:
         return any(step.completion is not None and step.completion.same_as(completion) for step in self._waiting)

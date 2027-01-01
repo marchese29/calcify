@@ -29,7 +29,7 @@ from calcify.model.templates import (
     ScheduleDue,
     Template,
 )
-from calcify.reactor import Completion, Reactor, TaskActions, Write
+from calcify.reactor import Completion, Reactor, Rewrite, TaskActions, Write
 from calcify.state import State, load_state
 from calcify.subscriber import Changes
 from tests.state.helpers import CHORES, WatchedStore
@@ -186,7 +186,7 @@ class FakeActions:
         self.edit_barriers: set[str] = set()
         """The titles of the barrier edits that were handled."""
 
-    def rewrites(self, edit: TemplateUpdated) -> Sequence[Write]:
+    async def rewrites(self, edit: TemplateUpdated, waiting: Sequence[Rewrite]) -> Sequence[Write]:
         if edit.after.id == BARRIER:
             self.edit_barriers.add(edit.after.summary)
             self.barrier.set()
@@ -379,6 +379,8 @@ class RefusingStore(WatchedStore):
         """The template of the task of every ``create`` call."""
         self.down: set[TaskUid] = set()
         """The update raises ``StoreError``, with nothing stored."""
+        self.lost_updates: set[TaskUid] = set()
+        """The task is stored, and the answer to the first update is lost."""
         self.down_once: set[tuple[ListId, TaskUid]] = set()
         """As ``down``, for the next update of the task in that list only."""
         self.down_deletes: set[TaskUid] = set()
@@ -399,7 +401,11 @@ class RefusingStore(WatchedStore):
             self.down_once.discard((task.list_id, task.uid))
             self.writes.append('update')
             raise StoreError('down')
-        return await super().update(task)
+        stored = await super().update(task)
+        if task.uid in self.lost_updates:
+            self.lost_updates.remove(task.uid)
+            raise StoreError('the answer was lost')
+        return stored
 
     async def delete(self, task: Task):
         self.deletes.append(task.uid)
@@ -441,10 +447,10 @@ class RealActions(FakeActions):
     def deletes(self, instance: Task) -> Sequence[Write]:
         return self._real.deletes(instance)
 
-    def rewrites(self, edit: TemplateUpdated) -> Sequence[Write]:
+    async def rewrites(self, edit: TemplateUpdated, waiting: Sequence[Rewrite]) -> Sequence[Write]:
         if edit.after.id == BARRIER or edit.after.id in self.broken:
-            return super().rewrites(edit)
-        return self._real.rewrites(edit)
+            return await super().rewrites(edit, waiting)
+        return await self._real.rewrites(edit, waiting)
 
 
 def task_actions(world: World, timezone: ZoneInfo = TIMEZONE) -> TaskActions:

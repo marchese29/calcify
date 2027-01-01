@@ -2,16 +2,25 @@
 
 import asyncio
 import logging
+from collections.abc import AsyncGenerator
+from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import date
+from datetime import date, datetime, timedelta
 
 import pytest
 
 from calcify.api.template_catalog import MAX_PENDING_TEMPLATE_CHANGES
 from calcify.model.changes import TemplateAdded, TemplateChange, TemplateDeleted, TemplateStarted, TemplateUpdated
 from calcify.model.duration import CalendarDuration
-from calcify.model.tasks import TaskStatus, TaskUid
-from calcify.model.templates import AfterCompletionSchedule, InstanceChanges, SameDay, UpdateAction
+from calcify.model.tasks import Task, TaskStatus, TaskUid
+from calcify.model.templates import (
+    AfterCompletionSchedule,
+    CalendarSchedule,
+    InstanceChanges,
+    SameDay,
+    Template,
+    UpdateAction,
+)
 from calcify.reactor import COUNT_APART, MAX_TRIES
 from calcify.state import MAX_PENDING_CHANGES
 from tests.reactor.helpers import (
@@ -28,7 +37,7 @@ from tests.reactor.helpers import (
     real_world,
     started,
 )
-from tests.state.helpers import ERRANDS
+from tests.state.helpers import CHORES, ERRANDS
 from tests.support.account import warnings
 
 BINS = replace(made_from('bins', create('bins')), apply_edits_to_open_instances=True)
@@ -251,6 +260,242 @@ def test_an_edit_that_keeps_failing_is_given_up(caplog: pytest.LogCaptureFixture
     asyncio.run(run())
     [error] = [record for record in caplog.records if record.levelno == logging.ERROR]
     assert error.getMessage().startswith('gave up on the rewrite')
+
+
+DATED = replace(made_from('bins', due_rule=SameDay()), apply_edits_to_open_instances=True)
+"""``bins``, whose instances are due the day they are for."""
+FRIDAYS = replace(DATED, schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=FR', date(2026, 1, 2)))
+TUESDAYS = replace(DATED, schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2026, 1, 6)))
+NEXT_FRIDAY = date(2027, 1, 1)
+NEXT_TUESDAY = date(2027, 1, 5)
+"""Each from ``NOON``, a Wednesday."""
+OLD_DUE = date(2027, 2, 1)
+NOTED = replace(RENAMED, description='Notes')
+
+
+@asynccontextmanager
+async def waiting(*edits: Template, before: Template = DATED) -> AsyncGenerator[tuple[World, RefusingStore]]:
+    """A running world where ``edits`` of ``before`` are made while instance ``one`` can't be written."""
+    world, store = await real_world(before)
+    async with started(world):
+        _ = await world.add('one', 'bins', due=OLD_DUE)
+        store.down = {'one'}
+        for edit in edits:
+            world.edit(edit)
+            await world.settle()
+        yield world, store
+
+
+def written(world: World) -> tuple[str, str | None, date | None]:
+    task = world.held('one')
+    assert not isinstance(task.due, datetime)
+    return task.summary, task.description, task.due
+
+
+async def server_copy(store: RefusingStore, uid: TaskUid) -> Task:
+    return next(task for task in (await store.load(CHORES.id)).tasks if task.uid == uid)
+
+
+def test_a_try_a_day_later_writes_the_date_of_the_day_the_edit_was_handled():
+    async def run():
+        schedule = replace(DATED, schedule=AfterCompletionSchedule(CalendarDuration(days=3)))
+        async with waiting(schedule) as (world, store):
+            world.now = NOON + timedelta(days=1)
+            store.down.clear()
+            await world.sync()
+
+            assert written(world) == ('one', None, date(2026, 12, 30))
+
+    asyncio.run(run())
+
+
+def test_a_try_after_a_lost_answer_writes_nothing_more():
+    async def run():
+        world, store = await real_world(DATED)
+        async with started(world):
+            _ = await world.add('one', 'bins', due=OLD_DUE)
+            store.lost_updates = {'one'}
+            world.edit(FRIDAYS)
+            await world.settle()
+            assert world.reactor.step_waits
+            stored = await server_copy(store, 'one')
+
+            await world.sync()
+
+            assert not world.reactor.step_waits
+            assert written(world) == ('one', None, NEXT_FRIDAY)
+            # the ETag included, so the server took no further write
+            assert await server_copy(store, 'one') == stored
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('edits', 'expected'),
+    [
+        pytest.param((RENAMED, NOTED), ('New', 'Notes', OLD_DUE), id='the title, then the notes'),
+        pytest.param(
+            (FRIDAYS, replace(FRIDAYS, summary='New')), ('New', None, NEXT_FRIDAY), id='the schedule, then the title'
+        ),
+        pytest.param((FRIDAYS, TUESDAYS), ('one', None, NEXT_TUESDAY), id='the schedule twice'),
+    ],
+)
+def test_a_second_edit_merges_with_the_waiting_write(
+    edits: tuple[Template, Template], expected: tuple[str, str | None, date]
+):
+    async def run():
+        async with waiting(*edits) as (world, store):
+            tries = updates(store, 'one')
+            await world.sync()
+            # one write waits
+            assert updates(store, 'one') == tries + 1
+
+            store.down.clear()
+            await world.sync()
+            assert written(world) == expected
+            assert not world.reactor.step_waits
+
+            tries = updates(store, 'one')
+            await world.sync()
+            assert (written(world), updates(store, 'one')) == (expected, tries)
+
+    asyncio.run(run())
+
+
+def test_the_merged_write_has_all_its_tries():
+    async def run():
+        async with waiting(RENAMED, before=DATED) as (world, _):
+            for _ in range(MAX_TRIES - 1):
+                world.began += COUNT_APART
+                await world.sync()
+            world.edit(NOTED)
+            await world.settle()
+
+            for _ in range(MAX_TRIES - 1):
+                world.began += COUNT_APART
+                await world.sync()
+            assert world.reactor.step_waits
+
+            world.began += COUNT_APART
+            await world.sync()
+            assert not world.reactor.step_waits
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    'second',
+    [
+        pytest.param(replace(TUESDAYS, apply_edits_to_open_instances=False), id='that reaches no instance'),
+        pytest.param(RENAMED_OTHER, id='of another template'),
+    ],
+)
+def test_a_waiting_write_is_left_as_it_is_by_an_edit(second: Template):
+    async def run():
+        async with waiting(FRIDAYS) as (world, store):
+            world.definitions.add(OTHER)
+            world.edit(second)
+            await world.settle()
+
+            store.down.clear()
+            await world.sync()
+
+            assert written(world) == ('one', None, NEXT_FRIDAY)
+
+    asyncio.run(run())
+
+
+def test_a_second_edit_merges_after_the_instance_moved_list():
+    async def run():
+        async with waiting(FRIDAYS) as (world, store):
+            store.move(world.held('one'), ERRANDS.id)
+            await world.sync()
+            assert world.held('one').list_id == ERRANDS.id
+
+            world.edit(replace(FRIDAYS, summary='New'))
+            await world.settle()
+            tries = updates(store, 'one')
+            await world.sync()
+            # one write waits
+            assert updates(store, 'one') == tries + 1
+
+            store.down.clear()
+            await world.sync()
+
+            assert written(world) == ('New', None, NEXT_FRIDAY)
+            assert not world.reactor.step_waits
+
+    asyncio.run(run())
+
+
+def test_a_second_edit_takes_the_place_of_both_writes_of_an_instance_once_held_twice():
+    async def run():
+        world, store = await real_world(DATED)
+        async with started(world):
+            _ = await world.add('one', 'bins', due=OLD_DUE)
+            _ = await world.add('one', 'bins', due=OLD_DUE, list_id=ERRANDS.id)
+            store.down = {'one'}
+            world.edit(FRIDAYS)
+            await world.settle()
+            store.remove(CHORES.id, 'one')
+            await world.sync()
+
+            world.edit(TUESDAYS)
+            await world.settle()
+            tries = updates(store, 'one')
+            await world.sync()
+            # one write waits
+            assert updates(store, 'one') == tries + 1
+
+            store.down.clear()
+            await world.sync()
+            assert written(world) == ('one', None, NEXT_TUESDAY)
+
+            tries = updates(store, 'one')
+            await world.sync()
+            assert (written(world), updates(store, 'one')) == (('one', None, NEXT_TUESDAY), tries)
+
+    asyncio.run(run())
+
+
+def test_a_failed_write_leaves_the_first_date_and_the_due_date_for_the_next_try():
+    undated = replace(DATED, schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=FR', None))
+    first_dated = replace(DATED, schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=FR', NEXT_FRIDAY))
+
+    async def run():
+        async with waiting(undated) as (world, store):
+            assert world.definitions.templates['bins'] == first_dated
+
+            # worked out again from this day, both dates would be later
+            world.now = NOON + timedelta(days=14)
+            tries = updates(store, 'one')
+            await world.sync()
+            assert updates(store, 'one') == tries + 1
+            store.down.clear()
+            await world.sync()
+
+            assert written(world) == ('one', None, NEXT_FRIDAY)
+            assert world.definitions.templates['bins'] == first_dated
+            assert world.definitions.started == [first_dated]
+
+    asyncio.run(run())
+
+
+def test_after_a_write_is_given_up_the_next_edit_starts_from_the_instance():
+    async def run():
+        async with waiting(replace(FRIDAYS, summary='New')) as (world, store):
+            for _ in range(MAX_TRIES):
+                world.began += COUNT_APART
+                await world.sync()
+            assert not world.reactor.step_waits
+
+            store.down.clear()
+            world.edit(replace(FRIDAYS, summary='New', description='Notes'))
+            await world.settle()
+
+            assert written(world) == ('one', 'Notes', OLD_DUE)
+
+    asyncio.run(run())
 
 
 async def made_follow_up(world: World) -> TaskUid:

@@ -15,7 +15,7 @@ from calcify.model.ports import Checkpoint, Definitions, TaskFeed, TaskReader, T
 from calcify.model.tasks import Task
 from calcify.model.templates import Action
 from calcify.reactor.happened import Completed, Reopened, completed_since, what_happened
-from calcify.reactor.steps import Completion, Step, Steps
+from calcify.reactor.steps import Completion, Rewrite, Step, Steps
 
 _log = logging.getLogger(__name__)
 
@@ -29,6 +29,10 @@ class Write:
 
     name: str
     call: Callable[[], Awaitable[object]]
+    rewrite: Rewrite | None = None
+    """What it gives an instance, if a template edit asks for it."""
+    replaces: tuple[Rewrite, ...] = ()
+    """The waiting rewrites that this write takes the place of."""
 
 
 class Actions(Protocol):
@@ -45,8 +49,11 @@ class Actions(Protocol):
         """The deletes of the untouched follow-ups of ``instance``, which was reopened. It makes none itself."""
         ...
 
-    def rewrites(self, edit: TemplateUpdated) -> Sequence[Write]:
-        """The writes that bring the open instances of the edited template up to date. It makes none itself."""
+    async def rewrites(self, edit: TemplateUpdated, waiting: Sequence[Rewrite]) -> Sequence[Write]:
+        """The writes that bring the open instances of the edited template up to date. It makes none itself.
+
+        ``waiting`` are the rewrites of earlier edits that have yet to succeed.
+        """
         ...
 
 
@@ -151,8 +158,10 @@ class Reactor:
             _log.warning('fell behind the template edits: those dropped do not reach the open instances')
 
     async def _apply(self, edit: TemplateUpdated):
-        for write in self._actions.rewrites(edit):
-            await self._steps.run(Step(write.name, write.call))
+        for write in await self._actions.rewrites(edit, self._steps.waiting_rewrites()):
+            for replaced in write.replaces:
+                self._steps.forget(replaced)
+            await self._steps.run(Step(write.name, write.call, rewrite=write.rewrite))
 
     async def _handle(self, change: Change):
         match change:

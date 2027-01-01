@@ -305,6 +305,10 @@ const STARTED = {
     branch: { type: "string" },
     baseRef: { type: "string", description: "absolute sha the story's diff starts from" },
     task: { type: "string", description: "the task text built from the bead and its epic" },
+    approvedAt: {
+      type: "string",
+      description: "the sha an earlier run's review passed at, only when that review still covers the branch",
+    },
     error: { type: "string" },
   },
   required: ["ok", "worktree", "branch", "baseRef", "task"],
@@ -786,6 +790,18 @@ ${detail}`,
     `escalate ${s.id}`,
   );
 
+// A run that stops after a story's review passed leaves the story approved and unmerged.
+// The next run takes it straight to its PR, unless the branch has changed since in a way
+// no reviewer saw. A merge counts as unseen when someone changed its result by hand
+// anywhere but the decisions files, where both sides only ever add lines.
+const REVIEW_NOTE = "Review passed at";
+const stillApproved = (dir) =>
+  `- approvedAt: leave it out unless all of this holds, checked in the worktree. The bead's notes have a line "${REVIEW_NOTE} <sha>" (take the last one). That sha is an ancestor of HEAD (git merge-base --is-ancestor). Every commit after it is a merge (git rev-list --no-merges <sha>..HEAD prints nothing). And for each of those merges M, git merge-tree --write-tree M^1 M^2 prints a tree on its first line, even when it reports conflicts, and git diff --name-only <that tree> M names no file outside ${dir}/. Then approvedAt is that sha, in full.`;
+const approvedEarlier = (s, started) => {
+  log(`${s.id}: review passed in an earlier run at ${started.approvedAt.slice(0, 7)} and still covers the branch`);
+  return { ok: true, started, result: { outcome: "approved in an earlier run", cycles: [], approvedEarlier: true } };
+};
+
 // Runs a story's loop in its worktree. Returns the loop result plus the start info.
 const buildStory = async (s, unit, parentBranch) => {
   const started = await inMain(() =>
@@ -795,7 +811,8 @@ const buildStory = async (s, unit, parentBranch) => {
 - bd update ${s.id} --claim (a claim an earlier run of this workflow left is yours; carry on).
 - git fetch origin. If an earlier run left the worktree ${worktreeOf(s.id)}, reuse it with its branch and whatever is committed there. If only a branch claude/${s.id}-* exists, locally or on origin, add the worktree for that branch. Otherwise git worktree add ${worktreeOf(s.id)} -b claude/${s.id}-<short slug of the title> ${parentBranch ? `origin/${parentBranch}` : `origin/${defaultBranch}`}.
 - baseRef is git merge-base HEAD ${parentBranch ? `origin/${parentBranch}` : `origin/${defaultBranch}`}, run in the worktree, as a full sha.
-${s.loop === "frontend" ? `- mkdir -p ${storyShots(s.id)}: the story's screenshots go there.\n` : ""}- task: the bead's title, description, acceptance criteria, design and notes, then the parent epic's title and description, as plain text.`,
+${s.loop === "frontend" ? `- mkdir -p ${storyShots(s.id)}: the story's screenshots go there.\n` : ""}- task: the bead's title, description, acceptance criteria, design and notes, then the parent epic's title and description, as plain text.
+${stillApproved(`docs/decisions/${KEY}`)}`,
       `start ${s.id}`,
       STARTED,
       "Stories",
@@ -803,6 +820,7 @@ ${s.loop === "frontend" ? `- mkdir -p ${storyShots(s.id)}: the story's screensho
   );
   if (!started || !started.ok)
     return { ok: false, notStarted: true, reason: (started && started.error) || "the start agent died" };
+  if (started.approvedAt) return approvedEarlier(s, started);
   let result;
   // A throw here is the workflow's own fault (unreadable script, syntax error), not the
   // story's: report it as fatal so the run stops with the error instead of escalating.
@@ -888,6 +906,9 @@ const lookOf = (s, result) =>
         ...(result && result.outcome === "approved without final review"
           ? { screenshotsNote: "the screenshots predate the last rework, which was not reviewed" }
           : {}),
+        ...(result && result.approvedEarlier
+          ? { screenshotsNote: "reviewed in an earlier run: its look notes are in that run's result, not this one" }
+          : {}),
         ...(result && /server change needed/i.test(String(result.implReport || ""))
           ? { serverChangeNeeded: "the implementer's report has a \"Server change needed\" section; nobody acted on it" }
           : {}),
@@ -905,7 +926,7 @@ const pushStory = (s, built, parentBranch) => {
   const friction = deferredFrictionOf(result);
   return ops(
     `Ship story ${s.id} from its worktree ${started.worktree} (branch ${started.branch}).
-- bd update ${s.id} --append-notes "${s.loop} loop: ${result.outcome}, ${(result.cycles || []).length} review cycles${s.loop === "frontend" ? `. Screenshots: ${storyShots(s.id)}` : ""}."
+${result.approvedEarlier ? "" : `- bd update ${s.id} --append-notes "${REVIEW_NOTE} <the worktree's HEAD sha, in full>: ${s.loop} loop, ${result.outcome}, ${(result.cycles || []).length} review cycles${s.loop === "frontend" ? `. Screenshots: ${storyShots(s.id)}` : ""}."`}
 ${deferred.length ? `- File each deferred finding as a bead: bd create --type=task --priority=3 --labels ${LABEL} --deps discovered-from:${s.id} --title=<title> --description=<observation, risk, reasoning, refs>:\n${JSON.stringify(deferred, null, 2)}` : ""}
 ${friction.length ? `- File each deferred friction claim the same way. The title names the code and the knot; the description carries the claim's why, the test it would have needed, triage's reasoning and the lines left uncovered:\n${JSON.stringify(friction, null, 2)}` : ""}
 - git push -u origin ${started.branch}.

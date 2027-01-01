@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest';
 
-import { getFinishedTasks, getMe, logout, openStream, RequestError, SignedOutError } from './calls';
+import { getFinishedTasks, getMe, logout, onSignedOut, openStream, RequestError, SignedOutError } from './calls';
 
 const fetchStandIn = vi.fn<typeof fetch>();
 
@@ -63,6 +63,22 @@ test.each(calls)('%s says a 401 is being signed out', async (_, call) => {
   fetchStandIn.mockResolvedValue(new Response(null, { status: 401 }));
 
   await expect(call()).rejects.toThrow(SignedOutError);
+});
+
+test('tells its listener of a 401 and of nothing else, until stopped', async () => {
+  const listener = vi.fn();
+  const stop = onSignedOut(listener);
+
+  fetchStandIn.mockResolvedValueOnce(new Response(null, { status: 503 }));
+  await expect(logout()).rejects.toThrow(RequestError);
+  expect(listener).not.toHaveBeenCalled();
+
+  fetchStandIn.mockResolvedValue(new Response(null, { status: 401 }));
+  await expect(logout()).rejects.toThrow(SignedOutError);
+  stop();
+  await expect(logout()).rejects.toThrow(SignedOutError);
+
+  expect(listener).toHaveBeenCalledTimes(1);
 });
 
 test.each(calls)('%s fails on any other status', async (_, call) => {

@@ -6,6 +6,14 @@ export class SignedOutError extends Error {}
 /** Any other failure of a call. */
 export class RequestError extends Error {}
 
+const signedOutListeners = new Set<() => void>();
+
+/** Tells `listener` of every call answered with a 401, before that call fails. Returns what stops it. */
+export function onSignedOut(listener: () => void): () => void {
+  signedOutListeners.add(listener);
+  return () => void signedOutListeners.delete(listener);
+}
+
 async function request(path: string, init?: RequestInit): Promise<Response> {
   let response: Response;
   try {
@@ -13,7 +21,10 @@ async function request(path: string, init?: RequestInit): Promise<Response> {
   } catch (cause) {
     throw new RequestError(`${path} could not be sent`, { cause });
   }
-  if (response.status === 401) throw new SignedOutError(`${path} answered 401`);
+  if (response.status === 401) {
+    for (const listener of signedOutListeners) listener();
+    throw new SignedOutError(`${path} answered 401`);
+  }
   if (!response.ok) throw new RequestError(`${path} answered ${response.status}`);
   return response;
 }

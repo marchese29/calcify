@@ -8,8 +8,7 @@ token. Dan changes tokens at the phase 6 gate.
 ## Tokens
 
 - Every colour, type size, spacing step, radius and touch size is a named token,
-  defined in one place: CSS custom properties in `web/src/tokens.css` (E6.1
-  creates it).
+  defined in one place: CSS custom properties in `web/src/tokens.css`.
 - A hard-coded colour or size in a screen or component is a review finding. That
   includes borders, icon sizes and fixed widths. `0`, percentages, `fr`, `auto`
   and flex factors are not sizes.

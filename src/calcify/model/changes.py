@@ -96,4 +96,12 @@ class TemplateDeleted:
     """The template as last seen."""
 
 
-type TemplateChange = TemplateAdded | TemplateUpdated | TemplateDeleted
+@dataclass(frozen=True, slots=True)
+class TemplateStarted:
+    """calcify gave the template its first date. It is no edit, so it reaches no instance."""
+
+    template: Template
+    """As it now is."""
+
+
+type TemplateChange = TemplateAdded | TemplateUpdated | TemplateDeleted | TemplateStarted

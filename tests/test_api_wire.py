@@ -45,6 +45,7 @@ from calcify.model.changes import (
     TemplateAdded,
     TemplateChange,
     TemplateDeleted,
+    TemplateStarted,
     TemplateUpdated,
 )
 from calcify.model.duration import CalendarDuration, Months
@@ -271,8 +272,9 @@ def test_an_empty_snapshot_has_every_key():
             TemplateUpsertedEvent(wire_template(_template(schedule=AfterCompletionSchedule(CalendarDuration(days=4))))),
         ),
         (TemplateDeleted(_template()), TemplateRemovedEvent(wire_template(_template()))),
+        (TemplateStarted(_template()), TemplateUpsertedEvent(wire_template(_template()))),
     ],
-    ids=['added', 'updated', 'deleted'],
+    ids=['added', 'updated', 'deleted', 'started'],
 )
 def test_each_template_change_gives_its_event(change: TemplateChange, event: Event):
     assert template_change_event(change) == event

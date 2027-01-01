@@ -16,7 +16,7 @@ from calcify.api import Context
 from calcify.api.wire import TaskRemovedEvent, TaskUpsertedEvent, change_event, wire_task
 from calcify.app import app
 from calcify.db import Identity
-from calcify.model.changes import ListRemoved, SyncCause, TaskAdded, TaskDeleted, TaskUpdated
+from calcify.model.changes import ListRemoved, SyncCause, TaskAdded, TaskDeleted, TaskUpdated, TemplateStarted
 from calcify.model.instances import next_after_skip, skip_uid
 from calcify.model.kept_etags import KeptETags
 from calcify.model.ports import Conflict, StoreError, Subscription, UnwritableTask
@@ -28,7 +28,9 @@ from calcify.model.templates import (
     RotationAssignee,
     SameDay,
     ScheduleDue,
+    Template,
     UpdateAction,
+    WeekendRule,
 )
 from calcify.state import State
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending
@@ -373,6 +375,67 @@ def test_a_skip_runs_no_action_of_the_template(run: Callable[..., None], context
         assert made == replace(following, etag=made.etag)
 
     run(test)
+
+
+FOURTH_SATURDAY = CalendarSchedule('FREQ=WEEKLY;INTERVAL=4;BYDAY=SA', None, weekend=WeekendRule.AFTER)
+UNDATED = replace(BINS, schedule=FOURTH_SATURDAY)
+# the clock is on Friday 2027-01-15, so the first date is the next day
+DATED = replace(BINS, schedule=replace(FOURTH_SATURDAY, starts=date(2027, 1, 16)))
+
+
+def test_a_skip_sets_the_first_date_and_an_unskip_leaves_it(run: Callable[..., None], context: Context):
+    context.database.replace_template(UNDATED)
+
+    async def test(calcify: Calcify):
+        async with context.templates.subscribe() as templates:
+            etag, made = await calcify.skipped()
+
+            assert await anext(templates.changes) == TemplateStarted(DATED)
+        # the first point after the due date, a Saturday that the weekend rule moves
+        assert made.due == date(2027, 2, 15)
+
+        _ = await calcify.unskipped(etag)
+
+        assert context.database.template(BINS.id) == DATED
+
+    run(test)
+
+
+def test_a_skip_sets_the_first_date_before_it_makes_the_instance(run: Callable[..., None], context: Context):
+    context.database.replace_template(UNDATED)
+
+    async def test(calcify: Calcify):
+        calcify.store.create_failure = StoreError('down')
+
+        await calcify.refused(502)
+
+        assert context.database.template(BINS.id) == DATED
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('task', 'template', 'held'),
+    [
+        pytest.param(T, UNDATED, True, id='the next instance is held'),
+        pytest.param(replace(T, one_time=True), UNDATED, False, id='a one-time task'),
+        pytest.param(T, replace(UNDATED, on_completed=()), False, id='it does not create itself'),
+    ],
+)
+def test_a_skip_that_makes_no_instance_sets_no_first_date(
+    run: Callable[..., None], context: Context, task: Task, template: Template, held: bool
+):
+    context.database.replace_template(template)
+
+    async def test(calcify: Calcify):
+        if held:
+            _ = calcify.store.put(Task(ERRANDS.id, skip_uid(T.uid), '', 'Next', template_id='bins', prev_uid=T.uid))
+            await calcify.state.sync()
+
+        assert (await calcify.skip()).status_code == 200
+        assert context.database.template(BINS.id) == template
+
+    run(test, task)
 
 
 @pytest.mark.parametrize('path', [url('nowhere'), url(uid='nothing'), url(ERRANDS.id)], ids=['list', 'uid', 'other'])

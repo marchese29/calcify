@@ -3,7 +3,7 @@ from time import perf_counter
 
 import pytest
 
-from calcify.model.pattern import WeekendRule, check_pattern, first_point
+from calcify.model.pattern import WeekendRule, check_pattern, first_allowed, first_point
 
 # a Tuesday
 STARTS = date(2027, 1, 5)
@@ -137,6 +137,33 @@ def test_refuses_a_pattern_that_does_not_repeat(pattern: str, starts: date):
         check_pattern(pattern, starts)
 
 
+@pytest.mark.parametrize(
+    'pattern',
+    [
+        'FREQ=DAILY;INTERVAL=7;BYDAY=MO',
+        'FREQ=MONTHLY',
+        'FREQ=YEARLY;INTERVAL=4;BYMONTH=2;BYMONTHDAY=29',
+    ],
+)
+def test_accepts_a_pattern_without_a_first_date(pattern: str):
+    check_pattern(pattern, None)
+
+
+@pytest.mark.parametrize(
+    'pattern',
+    [
+        # one point only
+        'FREQ=DAILY;INTERVAL=99999999',
+        # neither ever falls
+        'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30',
+        'FREQ=DAILY;BYSETPOS=2',
+    ],
+)
+def test_refuses_a_pattern_without_a_first_date_that_does_not_repeat(pattern: str):
+    with pytest.raises(ValueError, match='does not repeat'):
+        check_pattern(pattern, None)
+
+
 def test_the_search_for_points_is_bounded():
     began = perf_counter()
     with pytest.raises(ValueError, match='does not repeat'):
@@ -253,6 +280,19 @@ def test_points_moved_to_the_same_day_count_once(weekend: WeekendRule):
 )
 def test_only_a_weekend_day_is_moved(weekend: WeekendRule, day: date, moved: date):
     assert weekend.moved(day) == moved
+
+
+@pytest.mark.parametrize(
+    ('pattern', 'day', 'first'),
+    [
+        # a Sunday, which would move to before itself
+        ('FREQ=MONTHLY', date(2035, 9, 16), date(2035, 9, 17)),
+        # a Saturday, which the pattern names
+        ('FREQ=WEEKLY;BYDAY=SA', date(2035, 1, 6), date(2035, 1, 13)),
+    ],
+)
+def test_the_first_allowed_day_is_not_moved_to_before_the_day(pattern: str, day: date, first: date):
+    assert first_allowed(pattern, day, weekend=WeekendRule.BEFORE) == first
 
 
 def test_a_moved_day_may_lie_before_the_first_date():

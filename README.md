@@ -23,7 +23,8 @@ since. Every other path serves the front end, for now a placeholder page. At
 startup calcify loads every task list before it listens, then polls the CalDAV
 server for changes. Completing an instance, in calcify or in another client, runs its
 template's actions. A chore can be due on its date, some days later or never.
-A chore's instances take turns by its rule, however they
+A chore on a calendar pattern that has no first date gets one when it is first
+made. A chore's instances take turns by its rule, however they
 are made: on completion, on a skip or by starting it. A chore can be done once
 without starting it again, with `one_time` on the start call: that instance uses
 up no turn, and completing or skipping it runs no actions. Un-completing an

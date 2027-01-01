@@ -232,6 +232,35 @@ def test_a_refused_weekend_rule_changes_nothing(
     run(test)
 
 
+@pytest.mark.parametrize('named', [{'starts': None}, {}], ids=['null', 'left out'])
+def test_a_calendar_schedule_needs_no_first_date(run: Callable[[Test], None], named: dict[str, None]):
+    schedule = {'kind': 'calendar', 'pattern': 'FREQ=DAILY;INTERVAL=7;BYDAY=MO'} | named
+
+    async def test(calcify: Calcify):
+        created = await calcify.create(MINIMAL | {'schedule': schedule})
+
+        assert created['schedule']['starts'] is None
+        async with calcify.client.stream('GET', '/api/events') as later:
+            snapshot = await EventStream(later).event()
+            held = {template['id']: template['schedule'] for template in snapshot.data['templates']}
+            assert held[created['id']]['starts'] is None
+
+    run(test)
+
+
+@pytest.mark.parametrize('named', [{'starts': None}, {}], ids=['null', 'left out'])
+def test_a_patch_keeps_the_first_date_unless_it_names_the_schedule(run: Callable[[Test], None], named: dict[str, None]):
+    async def test(calcify: Calcify):
+        template_id = (await calcify.create(MINIMAL | {'schedule': calendar('FREQ=DAILY')}))['id']
+
+        renamed = await calcify.change(template_id, {'summary': 'Renamed'})
+        cleared = await calcify.change(template_id, {'schedule': {'kind': 'calendar', 'pattern': 'FREQ=DAILY'} | named})
+
+        assert (renamed['schedule']['starts'], cleared['schedule']['starts']) == ('2027-01-05', None)
+
+    run(test)
+
+
 def test_an_interval_in_months_is_patched_in_and_shown_in_the_snapshot(run: Callable[[Test], None]):
     schedule = after_completion('P3M')
 
@@ -443,7 +472,7 @@ def test_an_unknown_id_is_refused(run: Callable[[Test], None], body: dict[str, A
     run(test)
 
 
-def calendar(pattern: str, starts: str = '2027-01-05') -> dict[str, Any]:
+def calendar(pattern: str, starts: str | None = '2027-01-05') -> dict[str, Any]:
     return {'kind': 'calendar', 'pattern': pattern, 'starts': starts}
 
 
@@ -466,6 +495,17 @@ REFUSED_SCHEDULES = [
         id='no points',
     ),
     pytest.param(calendar('FREQ=YEARLY;INTERVAL=500'), NO_REPEAT + "'FREQ=YEARLY;INTERVAL=500'", id='one point'),
+    pytest.param(calendar('DAILY', None), "not NAME=VALUE: 'DAILY'", id='malformed, no first date'),
+    pytest.param(
+        calendar('FREQ=DAILY;INTERVAL=99999999', None),
+        NO_REPEAT + "'FREQ=DAILY;INTERVAL=99999999'",
+        id='one point, no first date',
+    ),
+    pytest.param(
+        calendar('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30', None),
+        NO_REPEAT + "'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30'",
+        id='no points, no first date',
+    ),
     pytest.param(calendar('FREQ=DAILY', '1899-12-31'), BAD_START + '1899-12-31', id='start too early'),
     pytest.param(calendar('FREQ=DAILY', '2200-01-01'), BAD_START + '2200-01-01', id='start too late'),
     pytest.param(after_completion('PT0S'), BAD_INTERVAL, id='zero interval'),

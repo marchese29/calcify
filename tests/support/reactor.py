@@ -46,6 +46,7 @@ async def reacting(context: Context, state: State) -> AsyncGenerator[Callable[[]
             writer=state,
             reader=state,
             definitions=definitions,
+            first_dates=context.templates,
             timezone=TIMEZONE,
             now=now,
             kept_etags=context.kept_etags,

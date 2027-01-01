@@ -19,6 +19,7 @@ from calcify.model.changes import (
     TemplateAdded,
     TemplateChange,
     TemplateDeleted,
+    TemplateStarted,
     TemplateUpdated,
 )
 from calcify.model.tasks import Member, Task, TaskList, TaskRemovedReason, TaskStatus
@@ -275,7 +276,7 @@ def change_event(change: Change) -> Event | None:
 
 def template_change_event(change: TemplateChange) -> Event:
     match change:
-        case TemplateAdded(template) | TemplateUpdated(after=template):
+        case TemplateAdded(template) | TemplateUpdated(after=template) | TemplateStarted(template):
             return TemplateUpsertedEvent(wire_template(template))
         case TemplateDeleted(template):
             return TemplateRemovedEvent(wire_template(template))

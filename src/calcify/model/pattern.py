@@ -30,6 +30,8 @@ _NUMBERS = {
 _START_YEARS = range(1900, 2200)
 # the calendar repeats every 400 years, so moving the start by this changes no point and leaves at most 499 to search
 _YEARS_AHEAD = 19 * 400
+# where a pattern without a first date is tried from: 2000-01-01, moved ahead likewise
+_ANY_DAY = date(2000 + _YEARS_AHEAD, 1, 1)
 
 
 class WeekendRule(StrEnum):
@@ -48,14 +50,37 @@ class WeekendRule(StrEnum):
         return day + timedelta(days=(4 if self is WeekendRule.BEFORE else 7) - weekday)
 
 
-def check_pattern(pattern: str, starts: date):
-    """Raises ``ValueError`` unless ``pattern``, from ``starts``, repeats."""
+def check_pattern(pattern: str, starts: date | None):
+    """Raises ``ValueError`` unless ``pattern``, from ``starts``, repeats.
+
+    Without ``starts``, it is tried from a day it allows, its ``INTERVAL`` aside.
+    """
     _check_text(pattern)
-    if starts.year not in _START_YEARS:
+    if starts is None:
+        moved = first_allowed(pattern, _ANY_DAY)
+    elif starts.year not in _START_YEARS:
         raise ValueError(f'the start is not in the years 1900 to 2199: {starts}')
-    moved = date(starts.year + _YEARS_AHEAD, starts.month, starts.day)
-    if len(list(islice(_points(pattern, moved), 2))) < 2:
+    else:
+        moved = date(starts.year + _YEARS_AHEAD, starts.month, starts.day)
+    if moved is None or len(list(islice(_points(_parts(pattern), moved), 2))) < 2:
         raise ValueError(f'the pattern does not repeat: {pattern!r}')
+
+
+def first_allowed(pattern: str, day: date, *, weekend: WeekendRule = WeekendRule.KEEP) -> date | None:
+    """The first day from ``day`` on that ``pattern`` allows, its ``INTERVAL`` aside, and that ``weekend`` does not
+    move to before ``day``. It is given as it is, not moved.
+
+    ``None`` if there is none up to the end of the year 9999.
+    """
+    parts = _parts(pattern)
+    _ = parts.pop('INTERVAL', None)
+    while weekend.moved(day) < day:
+        day += timedelta(days=1)
+    try:
+        return next(_points(parts, day), None)
+    except ValueError:
+        # as in `first_point`
+        return None
 
 
 def first_point(pattern: str, starts: date, day: date, *, weekend: WeekendRule, inclusive: bool) -> date | None:
@@ -65,7 +90,7 @@ def first_point(pattern: str, starts: date, day: date, *, weekend: WeekendRule, 
 
     ``None`` if there is none up to the end of the year 9999.
     """
-    days = map(weekend.moved, _points(pattern, starts))
+    days = map(weekend.moved, _points(_parts(pattern), starts))
     try:
         return next((moved for moved in days if moved > day or (inclusive and moved == day)), None)
     except ValueError:
@@ -73,9 +98,8 @@ def first_point(pattern: str, starts: date, day: date, *, weekend: WeekendRule, 
         return None
 
 
-def _points(pattern: str, starts: date) -> Iterator[date]:
-    """The points of ``pattern`` from ``starts``. A 29th to 31st that a month lacks falls back to its last day."""
-    parts = _parts(pattern)
+def _points(parts: dict[str, str], starts: date) -> Iterator[date]:
+    """The points of a pattern from ``starts``. A 29th to 31st that a month lacks falls back to its last day."""
     # BYSETPOS picks by position among the days there are, so such a pattern is used as written
     if 'BYSETPOS' in parts:
         return _library_points(parts, starts)

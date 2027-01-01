@@ -1,23 +1,24 @@
 """What the tests of the reactor share: fakes of what it is given, and a world to run it in."""
 
 import asyncio
-from collections.abc import AsyncGenerator, Sequence
+from collections.abc import AsyncGenerator, Callable, Sequence
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
 from itertools import count
 from zoneinfo import ZoneInfo
 
 import pytest
 
 from calcify.api.template_catalog import MAX_PENDING_TEMPLATE_CHANGES
-from calcify.model.changes import TemplateChange, TemplateUpdated
+from calcify.model.changes import TemplateChange, TemplateStarted, TemplateUpdated
 from calcify.model.kept_etags import KeptETags
 from calcify.model.ports import StoreError, Subscription, TemplateSubscription
 from calcify.model.tasks import ListId, Member, Task, TaskStatus, TaskUid, TemplateId
 from calcify.model.templates import (
     Action,
     ActionDue,
+    CalendarSchedule,
     CreateAction,
     DueRule,
     InstanceChanges,
@@ -76,10 +77,17 @@ def template(template_id: TemplateId, *actions: str) -> Template:
 
 
 class FakeDefinitions:
-    def __init__(self):
+    """The templates and members the reactor reads, and ``FirstDates`` over the templates."""
+
+    def __init__(self, feed: FakeTemplates):
         self.templates: dict[TemplateId, Template] = {}
         self.unreadable: set[TemplateId] = set()
         self.household: tuple[Member, ...] = ()
+        self.started: list[Template] = []
+        """Each template given its first date, as it then was."""
+        self.before_first_date: Callable[[], None] | None = None
+        """Run once, before the next first date is saved."""
+        self._feed = feed
         self.add(template(BARRIER, BARRIER))
 
     def add(self, added: Template):
@@ -92,6 +100,19 @@ class FakeDefinitions:
 
     async def members(self) -> tuple[Member, ...]:
         return self.household
+
+    async def set_first_date(self, template: Template, starts: date) -> Template | None:
+        if (edit := self.before_first_date) is not None:
+            self.before_first_date = None
+            edit()
+        held = self.templates.get(template.id)
+        if held is None or not isinstance(held.schedule, CalendarSchedule) or held.schedule != template.schedule:
+            return held
+        dated = replace(held, schedule=replace(held.schedule, starts=starts))
+        self.add(dated)
+        self.started.append(dated)
+        self._feed.tell(TemplateStarted(dated))
+        return dated
 
 
 class FakeTemplates:
@@ -215,8 +236,8 @@ class World:
     def __init__(self, store: WatchedStore, state: State, checkpoint: datetime | None):
         self.store = store
         self.state = state
-        self.definitions = FakeDefinitions()
         self.templates = FakeTemplates()
+        self.definitions = FakeDefinitions(self.templates)
         self.checkpoint = FakeCheckpoint(checkpoint)
         self.actions = FakeActions()
         self.kept_etags = KeptETags()
@@ -431,6 +452,7 @@ def task_actions(world: World, timezone: ZoneInfo = TIMEZONE) -> TaskActions:
         writer=world.state,
         reader=world.state,
         definitions=world.definitions,
+        first_dates=world.definitions,
         timezone=timezone,
         now=lambda: world.now,
         kept_etags=world.kept_etags,

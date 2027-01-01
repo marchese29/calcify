@@ -14,7 +14,7 @@ from fastapi.testclient import TestClient
 from calcify.api import Context
 from calcify.app import app
 from calcify.db import Identity
-from calcify.model.changes import TaskAdded, TemplateAdded
+from calcify.model.changes import TaskAdded, TemplateAdded, TemplateStarted
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import StoreError, UnwritableTask
 from calcify.model.tasks import Alarm, DueDate, Task
@@ -32,6 +32,7 @@ from calcify.model.templates import (
     SameDay,
     Schedule,
     Template,
+    WeekendRule,
 )
 from calcify.state import State
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending
@@ -435,6 +436,80 @@ def test_a_write_that_fails(run: Callable[[Test], None], failure: Exception, sta
         calcify.store.write_failure = failure
 
         await calcify.refused(BINS, {}, status)
+
+    run(test)
+
+
+FOURTH_SATURDAY = CalendarSchedule('FREQ=WEEKLY;INTERVAL=4;BYDAY=SA', None, weekend=WeekendRule.AFTER)
+UNDATED = replace(BINS, schedule=FOURTH_SATURDAY, due_rule=SameDay())
+# TODAY is a Friday: the next Saturday is the first date, and the weekend rule moves it to the Monday
+DATED = replace(UNDATED, schedule=replace(FOURTH_SATURDAY, starts=date(2027, 1, 16)))
+
+
+@pytest.mark.parametrize(
+    ('body', 'due'),
+    [({}, date(2027, 1, 18)), ({'due': '2027-01-20'}, date(2027, 1, 20))],
+    ids=['by the schedule', 'due date from the body'],
+)
+def test_a_start_sets_the_first_date(run: Callable[[Test], None], body: dict[str, Any], due: date):
+    async def test(calcify: Calcify):
+        calcify.context.database.add_template(UNDATED)
+        async with calcify.state.subscribe() as tasks, calcify.context.templates.subscribe() as templates:
+            stored = await calcify.start(UNDATED, body)
+
+            assert stored.due == due
+            assert await pending(tasks) == [TaskAdded(stored)]
+            assert await anext(templates.changes) == TemplateStarted(DATED)
+        assert calcify.context.database.template(UNDATED.id) == DATED
+
+    run(test)
+
+
+def test_a_later_start_keeps_the_first_date(run: Callable[[Test], None], clock: Clock):
+    async def test(calcify: Calcify):
+        _ = await calcify.start(UNDATED)
+        clock.now = datetime(2027, 1, 22, 12, tzinfo=TIMEZONE).timestamp()
+
+        assert (await calcify.start(UNDATED)).due == date(2027, 2, 15)
+        assert calcify.context.database.template(UNDATED.id) == DATED
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    ('body', 'failure', 'status'),
+    [
+        pytest.param({'assignee': 'nobody'}, None, 422, id='unknown assignee'),
+        pytest.param({'list_id': 'nowhere'}, None, 422, id='unknown list'),
+        pytest.param({}, StoreError('down'), 502, id='the store fails'),
+    ],
+)
+def test_a_start_that_fails_sets_no_first_date(
+    run: Callable[[Test], None], body: dict[str, Any], failure: Exception | None, status: int
+):
+    async def test(calcify: Calcify):
+        calcify.store.write_failure = failure
+        async with calcify.context.templates.subscribe() as templates:
+            await calcify.refused(UNDATED, body, status)
+
+            marker = a_template('marker')
+            await calcify.context.templates.add(marker)
+            assert await anext(templates.changes) == TemplateAdded(marker)
+        assert calcify.context.database.template(UNDATED.id) == UNDATED
+
+    run(test)
+
+
+def test_doing_a_chore_once_sets_no_first_date(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        once = await calcify.start(UNDATED, {'one_time': True})
+
+        assert once.due == TODAY
+        assert calcify.context.database.template(UNDATED.id) == UNDATED
+
+        _ = await calcify.start(UNDATED)
+
+        assert calcify.context.database.template(UNDATED.id) == DATED
 
     run(test)
 

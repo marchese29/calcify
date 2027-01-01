@@ -79,7 +79,7 @@ class _Stored(BaseModel):
 class _CalendarSchedule(_Stored):
     kind: Literal['calendar']
     pattern: str
-    starts: date
+    starts: date | None
     time: TimeOfDay | None
     weekend: WeekendRule
 

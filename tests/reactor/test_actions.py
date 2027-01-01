@@ -8,7 +8,7 @@ from datetime import UTC, date, datetime, time, timedelta
 import pytest
 
 from calcify.model.duration import CalendarDuration
-from calcify.model.ports import Conflict, StoreError, UnwritableTask
+from calcify.model.ports import Conflict, NotFound, StoreError, UnwritableTask
 from calcify.model.schedules import postponed
 from calcify.model.tasks import Alarm, DueDate, Member, Task, TaskStatus, TemplateId
 from calcify.model.templates import (
@@ -30,6 +30,7 @@ from calcify.model.templates import (
     ScheduleDue,
     Template,
     UpdateAction,
+    WeekendRule,
 )
 from calcify.reactor import Completion
 from tests.reactor.helpers import (
@@ -112,6 +113,107 @@ def test_the_new_instance_takes_the_fields_of_the_created_template(created: Temp
             template_id=created,
             prev_uid='bin',
         )
+
+    asyncio.run(run())
+
+
+FOURTH_SATURDAY = CalendarSchedule('FREQ=WEEKLY;INTERVAL=4;BYDAY=SA', None, weekend=WeekendRule.AFTER)
+# `NOON` is on Wednesday 2026-12-30: the next Saturday is the first date, and the weekend rule moves it to the Monday
+FIRST_DATE = date(2027, 1, 2)
+
+
+def undated(template_id: TemplateId) -> Template:
+    return made_from(template_id, schedule=FOURTH_SATURDAY, due_rule=SameDay())
+
+
+def dated(template_id: TemplateId) -> Template:
+    return replace(undated(template_id), schedule=replace(FOURTH_SATURDAY, starts=FIRST_DATE))
+
+
+@pytest.mark.parametrize('created', ['bins', 'other'], ids=['its own template', 'another template'])
+@pytest.mark.parametrize(
+    ('due', 'expected'),
+    [(ScheduleDue(), date(2027, 1, 4)), (OffsetDue(ONE_DAY), date(2026, 12, 31))],
+    ids=['by the schedule', 'at an offset'],
+)
+def test_a_create_sets_the_first_date(created: TemplateId, due: ActionDue, expected: date):
+    async def run():
+        world, _ = await real_world(undated(created))
+
+        await run_action(world, create(created, due=due), Completion(completed_bin(), NOON))
+
+        (task,) = world.state.tasks()
+        assert task.due == expected
+        assert world.definitions.started == [dated(created)]
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('restarted', [False, True], ids=['a retry', 'after a restart'])
+def test_a_create_tried_again_on_a_later_day_counts_from_the_date_saved(restarted: bool):
+    async def run():
+        bins = replace(undated('bins'), on_completed=(create('bins'),))
+        world, store = await real_world(bins)
+        async with started(world):
+            _ = await world.add('bin', 'bins')
+            store.refusals = {'bins': StoreError('down')}
+            _ = await world.complete('bin')
+            await world.settle()
+            assert follow_ups(world) == {}
+            [saved] = world.definitions.started
+            store.refusals = {}
+            world.now = A_DAY_LATER
+            if not restarted:
+                await world.sync()
+        if restarted:
+            world.actions = RealActions(world)
+            async with started(world):
+                await world.settle()
+
+        assert follow_ups(world)['bins'].due == date(2027, 1, 4)
+        assert world.definitions.started == [saved]
+
+    asyncio.run(run())
+
+
+def test_a_schedule_edited_before_the_date_is_saved_gives_both_dates():
+    async def run():
+        world, _ = await real_world(undated('bins'))
+        fridays = replace(undated('bins'), schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=FR', None))
+        world.definitions.before_first_date = lambda: world.definitions.add(fridays)
+
+        await run_action(world, create('bins'), Completion(completed_bin(), NOON))
+
+        (task,) = world.state.tasks()
+        assert task.due == date(2027, 1, 1)
+        assert world.definitions.templates['bins'].schedule == replace(fridays.schedule, starts=date(2027, 1, 1))
+
+    asyncio.run(run())
+
+
+def test_a_template_deleted_before_the_date_is_saved_writes_nothing():
+    async def run():
+        world, _ = await real_world(undated('bins'))
+        world.definitions.before_first_date = lambda: world.definitions.templates.clear()
+
+        with pytest.raises(NotFound):
+            await run_action(world, create('bins'), Completion(completed_bin(), NOON))
+
+        assert world.state.tasks() == ()
+
+    asyncio.run(run())
+
+
+def test_two_creates_of_one_completion_set_one_first_date():
+    async def run():
+        world, _ = await real_world(undated('bins'))
+        completion = Completion(completed_bin(), NOON)
+
+        for position in (0, 1):
+            await run_action(world, create('bins'), completion, position)
+
+        assert [task.due for task in world.state.tasks()] == [date(2027, 1, 4)] * 2
+        assert world.definitions.started == [dated('bins')]
 
     asyncio.run(run())
 

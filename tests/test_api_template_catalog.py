@@ -3,14 +3,16 @@
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import replace
+from datetime import date, time
+from typing import Any
 
 import pytest
 
 from calcify.api import Context, TemplateCatalog
 from calcify.db import NoSuchTemplate
-from calcify.model.changes import TemplateAdded, TemplateChange, TemplateDeleted, TemplateUpdated
-from calcify.model.ports import TemplateFeed
-from calcify.model.templates import Template
+from calcify.model.changes import TemplateAdded, TemplateChange, TemplateDeleted, TemplateStarted, TemplateUpdated
+from calcify.model.ports import FirstDates, TemplateFeed
+from calcify.model.templates import CalendarSchedule, Template, WeekendRule
 from tests.support.api import SETTLE_SECONDS, a_template, hold
 from tests.support.event_stream import until
 
@@ -142,6 +144,99 @@ def test_an_unknown_template_can_be_neither_changed_nor_removed(attached: Contex
     asyncio.run(test())
 
     assert attached.database.templates() == (BINS, MARKER)
+
+
+def weekly(starts: date | None, pattern: str = 'FREQ=WEEKLY', **fields: Any) -> Template:
+    return replace(BINS, schedule=CalendarSchedule(pattern, starts, **fields))
+
+
+UNDATED = weekly(None)
+FIRST = date(2035, 1, 6)
+SECOND = date(2035, 1, 13)
+
+
+def test_a_first_date_is_stored_and_told_to_every_subscriber_once(attached: Context):
+    attached.database.add_template(UNDATED)
+
+    async def test():
+        catalog = TemplateCatalog(attached.database)
+        first_dates: FirstDates = catalog
+        async with catalog.subscribe() as one, catalog.subscribe() as other:
+            assert await first_dates.set_first_date(UNDATED, FIRST) == weekly(FIRST)
+
+            # the marker is added once, and both are told of it
+            await catalog.add(MARKER)
+            for subscription in (one, other):
+                told = [await anext(subscription.changes), await anext(subscription.changes)]
+                assert told == [TemplateStarted(weekly(FIRST)), TemplateAdded(MARKER)]
+
+    asyncio.run(test())
+
+    assert attached.database.template(BINS.id) == weekly(FIRST)
+
+
+@pytest.mark.parametrize(
+    'held',
+    [
+        pytest.param(weekly(SECOND), id='dated already'),
+        pytest.param(weekly(None, 'FREQ=DAILY'), id='another pattern'),
+        pytest.param(weekly(None, weekend=WeekendRule.AFTER), id='another weekend rule'),
+        pytest.param(weekly(None, time=time(9)), id='another time'),
+        pytest.param(None, id='deleted'),
+    ],
+)
+def test_a_template_that_has_changed_gets_no_first_date(attached: Context, held: Template | None):
+    if held is not None:
+        attached.database.add_template(held)
+
+    async def test():
+        catalog = TemplateCatalog(attached.database)
+        async with catalog.subscribe() as subscription:
+            assert await catalog.set_first_date(UNDATED, FIRST) == held
+
+            assert await told_before_the_marker(catalog, subscription.changes) == []
+
+    asyncio.run(test())
+
+    assert attached.database.template(BINS.id) == held
+
+
+def test_of_two_first_dates_at_once_one_is_stored(attached: Context, monkeypatch: pytest.MonkeyPatch):
+    attached.database.add_template(UNDATED)
+
+    async def test():
+        catalog = TemplateCatalog(attached.database)
+        reached, release = hold(monkeypatch, attached.database, 'template')
+        first = asyncio.create_task(catalog.set_first_date(UNDATED, FIRST))
+        await until(reached.is_set)
+        second = asyncio.create_task(catalog.set_first_date(UNDATED, SECOND))
+        _ = await asyncio.wait((second,), timeout=SETTLE_SECONDS)
+        release.set()
+
+        assert await asyncio.gather(first, second) == [weekly(FIRST), weekly(FIRST)]
+
+    asyncio.run(test())
+
+
+def test_a_first_date_the_database_fails_is_not_told(attached: Context, monkeypatch: pytest.MonkeyPatch):
+    attached.database.add_template(UNDATED)
+
+    def fail(_template: Template) -> None:
+        raise OSError('the disk is gone')
+
+    async def test():
+        catalog = TemplateCatalog(attached.database)
+        async with catalog.subscribe() as subscription:
+            with monkeypatch.context() as broken:
+                broken.setattr(attached.database, 'replace_template', fail)
+                with pytest.raises(OSError):
+                    _ = await catalog.set_first_date(UNDATED, FIRST)
+
+            assert await told_before_the_marker(catalog, subscription.changes) == []
+
+    asyncio.run(test())
+
+    assert attached.database.template(BINS.id) == UNDATED
 
 
 def test_a_subscriber_too_far_behind_has_its_changes_ended(attached: Context):

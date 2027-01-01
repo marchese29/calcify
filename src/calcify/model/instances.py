@@ -136,6 +136,23 @@ def skip_uid(skipped: TaskUid) -> TaskUid:
     return str(uuid5(_SKIP_NAMESPACE, skipped))
 
 
+def action_after_skip(instance: Task, template: Template) -> CreateAction | None:
+    """The action that makes the next instance when ``instance``, one of ``template``, is skipped.
+
+    ``None`` if ``instance`` is one-time or the template does not create itself.
+    """
+    if instance.one_time:
+        return None
+    return next(
+        (
+            action
+            for action in template.on_completed
+            if isinstance(action, CreateAction) and action.template_id == template.id
+        ),
+        None,
+    )
+
+
 def next_after_skip(
     instance: Task,
     template: Template,
@@ -147,19 +164,10 @@ def next_after_skip(
 ) -> Task | None:
     """The instance that follows ``instance``, one of ``template``, when it is skipped at ``skipped``.
 
-    ``None`` if ``instance`` is one-time or the template does not create itself. Raises ``UnwritableTask`` if the due
-    date is past the last year.
+    ``None`` if ``action_after_skip`` gives none. Raises ``UnwritableTask`` if the due date is past the last year, or
+    as ``next_occurrence`` does.
     """
-    if instance.one_time:
-        return None
-    action = next(
-        (
-            action
-            for action in template.on_completed
-            if isinstance(action, CreateAction) and action.template_id == template.id
-        ),
-        None,
-    )
+    action = action_after_skip(instance, template)
     if action is None:
         return None
     uid = skip_uid(instance.uid)

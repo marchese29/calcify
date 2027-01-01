@@ -594,6 +594,54 @@ def test_an_update_changes_only_the_fields_it_sets(changes: InstanceChanges, exp
     asyncio.run(run())
 
 
+@pytest.mark.parametrize('how', ['by calcify', 'by another client', 'first seen completed', 'while stopped'])
+def test_completing_a_one_time_instance_runs_no_action(how: str):
+    async def run():
+        actions = (create('bins'), create('other'), UpdateAction('third', RENAME))
+        world, store = await real_world(made_from('other'), made_from('third'), made_from('bins', *actions))
+        third = await world.add('third', 'third')
+        ordinary = await world.add('ordinary', 'bins')
+        once = Task(CHORES.id, 'once', '', 'once', template_id='bins', one_time=True)
+        done = replace(once, status=TaskStatus.COMPLETED, completed=NOON)
+        if how in ('by calcify', 'by another client'):
+            once = await world.state.create(once)
+        elif how == 'while stopped':
+            _ = await world.state.create(done)
+
+        async with started(world):
+            if how == 'by calcify':
+                _ = await world.complete('once')
+            elif how == 'by another client':
+                _ = store.put(replace(once, status=TaskStatus.COMPLETED, completed=NOON))
+                await world.state.sync()
+            elif how == 'first seen completed':
+                _ = store.put(done)
+                await world.state.sync()
+            await world.settle()
+
+            assert follow_ups(world, 'once') == {}
+            assert (world.held('third'), world.held('ordinary')) == (third, ordinary)
+
+            await complete_bin(world)
+
+            assert follow_ups(world).keys() == {'bins', 'other'}
+            assert world.held('third').summary == 'New'
+
+    asyncio.run(run())
+
+
+def test_an_update_reaches_an_open_one_time_instance():
+    async def run():
+        world, _ = await real_world(made_from('bins'))
+        _ = await world.add('once', 'bins', one_time=True)
+
+        await update_bins(world, RENAME)
+
+        assert (world.held('once').summary, world.held('once').one_time) == ('New', True)
+
+    asyncio.run(run())
+
+
 def test_an_update_reaches_every_open_instance_of_its_template():
     async def run():
         world, _ = await real_world(made_from('other'), made_from('bins', UpdateAction('bins', RENAME)))

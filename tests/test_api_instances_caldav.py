@@ -57,11 +57,13 @@ def _due_at_a_time(before_due: str) -> Template:
     return replace(a_template(), schedule=schedule, alarm=Alarm(CalendarDuration.parse(before_due)))
 
 
-async def _start(context: Context, account: CalDavAccount, template: Template) -> httpx2.Response:
+async def _start(
+    context: Context, account: CalDavAccount, template: Template, *, one_time: bool = False
+) -> httpx2.Response:
     context.database.add_template(template)
     async with asyncio.timeout(LIMIT), open_store(account_config(account), TIMEZONE) as store:
         async with serving_tasks(context, store) as (calcify, _):
-            return await calcify.post(f'/api/templates/{template.id}/instances', json={})
+            return await calcify.post(f'/api/templates/{template.id}/instances', json={'one_time': one_time})
 
 
 def test_a_started_template_is_stored_on_the_server(
@@ -77,6 +79,16 @@ def test_a_started_template_is_stored_on_the_server(
     assert any(line.startswith('DUE') for line in lines)
     assert 'BEGIN:VALARM' in lines
     assert not any(line.startswith('X-CALCIFY-PREV') for line in lines)
+
+
+def test_an_instance_made_to_do_once_is_marked_on_the_server(
+    attached: Context, caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    response = asyncio.run(_start(attached, caldav_server, a_template(), one_time=True))
+
+    assert response.status_code == 201, response.text
+    url = objects_by_uid(client, chores)[response.json()['uid']]
+    assert 'X-CALCIFY-ONE-TIME:yes' in object_lines(client, url)
 
 
 def test_a_chore_takes_turns_however_its_instances_are_made(

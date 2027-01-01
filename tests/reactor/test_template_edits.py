@@ -128,6 +128,18 @@ def test_an_edit_of_one_copied_field_writes_all_of_them(after: Template):
     asyncio.run(run())
 
 
+def test_an_edit_reaches_an_open_one_time_instance():
+    async def run():
+        world, _ = await bins_world()
+        _ = await add_instance(world, one_time=True)
+
+        await edit(world, BINS, RENAMED)
+
+        assert (world.held('one').summary, world.held('one').one_time) == ('New', True)
+
+    asyncio.run(run())
+
+
 def test_every_open_instance_of_the_template_is_written_once():
     async def run():
         world, store = await bins_world()

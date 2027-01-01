@@ -563,7 +563,6 @@ def test_task_states(setup: _Setup):
     asyncio.run(_task_states(setup))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='chores do not own their turns and history yet')
 def test_chore_turns_and_history(setup: _Setup):
     asyncio.run(_chore_turns_and_history(setup))
 

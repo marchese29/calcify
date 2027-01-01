@@ -242,6 +242,12 @@ def test_a_template_that_does_not_create_itself_has_no_next_instance(actions: tu
     assert next_after_skip(skipped_bin(), template, MEMBERS, (), skipped=WEDNESDAY, timezone=LA) is None
 
 
+def test_a_one_time_instance_has_no_next_instance():
+    once = replace(skipped_bin(), one_time=True)
+
+    assert next_after_skip(once, repeating(), MEMBERS, (once,), skipped=WEDNESDAY, timezone=LA) is None
+
+
 def test_the_first_create_of_the_template_itself_is_used():
     template = repeating(
         TUESDAYS,

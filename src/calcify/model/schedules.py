@@ -52,6 +52,15 @@ def first_due(schedule: Schedule, *, today: date, timezone: ZoneInfo) -> DueDate
             return None
 
 
+def one_time_due(schedule: Schedule, *, today: date, timezone: ZoneInfo) -> DueDate | None:
+    """The due date of a one-time instance made ``today``: that day, whatever the pattern of a calendar."""
+    match schedule:
+        case CalendarSchedule() | AfterCompletionSchedule():
+            return _at(today, schedule.time, timezone)
+        case NoSchedule():
+            return None
+
+
 def offset_due(offset: CalendarDuration, *, completed: datetime, timezone: ZoneInfo) -> DueDate:
     """``offset`` after ``completed``: a day if it is whole days, else a time.
 

@@ -12,8 +12,9 @@ import httpx2
 import pytest
 
 from calcify.db import Database
+from calcify.model.templates import CreateAction, ScheduleDue
 from tests.support.account import put_task
-from tests.support.api import session_cookie
+from tests.support.api import a_template, session_cookie
 from tests.support.caldav_client import (
     complete_object,
     delete_object,
@@ -208,6 +209,41 @@ def test_a_chore_completed_while_stopped_is_followed_up_once(
         eventually(lambda: checkpoint(settings) != saved)
 
         _ = the_follow_ups(dav, chores)
+
+
+def test_doing_a_stopped_chore_once_leaves_it_stopped(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    chores = add_chores(settings, dav)
+    delete_object(dav, chores.first)
+    again = CreateAction('plants', ScheduleDue(), None)
+    with closing(Database(settings.database)) as database:
+        database.add_template(replace(a_template('plants'), list_id='kitchen', on_completed=(again,)))
+    plants = f'{chores.empty_list}plants.ics'
+    put_task(dav, plants, 'plants', 'X-CALCIFY-TEMPLATE:plants')
+    config = settings.write(tmp_path / 'calcify.toml')
+
+    def followers(calendar: str, uid: str) -> list[list[str]]:
+        return [lines for lines in lines_by_uid(dav, calendar).values() if f'X-CALCIFY-PREV:{uid}' in lines]
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        token = sign_in(settings)
+        url = f'{settings.public_url}/api/templates/start/instances'
+        headers = session_cookie(token)
+        response = httpx2.post(url, json={'one_time': True}, headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+        assert response.status_code == 201
+        once = response.json()['uid']
+
+        complete_object(dav, objects_by_uid(dav, chores.start_list)[once])
+        # Calcify has seen it, so the next completion is handled after this one.
+        eventually(lambda: once not in snapshot_uids(settings, token))
+        complete_object(dav, plants)
+        eventually(lambda: bool(followers(chores.empty_list, 'plants')))
+
+        assert set(lines_by_uid(dav, chores.start_list)) == {once}
+        assert followers(chores.empty_list, once) == []
 
 
 def add_instance_that_takes_edits(settings: Settings, dav: httpx2.Client, chores: Chores) -> str:

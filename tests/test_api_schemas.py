@@ -125,7 +125,6 @@ def test_a_postpone_body_of_the_wrong_shape_is_rejected(signed_in: TestClient, b
         ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home', 'change_open_instances': True}),
         ('PATCH', '/api/templates/bins', {'due_rule': {'kind': 'same_day'}}),
         ('PATCH', '/api/templates/bins', {'change_open_instances': True}),
-        ('POST', '/api/templates/bins/instances', {'one_time': True}),
     ],
 )
 def test_a_field_that_does_nothing_yet_is_refused(

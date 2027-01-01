@@ -593,9 +593,25 @@ def test_un_completing_does_not_undo_an_update():
     asyncio.run(run())
 
 
-async def kept_instance(world: World) -> Task:
-    """An open instance of ``other`` after ``bin``, whose ETag is kept though no completion made it."""
-    made = await world.add('kept', 'other', prev_uid='bin')
+def test_un_completing_a_one_time_instance_deletes_nothing():
+    async def run():
+        async with chores() as (world, store):
+            _ = await world.add('once', 'bins', one_time=True)
+            await complete(world, 'once')
+            # what an un-completing of an ordinary instance would delete
+            follower = await kept_instance(world, 'once')
+
+            await reopen(world, 'once')
+
+            assert world.held('kept') == follower
+            assert store.deletes == []
+
+    asyncio.run(run())
+
+
+async def kept_instance(world: World, prev_uid: TaskUid = 'bin') -> Task:
+    """An open instance of ``other`` after ``prev_uid``, whose ETag is kept though no completion made it."""
+    made = await world.add('kept', 'other', prev_uid=prev_uid)
     world.kept_etags.keep(made)
     return made
 

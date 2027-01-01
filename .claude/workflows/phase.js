@@ -517,11 +517,21 @@ Do not wait for checks. Return the PR number.`,
   );
 };
 
+// GitHub runs no checks on a PR that conflicts with its base. In a stack that happens
+// when the story below took a rework or a merge of the default branch after this one
+// branched, most often in the decisions file that every story of an epic adds lines to.
+const level = (worktree, branch, pr) =>
+  `First make sure the checks can run: GitHub runs none on a PR that conflicts with its base.
+- gh pr view ${pr} --json baseRefName,mergeable (ask again after a few seconds while mergeable is UNKNOWN). If the base is not ${defaultBranch} and that branch's own PR has merged, gh pr edit ${pr} --base ${defaultBranch}, take ${defaultBranch} as the base and ask again.
+- If mergeable is CONFLICTING: in ${worktree}, git fetch origin and git merge --no-edit origin/<the base>. Resolve a conflict only where that changes no behavior: where both sides only added lines (a decisions file, imports, tests side by side), keep both sides' lines. Commit the merge in the repo config's commit format and git push origin ${branch}. Never rebase or amend: the branch is pushed. If a conflict needs a choice about behavior, git merge --abort and report error, with the files and the two sides in failures.
+- Otherwise change nothing.
+Then: `;
+
 // Take a pushed PR to green. Returns { ok, pr }.
 const greenStory = async (s, built, pr) => {
   const { started } = built;
   let ci = await ops(
-    `Wait for the checks on PR ${pr} (story ${s.id}): gh pr checks ${pr} --watch. Report green, or red with the failing checks and the key log lines (gh run view --log-failed).`,
+    `${level(started.worktree, started.branch, pr)}Wait for the checks on PR ${pr} (story ${s.id}): gh pr checks ${pr} --watch. Report green, or red with the failing checks and the key log lines (gh run view --log-failed).`,
     `CI ${s.id}`,
     CI,
   );

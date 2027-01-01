@@ -218,8 +218,14 @@ ${failures}`,
       { label: lbl, phase: "Ship", model: CI_FIX_MODEL, agentType: "dans-loop-implementer" },
     );
 
+  // GitHub runs no checks on a PR that conflicts with its base, which happens here when
+  // another run merged into the default branch after this story branched.
   let ci = await ops(
-    `Wait for the checks on PR ${pr} (story ${s.id}): gh pr checks ${pr} --watch. Report green, or red with the failing checks and the key log lines (gh run view --log-failed).`,
+    `First make sure the checks can run: GitHub runs none on a PR that conflicts with its base.
+- gh pr view ${pr} --json mergeable (ask again after a few seconds while it is UNKNOWN).
+- If it is CONFLICTING: in ${wt}, git fetch origin and git merge --no-edit origin/${defaultBranch}. Resolve a conflict only where that changes no behavior: where both sides only added lines (a decisions file, imports, tests side by side), keep both sides' lines. Commit the merge in the repo config's commit format and git push origin ${started.branch}. Never rebase or amend: the branch is pushed. If a conflict needs a choice about behavior, git merge --abort and report error, with the files and the two sides in failures.
+- Otherwise change nothing.
+Then: Wait for the checks on PR ${pr} (story ${s.id}): gh pr checks ${pr} --watch. Report green, or red with the failing checks and the key log lines (gh run view --log-failed).`,
     `CI ${s.id}`,
     CI,
   );

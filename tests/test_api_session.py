@@ -1,4 +1,4 @@
-"""The session check on every route, ``GET /me``, logout and the session cookie."""
+"""The session check on every route, ``GET /api/me``, logout and the session cookie."""
 
 import os
 import re
@@ -8,6 +8,7 @@ from pathlib import Path
 
 import pytest
 from fastapi import Response
+from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 
 from calcify.api import Context
@@ -17,6 +18,28 @@ from tests.support.api import operations, session_cookie, sign_in
 
 OPEN = {('GET', '/'), ('GET', '/auth/login'), ('GET', '/auth/oidc/callback')}
 """The only operations that need no session."""
+
+API_ROUTES = [
+    ('GET', '/events'),
+    ('POST', '/lists/x/tasks'),
+    ('PATCH', '/lists/x/tasks/x'),
+    ('DELETE', '/lists/x/tasks/x'),
+    ('POST', '/lists/x/tasks/x/complete'),
+    ('POST', '/lists/x/tasks/x/reopen'),
+    ('POST', '/lists/x/tasks/x/postpone'),
+    ('POST', '/lists/x/tasks/x/skip'),
+    ('GET', '/lists/x/tasks/x/history'),
+    ('POST', '/templates'),
+    ('PATCH', '/templates/x'),
+    ('DELETE', '/templates/x'),
+    ('POST', '/templates/x/instances'),
+    ('GET', '/me'),
+    ('GET', '/status'),
+    ('GET', '/members'),
+    ('PATCH', '/members/x'),
+    ('DELETE', '/members/x'),
+]
+"""The routes of design doc 7.1 to 7.3 that exist, without their ``/api`` prefix."""
 
 OPERATIONS = sorted(operations())
 PROTECTED = [operation for operation in OPERATIONS if operation not in OPEN]
@@ -38,15 +61,37 @@ def test_a_token_without_a_live_session_is_refused(method: str, route: str, dead
     assert _status(method, route, session_cookie(dead_token)) == 401
 
 
+def test_every_route_of_the_app_but_the_root_is_under_api_or_auth():
+    paths = [str(route.path) for route in iter_route_contexts(app.routes)]
+
+    assert [path for path in paths if not path.startswith(('/api/', '/auth/'))] == ['/']
+
+
+@pytest.mark.parametrize(('method', 'path'), API_ROUTES)
+def test_an_api_route_is_at_its_api_path_only(method: str, path: str):
+    assert _status(method, f'/api{path}', {}) == 401
+    assert _status(method, path, {}) == 404
+
+
+@pytest.mark.parametrize('path', ['/openapi.json', '/docs', '/docs/oauth2-redirect', '/redoc'])
+def test_fastapi_serves_no_page_of_its_own_outside_api(path: str):
+    assert TestClient(app).get(path).status_code == 404
+
+
+@pytest.mark.parametrize('path', ['/api/openapi.json', '/api/docs'])
+def test_the_schema_and_its_page_need_no_session(path: str):
+    assert TestClient(app).get(path).status_code == 200
+
+
 @pytest.mark.parametrize('headers', [{}, session_cookie('made-up')], ids=['no-cookie', 'made-up'])
 def test_the_session_is_checked_before_the_body(attached: Context, headers: dict[str, str]):
-    response = TestClient(app).post('/lists/home/tasks', json={}, headers=headers)
+    response = TestClient(app).post('/api/lists/home/tasks', json={}, headers=headers)
 
     assert response.status_code == 401
 
 
 def test_me_is_the_signed_in_member(signed_in: TestClient):
-    response = signed_in.get('/me')
+    response = signed_in.get('/api/me')
 
     assert response.status_code == 200
     assert response.json() == {'id': 'dan', 'name': 'Dan'}
@@ -58,8 +103,8 @@ def test_logout_ends_only_its_own_session(attached: Context):
 
     assert client.post('/auth/logout', headers=session_cookie(token)).status_code == 204
 
-    assert client.get('/me', headers=session_cookie(token)).status_code == 401
-    assert client.get('/me', headers=session_cookie(other)).status_code == 200
+    assert client.get('/api/me', headers=session_cookie(token)).status_code == 401
+    assert client.get('/api/me', headers=session_cookie(other)).status_code == 200
 
 
 def _attributes(set_cookie: str) -> tuple[str, set[str]]:

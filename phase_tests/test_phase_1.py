@@ -180,13 +180,13 @@ def _seed(dav: httpx2.Client) -> Seeded:
 async def _phase_1(dav: httpx2.Client, public_url: str, identity_provider: IdentityProvider, seeded: Seeded):
     async with httpx2.AsyncClient(base_url=public_url, trust_env=False, timeout=10) as client:
         # 1. Nothing without a session.
-        assert (await request(client, 'GET', '/me')).status_code == 401
+        assert (await request(client, 'GET', '/api/me')).status_code == 401
         async with open_events(client) as response:
             assert response.status_code == 401
 
         # 2. Sign in.
         session = await sign_in(client, public_url, identity_provider)
-        answer = await request(client, 'GET', '/me')
+        answer = await request(client, 'GET', '/api/me')
         assert answer.status_code == 200, answer.text
         member = parse_json(answer.text)
         match member:
@@ -244,7 +244,7 @@ async def _phase_1(dav: httpx2.Client, public_url: str, identity_provider: Ident
 
         # 6. Sign out.
         assert (await request(client, 'POST', '/auth/logout')).status_code == 204
-        assert (await request(client, 'GET', '/me', headers={'Cookie': session})).status_code == 401
+        assert (await request(client, 'GET', '/api/me', headers={'Cookie': session})).status_code == 401
 
 
 def test_phase_1(caldav_server: CalDavAccount, identity_provider: IdentityProvider, tmp_path: Path):

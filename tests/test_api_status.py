@@ -1,4 +1,4 @@
-"""``GET /status``, over a local copy of an in-memory store."""
+"""``GET /api/status``, over a local copy of an in-memory store."""
 
 import asyncio
 from dataclasses import dataclass, replace
@@ -30,7 +30,7 @@ class Push:
 def test_before_the_first_pass_and_without_push(attached: Context):
     async def run():
         async with serving_tasks(attached, WatchedStore()) as (client, _):
-            response = await client.get('/status')
+            response = await client.get('/api/status')
 
         assert response.status_code == 200
         assert response.json() == {'syncs': 0, 'last_sync': None, 'push': None}
@@ -45,7 +45,7 @@ def test_the_last_pass_is_told_with_its_cause(attached: Context, cause: SyncCaus
             await state.sync(SyncCause.POLL)
             await state.sync(cause)
 
-            status = (await client.get('/status')).json()
+            status = (await client.get('/api/status')).json()
 
         assert status['syncs'] == 2
         assert status['last_sync'] == {'began': '2027-01-06T08:00:00Z', 'complete': True, 'cause': cause.value}
@@ -61,7 +61,7 @@ def test_a_pass_that_failed_is_counted_and_not_complete(attached: Context, error
             store.failures[CHORES.id] = error
             _ = await asyncio.gather(state.sync(SyncCause.POLL), return_exceptions=True)
 
-            status = (await client.get('/status')).json()
+            status = (await client.get('/api/status')).json()
 
         assert status['syncs'] == 1
         assert status['last_sync'] == {'began': '2027-01-06T08:00:00Z', 'complete': False, 'cause': 'poll'}
@@ -73,7 +73,7 @@ def test_a_pass_that_failed_is_counted_and_not_complete(attached: Context, error
 def test_the_push_stream_is_told_where_push_is_set_up(attached: Context, push: Push):
     async def run():
         async with serving_tasks(replace(attached, push=push), WatchedStore()) as (client, _):
-            status = (await client.get('/status')).json()
+            status = (await client.get('/api/status')).json()
 
         assert status['push'] == {'connected': push.connected, 'healthy': push.healthy}
 

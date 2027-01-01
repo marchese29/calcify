@@ -85,7 +85,7 @@ def test_a_sign_in_ends_in_a_session(provided: Context, identity_provider: Ident
     session = _set_cookie(response, 'calcify_session')
     assert session is not None
     assert {'httponly', 'samesite=strict', 'path=/', 'secure', 'max-age=7776000'} == _attributes(session)
-    me = client.get('/me').json()
+    me = client.get('/api/me').json()
     assert me['name'] == DANA.name
     assert re.fullmatch('[a-z0-9-]+', me['id'])
 
@@ -142,7 +142,7 @@ def test_each_user_is_one_member(provided: Context, identity_provider: IdentityP
     for person in (DANA, DANA, SAM):
         client = _browser(provided)
         assert _sign_in(client, identity_provider, person).status_code == 302
-        ids.append(client.get('/me').json()['id'])
+        ids.append(client.get('/api/me').json()['id'])
 
     assert ids == [DANA.preferred_username, DANA.preferred_username, SAM.preferred_username]
     assert len(provided.database.members()) == 2

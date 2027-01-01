@@ -177,7 +177,15 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                     _ = await asyncio.wait(background)
 
 
-app = FastAPI(title='calcify', lifespan=_lifespan)
+# Everything outside /api and /auth belongs to the front end (design doc 7).
+app = FastAPI(
+    title='calcify',
+    lifespan=_lifespan,
+    openapi_url='/api/openapi.json',
+    docs_url='/api/docs',
+    redoc_url=None,
+    swagger_ui_oauth2_redirect_url=None,
+)
 app.include_router(api_router)
 
 

@@ -85,7 +85,7 @@ class Member(Schema):
 
 
 class MemberPatch(Schema):
-    """Body of ``PATCH /members/{id}``."""
+    """Body of ``PATCH /api/members/{id}``."""
 
     name: Annotated[str, Field(min_length=1)]
 
@@ -128,7 +128,7 @@ class Task(Schema):
 
 
 class TaskCreate(Schema):
-    """Body of ``POST /lists/{list}/tasks``: a one-off task."""
+    """Body of ``POST /api/lists/{list}/tasks``: a one-off task."""
 
     summary: Summary
     description: str | None = None
@@ -141,7 +141,7 @@ class TaskCreate(Schema):
 
 
 class TaskPatch(Schema):
-    """Body of ``PATCH /lists/{list}/tasks/{uid}``. Only the fields present are changed.
+    """Body of ``PATCH /api/lists/{list}/tasks/{uid}``. Only the fields present are changed.
 
     ``null`` clears a field. ``summary`` can't be ``null``, empty or only whitespace.
     """
@@ -158,13 +158,13 @@ class TaskPatch(Schema):
 
 
 class PostponeRequest(Schema):
-    """Body of ``POST /lists/{list}/tasks/{uid}/postpone`` (design doc 6.4)."""
+    """Body of ``POST /api/lists/{list}/tasks/{uid}/postpone`` (design doc 6.4)."""
 
     due: DueDate
 
 
 class InstanceCreate(Schema):
-    """Body of ``POST /templates/{id}/instances``. Anything left out comes from the template."""
+    """Body of ``POST /api/templates/{id}/instances``. Anything left out comes from the template."""
 
     list_id: ListId | None = None
     due: DueDate | None = None
@@ -332,7 +332,7 @@ class TemplateSettings(Schema):
 
 
 class TemplateCreate(Schema):
-    """Body of ``POST /templates``."""
+    """Body of ``POST /api/templates``."""
 
     summary: TemplateSummary
     description: TemplateText | None = None
@@ -348,7 +348,7 @@ class TemplateCreate(Schema):
 
 
 class TemplatePatch(Schema):
-    """Body of ``PATCH /templates/{id}``. Only the fields present are changed.
+    """Body of ``PATCH /api/templates/{id}``. Only the fields present are changed.
 
     ``null`` clears ``description`` and ``alarm``, makes ``priority`` 0 and ``categories`` empty, and is refused for
     the other fields.
@@ -370,7 +370,7 @@ class Template(TemplateCreate):
     id: TemplateId
 
 
-# --- Status (GET /status) ----------------------------------------------------------------------------------------
+# --- Status (GET /api/status) ------------------------------------------------------------------------------------
 
 
 class LastSync(Schema):
@@ -400,7 +400,7 @@ class SyncStatus(Schema):
     """``None`` where push is not set up."""
 
 
-# --- Event stream (GET /events) ----------------------------------------------------------------------------------
+# --- Event stream (GET /api/events) ------------------------------------------------------------------------------
 
 
 class Snapshot(Schema):

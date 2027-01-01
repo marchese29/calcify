@@ -14,7 +14,10 @@ from calcify.api.sign_in_cookie import SIGN_IN_COOKIE, PendingSignIn, clear_sign
 from calcify.api.wire import wire_member
 from calcify.db import Identity
 
-router = APIRouter(tags=['auth'])
+api_router = APIRouter(tags=['auth'])
+"""The routes under ``/api``, which need a session."""
+logout_router = APIRouter(tags=['auth'])
+"""Logout needs a session, but stays under ``/auth`` and not ``/api``."""
 sign_in_router = APIRouter(tags=['auth'])
 """The routes that start and finish a sign-in, so they can't require a session."""
 
@@ -62,7 +65,7 @@ async def login(context: AttachedContext) -> RedirectResponse:
     return response
 
 
-@router.post('/auth/logout', status_code=status.HTTP_204_NO_CONTENT)
+@logout_router.post('/auth/logout', status_code=status.HTTP_204_NO_CONTENT)
 def logout(token: SessionToken, context: AttachedContext, response: Response) -> None:
     """End the session and clear its cookie."""
     context.database.end_session(token)
@@ -99,7 +102,7 @@ async def oidc_callback(
     return response
 
 
-@router.get('/me')
+@api_router.get('/me')
 async def me(member: SignedInMember) -> Member:
     """The signed-in member."""
     return wire_member(member)

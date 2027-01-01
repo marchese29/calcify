@@ -25,7 +25,7 @@ def test_a_chain_across_lists_is_returned_in_order(attached: Context, caldav_ser
     async def run():
         async with asyncio.timeout(LIMIT), open_store(account_config(caldav_server), TIMEZONE) as store:
             async with serving_tasks(attached, store) as (calcify, _):
-                response = await calcify.get('/lists/chores/tasks/now/history')
+                response = await calcify.get('/api/lists/chores/tasks/now/history')
 
                 assert response.status_code == 200
                 listed = [(each['list_id'], each['uid'], each['status'], each['etag']) for each in response.json()]

@@ -136,10 +136,10 @@ async def _phase_3(
                     },
                 )
                 assert [action.template_id for action in start.on_completed] == [start.id, empty.id], start
-                _ = await call(a, 'POST', '/templates', 422, {'summary': ' ', 'list_id': 'home'})
+                _ = await call(a, 'POST', '/api/templates', 422, {'summary': ' ', 'list_id': 'home'})
                 nothing: dict[str, object] = {'kind': 'create', 'template_id': 'no-such-template'}
                 refused: dict[str, object] = {'summary': 'Refused', 'list_id': 'home', 'on_completed': [nothing]}
-                _ = await call(a, 'POST', '/templates', 422, refused)
+                _ = await call(a, 'POST', '/api/templates', 422, refused)
 
                 # 3. Start it.
                 s1, event = await start_instance(b, streams, 'step 3', start.id)
@@ -193,7 +193,7 @@ async def _phase_3(
 
                 # 6. Un-complete.
                 notes: dict[str, object] = {'description': 'Top rack first'}
-                answer = await call(b, 'PATCH', f'/lists/kitchen/tasks/{e1.uid}', 200, notes, e1.etag)
+                answer = await call(b, 'PATCH', f'/api/lists/kitchen/tasks/{e1.uid}', 200, notes, e1.etag)
                 _, edited_tag = written(answer, 'kitchen')
                 _ = await next_upserted(
                     streams,
@@ -285,13 +285,13 @@ async def _phase_3(
                 # 10. Template edits.
                 rename: dict[str, object] = {'summary': 'Put the bins out'}
                 _, renamed_bins = await save_template(
-                    a, streams, 'step 10: Bins out', 'PATCH', f'/templates/{bins.id}', 200, rename
+                    a, streams, 'step 10: Bins out', 'PATCH', f'/api/templates/{bins.id}', 200, rename
                 )
                 changes: dict[str, object] = {
                     'summary': 'Water the plants',
                     'schedule': {'kind': 'after_completion', 'interval': 'P7D'},
                 }
-                answer = await call(a, 'PATCH', f'/templates/{water.id}', 200, changes)
+                answer = await call(a, 'PATCH', f'/api/templates/{water.id}', 200, changes)
                 deadline = deadline_in(EVENT_WITHIN_SECONDS)
                 # No order is promised between template events and task events.
                 on_a = [await next_event_by(a_events, 'step 10: Water plants on A', deadline) for _ in range(2)]
@@ -309,7 +309,7 @@ async def _phase_3(
                 assert 'SUMMARY:Bins out' in lines, lines
 
                 # 11. Delete a template.
-                _ = await call(a, 'DELETE', f'/templates/{bins.id}', 204)
+                _ = await call(a, 'DELETE', f'/api/templates/{bins.id}', 204)
                 event = await on_both(streams, 'step 11: template.removed')
                 assert event == Event('template.removed', renamed_bins), event
                 _ = await complete_task(a, streams, 'step 11', bins2.uid)
@@ -361,7 +361,7 @@ async def _phase_3(
 
             # 15. Reopen through the API.
             s3_tag = etag(dav, task_url(dav, lists, 'home', s3))
-            answer = await call(a, 'POST', f'/lists/home/tasks/{s3}/reopen', 200, if_match=s3_tag)
+            answer = await call(a, 'POST', f'/api/lists/home/tasks/{s3}/reopen', 200, if_match=s3_tag)
             deadline = deadline_in(EVENT_WITHIN_SECONDS)
             _ = written(answer, 'home')
             _ = await _read_until(

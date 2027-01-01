@@ -87,7 +87,7 @@ def test_completing_through_the_api_does_not_wait_for_a_poll(
     with calcify_process(port, str(config), tmp_path / 'log') as process:
         assert serves(port, process)
         eventually(lambda: checkpoint(settings) is not None)
-        url = f'{settings.public_url}/lists/chores/tasks/first/complete'
+        url = f'{settings.public_url}/api/lists/chores/tasks/first/complete'
         response = httpx2.post(url, headers=session_cookie(sign_in(settings)), trust_env=False, timeout=LIMIT_SECONDS)
 
         assert response.status_code == 200
@@ -105,7 +105,7 @@ def test_reopening_through_the_api_removes_only_the_untouched_follow_up(
         assert serves(port, process)
         eventually(lambda: checkpoint(settings) is not None)
         token = sign_in(settings)
-        url = f'{settings.public_url}/lists/chores/tasks/first'
+        url = f'{settings.public_url}/api/lists/chores/tasks/first'
         headers = session_cookie(token)
         completed = httpx2.post(f'{url}/complete', headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
         assert completed.status_code == 200
@@ -152,7 +152,7 @@ def test_a_deleted_or_cancelled_instance_stops_its_chore(
         before = held()
 
         [etag] = [task['etag'] for task in snapshot(settings, token)['tasks'] if task['uid'] == start]
-        url = f'{settings.public_url}/lists/chores/tasks/{start}'
+        url = f'{settings.public_url}/api/lists/chores/tasks/{start}'
         response = httpx2.delete(url, headers=headers | {'If-Match': etag}, trust_env=False, timeout=LIMIT_SECONDS)
         assert response.status_code == 204
         rewrite_todo(dav, objects_by_uid(dav, chores.empty_list)[empty], {'STATUS': 'CANCELLED'})
@@ -168,7 +168,7 @@ def test_a_deleted_or_cancelled_instance_stops_its_chore(
         assert {template['id'] for template in stopped['templates']} == {'start', 'empty'}
         assert stopped['tasks'] == []
 
-        url = f'{settings.public_url}/templates/start/instances'
+        url = f'{settings.public_url}/api/templates/start/instances'
         response = httpx2.post(url, json={}, headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
 
         assert response.status_code == 201
@@ -230,7 +230,7 @@ EMPTY_EDIT: dict[str, object] = {
 
 
 def patch_template(settings: Settings, token: str, template_id: str, body: dict[str, object]):
-    url = f'{settings.public_url}/templates/{template_id}'
+    url = f'{settings.public_url}/api/templates/{template_id}'
     headers = session_cookie(token)
     response = httpx2.patch(url, json=body, headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
     assert response.status_code == 200

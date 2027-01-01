@@ -21,7 +21,7 @@ from tests.support.clock import Clock
 LIMIT = 60
 """Seconds for a whole test. Generous, so that a slow server can't fail it."""
 
-SKIP = '/lists/chores/tasks/bin/skip'
+SKIP = '/api/lists/chores/tasks/bin/skip'
 ALARM = ('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Due', 'TRIGGER;RELATED=END:-PT5M', 'END:VALARM')
 
 

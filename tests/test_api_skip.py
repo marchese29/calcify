@@ -47,7 +47,7 @@ T = Task(CHORES.id, 't', '', 'Bins this week', due=date(2027, 1, 19), template_i
 
 
 def url(list_id: ListId = CHORES.id, uid: str = T.uid) -> str:
-    return f'/lists/{list_id}/tasks/{uid}/skip'
+    return f'/api/lists/{list_id}/tasks/{uid}/skip'
 
 
 class SkipStore(WatchedStore):

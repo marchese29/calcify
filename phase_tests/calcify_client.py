@@ -77,10 +77,10 @@ async def sign_in(
 
 @asynccontextmanager
 async def open_events(client: httpx2.AsyncClient) -> AsyncGenerator[httpx2.Response]:
-    """`GET /events`, left open until the block ends."""
+    """`GET /api/events`, left open until the block ends."""
     # The stream is quiet between events, so each wait for one has its own deadline instead of a read timeout.
-    stream = client.build_request('GET', '/events', timeout=httpx2.Timeout(REQUEST_TIMEOUT_SECONDS, read=None))
-    with _blaming_calcify('answer GET /events'):
+    stream = client.build_request('GET', '/api/events', timeout=httpx2.Timeout(REQUEST_TIMEOUT_SECONDS, read=None))
+    with _blaming_calcify('answer GET /api/events'):
         async with asyncio.timeout(REQUEST_TIMEOUT_SECONDS):
             response = await client.send(stream, stream=True)
     try:
@@ -255,7 +255,7 @@ def written(answer: httpx2.Response, list_id: str) -> tuple[str, str]:
 
 async def _me(client: httpx2.AsyncClient) -> tuple[str, str]:
     """The signed-in member's id and name."""
-    answer = await call(client, 'GET', '/me', 200)
+    answer = await call(client, 'GET', '/api/me', 200)
     match parse_json(answer.text):
         case {'id': str(member_id), 'name': str(name), **others} if not others:
             return member_id, name
@@ -355,7 +355,7 @@ async def save_template(
 
 
 async def new_template(client: httpx2.AsyncClient, streams: Streams, wait: str, body: dict[str, object]) -> Template:
-    template, _ = await save_template(client, streams, wait, 'POST', '/templates', 201, body)
+    template, _ = await save_template(client, streams, wait, 'POST', '/api/templates', 201, body)
     return template
 
 
@@ -368,7 +368,7 @@ async def start_instance(
 ) -> tuple[str, Event]:
     """Start a template whose list is `home`, and give the new instance's UID and its event."""
     body: dict[str, object] = {} if assignee is None else {'assignee': assignee}
-    answer = await call(client, 'POST', f'/templates/{template_id}/instances', 201, body)
+    answer = await call(client, 'POST', f'/api/templates/{template_id}/instances', 201, body)
     uid, tag = written(answer, 'home')
     event = await on_both(streams, f'{wait}: task.upserted for the started instance')
     assert_upserted(event, uid=uid, etag=tag, list_id='home', template_id=template_id, assignee=assignee, prev_uid=None)
@@ -377,7 +377,7 @@ async def start_instance(
 
 async def complete_task(client: httpx2.AsyncClient, streams: Streams, wait: str, uid: str) -> float:
     """Complete a task in `home` through the API, and give the time by which what follows must arrive."""
-    answer = await call(client, 'POST', f'/lists/home/tasks/{uid}/complete', 200)
+    answer = await call(client, 'POST', f'/api/lists/home/tasks/{uid}/complete', 200)
     deadline = deadline_in(EVENT_WITHIN_SECONDS)
     _ = written(answer, 'home')
     event = await on_both_by(streams, f'{wait}: task.removed', deadline)

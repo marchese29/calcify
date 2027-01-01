@@ -107,7 +107,7 @@ async def _phase_2(
                 # 3. Create.
                 due = '2027-01-05T17:00:00-08:00'
                 new: dict[str, object] = {'summary': 'Buy milk', 'due': due, 'assignee': b_id}
-                answer = await call(a, 'POST', '/lists/home/tasks', 201, new)
+                answer = await call(a, 'POST', '/api/lists/home/tasks', 201, new)
                 milk_uid, milk_tag = written(answer, 'home')
                 event = await on_both(streams, 'step 3: task.upserted')
                 assert_upserted(event, uid=milk_uid, etag=milk_tag, summary='Buy milk', assignee=b_id)
@@ -117,7 +117,7 @@ async def _phase_2(
 
                 # 4. Edit, keeping what calcify does not model.
                 edit: dict[str, object] = {'summary': 'Water all the plants'}
-                answer = await call(b, 'PATCH', f'/lists/home/tasks/{SEEDED_UID}', 200, edit, seeded_tag)
+                answer = await call(b, 'PATCH', f'/api/lists/home/tasks/{SEEDED_UID}', 200, edit, seeded_tag)
                 uid, edited_tag = written(answer, 'home')
                 assert uid == SEEDED_UID, answer.text
                 assert edited_tag != seeded_tag, answer.text
@@ -127,11 +127,11 @@ async def _phase_2(
                 assert {'SUMMARY:Water all the plants', *UNMODELED} <= set(lines), lines
 
                 # 5. Assign and claim.
-                answer = await call(a, 'POST', '/lists/home/tasks', 201, {'summary': 'Take out the bins'})
+                answer = await call(a, 'POST', '/api/lists/home/tasks', 201, {'summary': 'Take out the bins'})
                 bins_uid, bins_tag = written(answer, 'home')
                 event = await on_both(streams, 'step 5: task.upserted for the new task')
                 assert_upserted(event, uid=bins_uid, etag=bins_tag, assignee=None)
-                bins = f'/lists/home/tasks/{bins_uid}'
+                bins = f'/api/lists/home/tasks/{bins_uid}'
                 answer = await call(b, 'PATCH', bins, 200, {'assignee': b_id}, bins_tag)
                 _, claimed_tag = written(answer, 'home')
                 _ = await call(a, 'PATCH', bins, 412, {'assignee': a_id}, bins_tag)
@@ -146,7 +146,7 @@ async def _phase_2(
                 put_object(dav, milk_url, rewritten)
                 direct_tag = etag(dav, milk_url)
                 direct_lines = object_lines(dav, milk_url)
-                _ = await call(a, 'PATCH', f'/lists/home/tasks/{milk_uid}', 412, {'summary': 'Stale'}, milk_tag)
+                _ = await call(a, 'PATCH', f'/api/lists/home/tasks/{milk_uid}', 412, {'summary': 'Stale'}, milk_tag)
                 event = await on_both(streams, "step 6: task.upserted for the other client's write")
                 assert_upserted(event, uid=milk_uid, etag=direct_tag, summary='Buy oat milk')
                 assert object_lines(dav, milk_url) == direct_lines
@@ -177,7 +177,7 @@ async def _phase_2(
                 _ = await call(a, 'POST', f'{bins}/reopen', 412, if_match=completed_tag)
 
                 # 9. Delete.
-                milk = f'/lists/home/tasks/{milk_uid}'
+                milk = f'/api/lists/home/tasks/{milk_uid}'
                 _ = await call(a, 'DELETE', milk, 412, if_match=milk_tag)
                 _ = await call(a, 'DELETE', milk, 204, if_match=direct_tag)
                 event = await on_both(streams, 'step 9: task.removed')
@@ -187,29 +187,29 @@ async def _phase_2(
                 errands = make_calendar(dav, 'errands', name='Errands')
                 event = await on_both(streams, 'step 10: list.upserted', POLLED_WITHIN_SECONDS)
                 assert event == Event('list.upserted', {'id': 'errands', 'name': 'Errands'}), event
-                answer = await call(a, 'POST', '/lists/errands/tasks', 201, {'summary': 'Post the letter'})
+                answer = await call(a, 'POST', '/api/lists/errands/tasks', 201, {'summary': 'Post the letter'})
                 letter_uid, letter_tag = written(answer, 'errands')
                 event = await on_both(streams, 'step 10: task.upserted')
                 assert_upserted(event, uid=letter_uid, etag=letter_tag, list_id='errands')
 
                 # 11. Members.
-                _ = await call(b, 'GET', '/members', 403)
-                answer = await call(a, 'GET', '/members', 200)
+                _ = await call(b, 'GET', '/api/members', 403)
+                answer = await call(a, 'GET', '/api/members', 200)
                 try:
                     found = JSON_ARRAY.validate_json(answer.text)
                 except ValidationError as error:
                     raise AssertionError(f'not a list of members: {answer.text}') from error
                 assert _in_order(found) == members, found
                 renamed = _member(b_id, 'Samantha')
-                answer = await call(a, 'PATCH', f'/members/{b_id}', 200, {'name': 'Samantha'})
+                answer = await call(a, 'PATCH', f'/api/members/{b_id}', 200, {'name': 'Samantha'})
                 assert parse_json(answer.text) == renamed, answer.text
                 event = await on_both(streams, 'step 11: member.upserted for the rename')
                 assert event == Event('member.upserted', renamed), event
 
-                _ = await call(a, 'DELETE', f'/members/{b_id}', 204)
+                _ = await call(a, 'DELETE', f'/api/members/{b_id}', 204)
                 event = await next_event_by(a_events, 'step 11: member.removed on A', deadline_in(EVENT_WITHIN_SECONDS))
                 assert event == Event('member.removed', renamed), event
-                _ = await call(b, 'GET', '/me', 401)
+                _ = await call(b, 'GET', '/api/me', 401)
                 async with open_events(a) as response:
                     members, _lists, tasks = _snapshot(await next_event(read_events(response)))
                 assert members == [_member(a_id, a_name)], members

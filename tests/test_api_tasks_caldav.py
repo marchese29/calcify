@@ -26,7 +26,7 @@ from tests.support.caldav_client import (
 LIMIT = 60
 """Seconds for a whole test. Generous, so that a slow server can't fail it."""
 
-TASKS = '/lists/chores/tasks'
+TASKS = '/api/lists/chores/tasks'
 
 
 @pytest.fixture

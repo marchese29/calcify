@@ -30,8 +30,8 @@ from tests.support.api import EVERY_FIELD, a_template, every_field_task, serving
 from tests.support.clock import Clock
 from tests.support.task_store import InMemoryTaskStore
 
-TASKS = f'/lists/{CHORES.id}/tasks'
-NOWHERE = '/lists/nowhere/tasks'
+TASKS = f'/api/lists/{CHORES.id}/tasks'
+NOWHERE = '/api/lists/nowhere/tasks'
 FULL = every_field_task(CHORES.id, 'a', '')
 """A task with every field of ``TaskPatch`` set."""
 INVALID = [

@@ -28,6 +28,7 @@ the [phase plan](../../plans/phase-5/README.md) and the
 - The tests that an order of instances without `CREATED` follows `X-CALCIFY-PREV` use UIDs that sort against the links, the older instance having the greater UID: the `prev_uid` cases of `test_a_new_rotation_deals_the_open_instances_oldest_first` in `tests/reactor/test_template_edits.py`, and `test_oldest_first_takes_the_newest_of_those_left_in_turn` in `tests/test_turns.py`. Each fails when the links are ignored (S5 criterion 4). (decided by triage, 2027-01-01)
 - The lost-answer case of `test_a_retried_write_gives_the_same_turn` in `tests/reactor/test_applying_edits.py` compares the server's copy of the instance before and after the retry, ETag included, so a retry that writes the same assignee again fails it (S5 criterion 6). (decided by triage, 2027-01-01)
 - `TaskActions._rewrite` in `src/calcify/reactor/actions.py` reads the members only for a rewrite that reassigns. The comment at `_updated(..., members=())` says that the copied fields leave the assignee. (decided by triage, 2027-01-01)
+- `dealt_assignee` in `src/calcify/model/assignment.py` deals one turn for each UID, not for each list and UID. The local copy can hold one UID in two lists while a move is half seen, and that is one chore: both copies get the same member, and the instance after it gets the next one. Epic plan 2.5 is silent on it. A case in `tests/test_assignment.py` has an open instance in two lists. (decided by triage, 2027-01-01)
 
 ## Review-pass rules
 

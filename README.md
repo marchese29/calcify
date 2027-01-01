@@ -14,7 +14,8 @@ session. Sign-in through OpenID Connect, `GET /api/me`, `POST /auth/logout`, the
 `POST .../reopen` and `POST .../postpone` on a task, `POST /api/templates`, `PATCH` and
 `DELETE /api/templates/{id}`, starting a template with
 `POST /api/templates/{id}/instances`, skipping a task and reading its history, and
-`GET /api/status`, which says how syncing is going, are implemented. At startup
+`GET /api/status`, which says how syncing is going, are implemented. A task can
+be started, blocked and unblocked with `PATCH`. At startup
 calcify loads every task list before it listens, then polls the CalDAV server for
 changes. Completing an instance, in calcify or in another client, runs its
 template's actions. Un-completing it removes the follow-ups nobody has changed,

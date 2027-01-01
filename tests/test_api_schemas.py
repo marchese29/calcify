@@ -24,6 +24,28 @@ def test_a_patch_cannot_clear_the_summary():
         schemas.TaskPatch.model_validate({'summary': None})
 
 
+@pytest.mark.parametrize('state', ['waiting', ''], ids=['unknown', 'empty'])
+def test_a_patch_takes_no_other_state(state: str):
+    with pytest.raises(ValidationError):
+        schemas.TaskPatch.model_validate({'state': state})
+
+
+@pytest.mark.parametrize(
+    'reason',
+    ['', '   ', 'a\nb', 'a\rb', 'a\tb', 'a\x00b', 'a\x7fb', 'a\x85b', 'a\u2028b', 'a\u2029b'],
+    ids=['empty', 'only spaces', 'LF', 'CR', 'tab', 'U+0000', 'U+007F', 'U+0085', 'U+2028', 'U+2029'],
+)
+def test_a_blocked_reason_is_one_line_with_something_in_it(reason: str):
+    with pytest.raises(ValidationError):
+        schemas.TaskPatch.model_validate({'blocked_reason': reason})
+
+
+def test_a_blocked_reason_is_taken_as_sent():
+    body = {'blocked_reason': '  Waiting for José, and the \U0001f527 part  '}
+
+    assert schemas.TaskPatch.model_validate(body).model_dump(exclude_unset=True) == body
+
+
 @pytest.mark.parametrize('schema', [schemas.TaskCreate, schemas.TaskPatch])
 @pytest.mark.parametrize('summary', ['', ' \t\n\u00a0'], ids=['empty', 'only whitespace'])
 def test_a_blank_summary_is_rejected(schema: type[schemas.Schema], summary: str):
@@ -102,7 +124,6 @@ LATER_TEMPLATE_FIELDS = [{'assignee': {'kind': 'nobody'}}, {'due_rule': {'kind':
 @pytest.mark.parametrize(
     ('method', 'path', 'body'),
     [
-        ('PATCH', '/api/lists/home/tasks/abc-123', {'state': 'blocked'}),
         *(
             ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home'} | field)
             for field in LATER_TEMPLATE_FIELDS

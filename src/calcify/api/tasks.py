@@ -16,9 +16,9 @@ from calcify.api.schemas import ETag, ListId, PostponeRequest, TaskCreate, TaskP
 from calcify.api.skip import skip
 from calcify.api.wire import wire_task, wire_write_result
 from calcify.model.assignment import UnknownMember, assign
-from calcify.model.ports import NotFound, WrongStatus
+from calcify.model.ports import NotFound, UnwritableTask, WrongStatus
 from calcify.model.schedules import postponed
-from calcify.model.tasks import Alarm, Member, Task, TaskStatus
+from calcify.model.tasks import Alarm, Member, Task, TaskState, TaskStatus
 
 router = APIRouter(prefix='/lists/{list_id}/tasks', tags=['tasks'])
 finished_router = APIRouter(prefix='/tasks', tags=['tasks'])
@@ -48,10 +48,18 @@ def _new_task(list_id: ListId, body: TaskCreate) -> Task:
 
 
 def _edited(task: Task, patch: TaskPatch, members: Collection[Member]) -> Task:
-    """``task`` with the fields ``patch`` names changed. ``WrongStatus`` for a finished task, whatever it names."""
+    """``task`` with the fields ``patch`` names changed. ``WrongStatus`` for a finished task, whatever it names.
+
+    Leaving blocked removes the reason. ``UnwritableTask`` for a reason on a task that is not left blocked.
+    """
     if not task.is_open:
         raise WrongStatus(f'task {task.uid!r} is not open')
     named = patch.model_fields_set
+    state = patch.state if 'state' in named else task.state
+    kept_reason = task.blocked_reason if state == TaskState.BLOCKED else None
+    reason = patch.blocked_reason if 'blocked_reason' in named else kept_reason
+    if reason is not None and state != TaskState.BLOCKED:
+        raise UnwritableTask('a blocked reason on a task that is not blocked')
     edited = replace(
         task,
         summary=patch.summary if 'summary' in named else task.summary,
@@ -61,6 +69,8 @@ def _edited(task: Task, patch: TaskPatch, members: Collection[Member]) -> Task:
         priority=(patch.priority or 0) if 'priority' in named else task.priority,
         categories=tuple(patch.categories or ()) if 'categories' in named else task.categories,
         alarm=_alarm(patch.alarm) if 'alarm' in named else task.alarm,
+        state=state,
+        blocked_reason=reason,
     )
     # Left out, the assignee is not checked, so an id that names no member survives the edit.
     return assign(edited, patch.assignee, members) if 'assignee' in named else edited
@@ -98,7 +108,7 @@ async def create_task(list_id: ListId, body: TaskCreate, context: AttachedContex
 async def update_task(
     list_id: ListId, uid: TaskUid, body: TaskPatch, if_match: IfMatch, context: AttachedContext
 ) -> WriteResult:
-    """Change fields on an open task, its assignee included. A stale ``If-Match`` returns 412."""
+    """Change fields on an open task, its assignee and state included. A stale ``If-Match`` returns 412."""
     members = context.database.members()
     with answering_refusals(takes_if_match=True):
         task = await context.writer.change(list_id, uid, lambda held: _edited(held, body, members), if_match=if_match)

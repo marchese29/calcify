@@ -11,21 +11,25 @@ Scoped checks, run between changes on the files touched (`<files>` is the change
 - `uv run basedpyright <files>`
 - `uv run pytest <tests>`
 
-End gates, run once before the implementer reports. These match `.github/workflows/lint.yml` and the Radicale job of `test.yml`:
+End gates, run once before the implementer reports on a first implementation:
 
 - `uv sync --locked`
 - `uv run ruff check`
 - `uv run ruff format --check`
 - `uv run basedpyright`
 - `uv run pytest`
+
+A rework, a CI fix or any later pass runs only the scoped checks on what it touched, plus the whole-project `uv run ruff check`, `uv run ruff format --check` and `uv run basedpyright`. It does not run the whole suite again.
+
+Left to CI, and never run locally as a gate:
+
 - `uv run pytest phase_tests`
-
-CI also runs both suites on Stalwart, as the `stalwart` job of `test.yml`. Run them locally as one more end gate when the change touches CalDAV: anything under `src/calcify/store/`, `src/calcify/sources/` or `src/calcify/codec/`, or any test that uses the `caldav_server` fixture (including `phase_tests/`). It needs Docker:
-
 - `uv run pytest --caldav-server=stalwart`
 - `uv run pytest phase_tests --caldav-server=stalwart`
 
-A test must not assume what only Radicale does, such as the account living at `/`. If Docker is not available, say so in the report and do not claim the gate passed.
+CI runs all three on every pull request (`test.yml`, including its `stalwart` job), and they take many minutes each on this machine. Run a single phase test or a single Stalwart test by name only when the change is to that test or you are chasing a failure CI reported in it. Say in the report which suites were left to CI; that is not a skipped gate.
+
+A test must not assume what only Radicale does, such as the account living at `/`.
 
 If a dependency changed, `uv lock` must have run and `uv.lock` must be in the same commit as `pyproject.toml`.
 

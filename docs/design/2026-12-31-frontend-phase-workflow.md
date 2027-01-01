@@ -2,7 +2,8 @@
 
 Date: 2026-12-31
 
-Status: agreed in discussion. Nothing in sections 3 to 5 is built yet.
+Status: agreed in discussion. Sections 3 to 5 are written as a workflow
+script that has not been run yet (section 7, item 2).
 
 ## 1. Purpose
 
@@ -123,6 +124,20 @@ These came out of the gap analysis and are recorded in the design doc.
 
 1. **Where the style file starts.** Either from the look of the boards, or the
    boards are layout only and the look is set separately.
-2. **The workflow itself.** `phase.js` has none of the new items yet: the
-   loop, board and size tags on a story, the backend and frontend routes, the
-   server-support check, the Duo sweep and the look check.
+2. **The workflow itself.** It now exists as
+   `.claude/workflows/frontend-phase.js`, beside `phase.js`, which is
+   unchanged. It has every new item in sections 3 to 5. It has been
+   syntax-checked and walked through with stand-in agents, but never run for
+   real. It cannot run until the foundation lane lands, and its preflight
+   says so. It still depends on:
+   - the Frontend section of `.claude/review-loop.md`: the style file, where
+     the copy of the boards is, how to start the server with seed data and
+     the app, the base URL, and the command and folder of the browser tests.
+     The workflow reads all of these from the config and assumes none;
+   - the style file, the copy of the boards and the browser test harness
+     themselves, on `main`;
+   - CI jobs that build the front end and run the browser tests;
+   - the loop config's decisions-file and settled-records entries, which name
+     `phase-<N>` folders today. The workflow keeps a front-end phase's plans,
+     decisions and report under `frontend-phase-<N>`, so they never meet the
+     server's.

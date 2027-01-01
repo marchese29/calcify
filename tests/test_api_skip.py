@@ -313,6 +313,36 @@ def test_a_task_with_no_next_instance_is_only_cancelled(run: Callable[..., None]
     run(test, task)
 
 
+def test_a_one_time_instance_is_skipped_and_taken_back_with_one_write_each(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        await calcify.only_cancelled()
+
+        cancelled = (await calcify.store.all_held())[T.uid]
+        _ = await calcify.unskipped(cancelled.etag)
+        assert calcify.store.writes == ['update', 'update']
+
+        again = await calcify.skip()
+
+        assert (again.status_code, again.json()['next']) == (200, None)
+        assert calcify.store.writes == ['update', 'update', 'update']
+
+    run(test, replace(T, one_time=True))
+
+
+def test_skipping_a_one_time_instance_leaves_the_open_instance_of_the_chore(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        ordinary = await calcify.state.create(replace(T, uid='ordinary', one_time=False))
+
+        response = await calcify.skip()
+
+        assert (response.status_code, response.json()['next']) == (200, None)
+        held = await calcify.store.all_held()
+        assert held.keys() == {T.uid, 'ordinary'}
+        assert held['ordinary'] == ordinary
+
+    run(test, replace(T, one_time=True))
+
+
 def test_a_template_that_creates_another_one_does_not_on_a_skip(run: Callable[..., None], context: Context):
     async def test(calcify: Calcify):
         await calcify.only_cancelled()

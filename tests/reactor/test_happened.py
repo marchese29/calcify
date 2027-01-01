@@ -47,3 +47,16 @@ def test_other_updates_are_neither(before: Task, after: Task):
 )
 def test_a_task_that_names_no_template_after_the_change_is_neither(before: Task, after: Task):
     assert what_happened(TaskUpdated(before, replace(after, template_id=None))) is None
+
+
+@pytest.mark.parametrize(
+    'before, after',
+    [(OPEN, DONE), (CANCELLED, DONE), (DONE, OPEN)],
+    ids=['open to completed', 'cancelled to completed', 'completed to open'],
+)
+def test_a_task_that_is_one_time_after_the_change_is_neither(before: Task, after: Task):
+    assert what_happened(TaskUpdated(before, replace(after, one_time=True))) is None
+
+
+def test_a_task_that_is_no_longer_one_time_after_the_change_was_completed():
+    assert what_happened(TaskUpdated(replace(OPEN, one_time=True), DONE)) == Completed(DONE, 'bins-out')

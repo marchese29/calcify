@@ -59,6 +59,7 @@ def new_instance(
     due: DueDate | None,
     assignee: MemberId | None,
     prev_uid: TaskUid | None,
+    one_time: bool = False,
 ) -> Task:
     """An open instance of ``template``, not yet written."""
     blank = Task(
@@ -70,6 +71,7 @@ def new_instance(
         template_id=template.id,
         prev_uid=prev_uid,
         assignee=assignee,
+        one_time=one_time,
     )
     return with_copied(blank, copied(template))
 
@@ -130,8 +132,11 @@ def next_after_skip(
 ) -> Task | None:
     """The instance that follows ``instance``, one of ``template``, when it is skipped at ``skipped``.
 
-    ``None`` if the template does not create itself. Raises ``UnwritableTask`` if the due date is past the last year.
+    ``None`` if ``instance`` is one-time or the template does not create itself. Raises ``UnwritableTask`` if the due
+    date is past the last year.
     """
+    if instance.one_time:
+        return None
     action = next(
         (
             action

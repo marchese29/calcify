@@ -174,6 +174,52 @@ def test_a_named_assignee_wins_and_the_next_turn_counts_from_it(run: Callable[[T
     run(test)
 
 
+def test_an_instance_made_to_do_once_is_marked(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        async with calcify.state.subscribe() as subscription:
+            stored = await calcify.start(FULL, {'one_time': True})
+
+            assert (stored.one_time, stored.template_id, stored.summary, stored.prev_uid) == (
+                True,
+                FULL.id,
+                FULL.summary,
+                None,
+            )
+            assert await pending(subscription) == [TaskAdded(stored)]
+
+    run(test)
+
+
+@pytest.mark.parametrize('body', [{}, {'one_time': False}, {'one_time': None}], ids=['absent', 'false', 'null'])
+def test_an_instance_is_ordinary_unless_asked_for_once(run: Callable[[Test], None], body: dict[str, Any]):
+    async def test(calcify: Calcify):
+        assert not (await calcify.start(BINS, body)).one_time
+
+    run(test)
+
+
+def test_an_instance_made_to_do_once_is_due_today(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        stored = await calcify.start(replace(BINS, schedule=TUESDAYS), {'one_time': True})
+
+        assert stored.due == TODAY
+
+    run(test)
+
+
+def test_doing_a_chore_once_does_not_use_up_a_turn(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        template = replace(BINS, assignee=ROTATION)
+        ordinary = Task(CHORES.id, 'ordinary', '', 'Bins', template_id=BINS.id, assignee='sam', created=EARLIER)
+        _ = await calcify.state.create(ordinary)
+        _ = await calcify.state.create(replace(ordinary, uid='once', assignee='dan', one_time=True, created=LATER))
+
+        assert (await calcify.start(template, {'one_time': True})).assignee == 'dan'
+        assert (await calcify.start(template)).assignee == 'dan'
+
+    run(test)
+
+
 def test_deleting_the_newest_instance_gives_its_turn_back(run: Callable[[Test], None]):
     async def test(calcify: Calcify):
         template = replace(BINS, assignee=ROTATION)
@@ -207,6 +253,13 @@ def test_deleting_the_newest_instance_gives_its_turn_back(run: Callable[[Test], 
             date(2027, 1, 2),
             'sam',
             id='all, due in the past',
+        ),
+        pytest.param(
+            {'one_time': True, 'list_id': ERRANDS.id, 'due': '2027-01-02', 'assignee': 'sam'},
+            ERRANDS.id,
+            date(2027, 1, 2),
+            'sam',
+            id='all, to do once',
         ),
     ],
 )

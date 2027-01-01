@@ -8,7 +8,7 @@ import pytest
 from calcify import codec
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import UnwritableTask, WrongStatus
-from calcify.model.schedules import first_due, next_due, offset_due, postponed
+from calcify.model.schedules import first_due, next_due, offset_due, one_time_due, postponed
 from calcify.model.tasks import Alarm, DueDate, Task, TaskStatus
 from calcify.model.templates import (
     AfterCompletionSchedule,
@@ -122,6 +122,27 @@ def test_next_due(
 )
 def test_first_due(schedule: Schedule, today: date, due: str | None):
     assert shown(first_due(schedule, today=today, timezone=LA)) == due
+
+
+@pytest.mark.parametrize(
+    ('schedule', 'today', 'due'),
+    [
+        (TUESDAYS, date(2027, 1, 8), '2027-01-08'),
+        (TUESDAYS, date(2026, 12, 1), '2026-12-01'),
+        # a Friday, with no Tuesday left before the year 10000
+        (TUESDAYS, date(9999, 12, 31), '9999-12-31'),
+        (
+            CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', TUESDAY, time(19, 30)),
+            date(2027, 1, 8),
+            '2027-01-08T19:30:00-08:00',
+        ),
+        (AfterCompletionSchedule(CalendarDuration(days=4)), date(2027, 1, 8), '2027-01-08'),
+        (NoSchedule(), date(2027, 1, 8), None),
+    ],
+    ids=['between two points', 'not started', 'no point left', 'at a time', 'after completion', 'no schedule'],
+)
+def test_a_one_time_instance_is_due_the_day_it_is_made(schedule: Schedule, today: date, due: str | None):
+    assert shown(one_time_due(schedule, today=today, timezone=LA)) == due
 
 
 @pytest.mark.parametrize(

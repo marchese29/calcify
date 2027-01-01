@@ -15,7 +15,7 @@ from calcify.db import NoSuchTemplate
 from calcify.model.assignment import assign, assignee_in_turn
 from calcify.model.instances import new_instance
 from calcify.model.ports import NotFound
-from calcify.model.schedules import first_due
+from calcify.model.schedules import first_due, one_time_due
 
 router = APIRouter(prefix='/templates', tags=['templates'])
 
@@ -56,16 +56,18 @@ async def delete_template(template_id: TemplateId, context: AttachedContext) -> 
 
 @router.post('/{template_id}/instances', status_code=status.HTTP_201_CREATED)
 async def create_instance(template_id: TemplateId, body: InstanceCreate, context: AttachedContext) -> WriteResult:
-    """Create an instance of a template, such as the Start button for a template that isn't running."""
+    """Create an instance of a template: Start for one that isn't running, or "Do one now" with ``one_time``."""
     with answering_refusals(takes_if_match=False):
         template = await run_in_threadpool(context.database.template, template_id)
         if template is None:
             raise NoSuchTemplate(template_id)
         members = await run_in_threadpool(context.database.members)
+        one_time = bool(body.one_time)
         due = body.due
         if due is None:
             today = datetime.fromtimestamp(context.clock(), context.timezone).date()
-            due = first_due(template.schedule, today=today, timezone=context.timezone)
+            schedule_due = one_time_due if one_time else first_due
+            due = schedule_due(template.schedule, today=today, timezone=context.timezone)
         instance = new_instance(
             template,
             uid=str(uuid4()),
@@ -73,6 +75,7 @@ async def create_instance(template_id: TemplateId, body: InstanceCreate, context
             due=due,
             assignee=assignee_in_turn(template, context.reader.tasks(), members, just_finished=None),
             prev_uid=None,
+            one_time=one_time,
         )
         # one that is named wins, whoever's turn it is
         task = instance if body.assignee is None else assign(instance, body.assignee, members)

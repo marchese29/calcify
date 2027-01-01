@@ -196,6 +196,8 @@ class InstanceCreate(Schema):
     list_id: ListId | None = None
     due: DueDate | None = None
     assignee: MemberId | None = None
+    one_time: bool | None = None
+    """Do the chore once: finishing the instance runs no actions. ``null`` is false."""
 
 
 class WriteResult(Schema):

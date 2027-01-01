@@ -152,7 +152,7 @@ def test_the_admin_is_the_one_in_the_config(tmp_path: Path, port: int, settings:
 
     with calcify_process(port, str(config), tmp_path / 'log') as process:
         assert serves(port, process)
-        url = f'{settings.public_url}/members'
+        url = f'{settings.public_url}/api/members'
         response = httpx2.get(url, headers=session_cookie(sign_in(settings)), trust_env=False, timeout=LIMIT_SECONDS)
 
     assert response.status_code == status
@@ -204,7 +204,7 @@ def test_it_stops_with_streams_open(
 
     with calcify_process(port, str(config), tmp_path / 'log') as process:
         assert serves(port, process)
-        url = f'{settings.public_url}/events'
+        url = f'{settings.public_url}/api/events'
         cookie = session_cookie(sign_in(settings))
         with (
             httpx2.stream('GET', url, headers=cookie, trust_env=False, timeout=LIMIT_SECONDS) as one,

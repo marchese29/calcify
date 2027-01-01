@@ -114,7 +114,7 @@ def sign_in(settings: Settings) -> str:
 
 def snapshot(settings: Settings, token: str) -> Any:
     """The data of the first event of a new connection."""
-    url = f'{settings.public_url}/events'
+    url = f'{settings.public_url}/api/events'
     with httpx2.stream('GET', url, headers=session_cookie(token), trust_env=False, timeout=10) as response:
         data = next(line for line in response.iter_lines() if line.startswith('data: '))
     return json.loads(data.removeprefix('data: '))

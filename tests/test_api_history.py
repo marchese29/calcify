@@ -22,7 +22,7 @@ OPEN, COMPLETED, CANCELLED = TaskStatus.NEEDS_ACTION, TaskStatus.COMPLETED, Task
 
 
 def url(uid: TaskUid, list_id: ListId = CHORES.id) -> str:
-    return f'/lists/{list_id}/tasks/{uid}/history'
+    return f'/api/lists/{list_id}/tasks/{uid}/history'
 
 
 def instance(
@@ -212,7 +212,7 @@ def test_the_history_follows_the_copy(attached: Context, store: InMemoryTaskStor
 
     async def main():
         async with serving_tasks(attached, store) as (client, state):
-            completed = await client.post(f'/lists/{CHORES.id}/tasks/t4/complete')
+            completed = await client.post(f'/api/lists/{CHORES.id}/tasks/t4/complete')
             assert completed.status_code == 200
             _ = await state.create(instance('t5', 't4', status=OPEN))
 

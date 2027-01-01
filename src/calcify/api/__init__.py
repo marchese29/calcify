@@ -12,12 +12,16 @@ __all__ = ['Context', 'Membership', 'TemplateCatalog', 'attach', 'router']
 
 # Every route on a router included here needs a session.
 _signed_in = APIRouter(dependencies=[Depends(require_member)])
-_signed_in.include_router(events.router)
-_signed_in.include_router(tasks.router)
-_signed_in.include_router(templates.router)
-_signed_in.include_router(members.router)
-_signed_in.include_router(status.router)
-_signed_in.include_router(auth.router)
+_signed_in.include_router(auth.logout_router)
+
+_api = APIRouter(prefix='/api')
+_api.include_router(events.router)
+_api.include_router(tasks.router)
+_api.include_router(templates.router)
+_api.include_router(members.router)
+_api.include_router(status.router)
+_api.include_router(auth.api_router)
+_signed_in.include_router(_api)
 
 router = APIRouter()
 router.include_router(_signed_in)

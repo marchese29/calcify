@@ -83,7 +83,7 @@ def test_a_value_that_is_no_duration_is_rejected(value: object):
 def test_due_time_without_a_timezone_is_rejected(signed_in: TestClient):
     # Not midnight, which Pydantic would read as a plain date.
     response = signed_in.patch(
-        '/lists/home/tasks/abc-123', json={'due': '2026-12-31T09:00:00'}, headers={'If-Match': '"etag-1"'}
+        '/api/lists/home/tasks/abc-123', json={'due': '2026-12-31T09:00:00'}, headers={'If-Match': '"etag-1"'}
     )
 
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
@@ -91,7 +91,7 @@ def test_due_time_without_a_timezone_is_rejected(signed_in: TestClient):
 
 @pytest.mark.parametrize('body', [{'due': '2027-01-02', 'shift_schedule': False}, {'due': None}, {}])
 def test_a_postpone_body_of_the_wrong_shape_is_rejected(signed_in: TestClient, body: dict[str, object]):
-    response = signed_in.post('/lists/home/tasks/abc-123/postpone', json=body)
+    response = signed_in.post('/api/lists/home/tasks/abc-123/postpone', json=body)
 
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 

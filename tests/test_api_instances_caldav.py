@@ -45,7 +45,7 @@ async def _start(context: Context, account: CalDavAccount, template: Template) -
     context.database.add_template(template)
     async with asyncio.timeout(LIMIT), open_store(account_config(account), TIMEZONE) as store:
         async with serving_tasks(context, store) as (calcify, _):
-            return await calcify.post(f'/templates/{template.id}/instances', json={})
+            return await calcify.post(f'/api/templates/{template.id}/instances', json={})
 
 
 def test_a_started_template_is_stored_on_the_server(

@@ -61,7 +61,7 @@ POLL_INTERVAL_SECONDS = 15
 POLLED_WITHIN_SECONDS = 20  # after a direct write: one poll and the time to sync
 
 SLOW_POLL_INTERVAL_SECONDS = 300  # with push on, as in a household that uses it
-# Only bounds a failure: what proves push is the cause `/status` gives.
+# Only bounds a failure: what proves push is the cause `/api/status` gives.
 FAILS_AFTER_SECONDS = 60
 
 
@@ -74,7 +74,7 @@ class _Past(BaseModel):
 
 
 async def _history(client: httpx2.AsyncClient, list_id: str, uid: str) -> list[_Past]:
-    answer = await call(client, 'GET', f'/lists/{list_id}/tasks/{uid}/history', 200)
+    answer = await call(client, 'GET', f'/api/lists/{list_id}/tasks/{uid}/history', 200)
     body = parse_json(answer.text)
     assert isinstance(body, list), body
     return [parse_as(_Past, task) for task in JSON_ARRAY.validate_python(body)]
@@ -117,7 +117,7 @@ async def _phase_4(
 
                 # 2. Postpone.
                 postpone: dict[str, object] = {'due': '2035-01-10'}
-                answer = await call(b, 'POST', f'/lists/home/tasks/{t1}/postpone', 200, postpone)
+                answer = await call(b, 'POST', f'/api/lists/home/tasks/{t1}/postpone', 200, postpone)
                 deadline = deadline_in(EVENT_WITHIN_SECONDS)
                 uid, tag = written(answer, 'home')
                 assert uid == t1, answer.text
@@ -127,7 +127,7 @@ async def _phase_4(
                 properties = todo_properties(task_lines(dav, lists, 'home', t1))
                 assert properties.get('DUE') == '20350110', properties
                 shift: dict[str, object] = {'due': '2035-01-17', 'shift_schedule': True}
-                _ = await call(b, 'POST', f'/lists/home/tasks/{t1}/postpone', 422, shift)
+                _ = await call(b, 'POST', f'/api/lists/home/tasks/{t1}/postpone', 422, shift)
 
                 # 3. The schedule did not move.
                 deadline = await complete_task(a, streams, 'step 3', t1)
@@ -143,7 +143,7 @@ async def _phase_4(
                 )
 
                 # 4. Skip.
-                answer = await call(a, 'POST', f'/lists/kitchen/tasks/{t2.uid}/skip', 200)
+                answer = await call(a, 'POST', f'/api/lists/kitchen/tasks/{t2.uid}/skip', 200)
                 deadline = deadline_in(EVENT_WITHIN_SECONDS)
                 uid, tag = written(answer, 'kitchen')
                 assert uid == t2.uid and tag != t2.etag, answer.text
@@ -163,19 +163,19 @@ async def _phase_4(
                 properties = todo_properties(task_lines(dav, lists, 'kitchen', t2.uid))
                 assert status_of(properties) == 'CANCELLED', properties
                 assert etag(dav, t2_url) == tag, f'step 4: skip returned {tag}, which is not the ETag of T2'
-                _ = await call(a, 'POST', f'/lists/kitchen/tasks/{t2.uid}/skip', 409)
-                _ = await call(a, 'POST', f'/lists/kitchen/tasks/{t2.uid}/postpone', 409, {'due': '2035-02-06'})
+                _ = await call(a, 'POST', f'/api/lists/kitchen/tasks/{t2.uid}/skip', 409)
+                _ = await call(a, 'POST', f'/api/lists/kitchen/tasks/{t2.uid}/postpone', 409, {'due': '2035-02-06'})
                 named = follow_ups_of(dav, lists, t2.uid)
                 assert list(named) == [('kitchen', t3.uid)], named
 
                 # 5. Skip a one-off.
-                answer = await call(a, 'POST', '/lists/home/tasks', 201, {'summary': 'Buy soap'})
+                answer = await call(a, 'POST', '/api/lists/home/tasks', 201, {'summary': 'Buy soap'})
                 deadline = deadline_in(EVENT_WITHIN_SECONDS)
                 soap, tag = written(answer, 'home')
                 _ = await next_upserted(
                     streams, 'step 5: the one-off task', deadline, uid=soap, etag=tag, template_id=None
                 )
-                answer = await call(a, 'POST', f'/lists/home/tasks/{soap}/skip', 200)
+                answer = await call(a, 'POST', f'/api/lists/home/tasks/{soap}/skip', 200)
                 deadline = deadline_in(EVENT_WITHIN_SECONDS)
                 uid, _ = written(answer, 'home')
                 assert uid == soap, answer.text
@@ -207,7 +207,7 @@ async def _phase_4(
                 ], history
                 earlier = await _history(a, 'home', t1)
                 assert earlier == [], earlier
-                _ = await call(a, 'GET', '/lists/home/tasks/no-such-task/history', 404)
+                _ = await call(a, 'GET', '/api/lists/home/tasks/no-such-task/history', 404)
 
         # 8. Restart.
         with calcify():
@@ -239,7 +239,7 @@ class _Push(BaseModel):
 
 
 class _Status(BaseModel):
-    """What the steps read of `/status`."""
+    """What the steps read of `/api/status`."""
 
     syncs: int
     last_sync: _LastSync | None
@@ -247,12 +247,12 @@ class _Status(BaseModel):
 
 
 async def _status(client: httpx2.AsyncClient) -> _Status:
-    answer = await call(client, 'GET', '/status', 200)
+    answer = await call(client, 'GET', '/api/status', 200)
     return parse_as(_Status, parse_json(answer.text))
 
 
 async def _status_when(client: httpx2.AsyncClient, wait: str, reached: Callable[[_Status], bool]) -> _Status:
-    """Asks for `/status`, again as soon as each answer is in, until one has `reached` what is waited for."""
+    """Asks for `/api/status`, again as soon as each answer is in, until one has `reached` what is waited for."""
     status = None
     try:
         async with asyncio.timeout(FAILS_AFTER_SECONDS):
@@ -261,7 +261,7 @@ async def _status_when(client: httpx2.AsyncClient, wait: str, reached: Callable[
                 if reached(status):
                     return status
     except TimeoutError:
-        raise AssertionError(f'{wait}: /status still gave {status}') from None
+        raise AssertionError(f'{wait}: /api/status still gave {status}') from None
 
 
 @asynccontextmanager
@@ -298,7 +298,7 @@ async def _jmap_push(
                     _ = parse_snapshot(await next_event(events))
                 # The sync for the stream's opening is over, so that it can't be what brings step 1 in.
                 status = await _status_when(a, 'before step 1', lambda status: status.syncs > 0)
-                assert status.push is not None, 'calcify runs with jmap_url, and /status gave no push'
+                assert status.push is not None, 'calcify runs with jmap_url, and /api/status gave no push'
 
                 # 1. A new task by the owner.
                 url = urljoin(home, 'bins.ics')

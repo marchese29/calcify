@@ -6,8 +6,8 @@ import pytest
 
 from calcify.app import app
 
-TASK = '/lists/{list_id}/tasks/{uid}'
-MEMBER = '/members/{member_id}'
+TASK = '/api/lists/{list_id}/tasks/{uid}'
+MEMBER = '/api/members/{member_id}'
 
 
 def _ref(name: str) -> dict[str, str]:
@@ -26,8 +26,8 @@ def _body(content: dict[str, Any]) -> Any:
         ('post', f'{TASK}/reopen', ['if-match'], None, '200', _ref('WriteResult')),
         ('post', f'{TASK}/skip', [], None, '200', _ref('WriteResult')),
         ('get', f'{TASK}/history', [], None, '200', {'type': 'array', 'items': _ref('Task')}),
-        ('get', '/status', [], None, '200', _ref('SyncStatus')),
-        ('get', '/members', [], None, '200', {'type': 'array', 'items': _ref('Member')}),
+        ('get', '/api/status', [], None, '200', _ref('SyncStatus')),
+        ('get', '/api/members', [], None, '200', {'type': 'array', 'items': _ref('Member')}),
         ('patch', MEMBER, [], _ref('MemberPatch'), '200', _ref('Member')),
         ('delete', MEMBER, [], None, '204', None),
     ],

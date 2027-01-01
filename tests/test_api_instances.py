@@ -64,7 +64,7 @@ class Calcify:
     async def post(self, template: Template, body: dict[str, Any]) -> httpx2.Response:
         if self.context.database.template(template.id) is None:
             self.context.database.add_template(template)
-        return await self.client.post(f'/templates/{template.id}/instances', json=body)
+        return await self.client.post(f'/api/templates/{template.id}/instances', json=body)
 
     async def start(self, template: Template, body: dict[str, Any] | None = None) -> Task:
         """Starts the template, and gives the task as stored, which the answer must name."""
@@ -244,7 +244,7 @@ def test_a_template_that_is_not_there_is_not_found(run: Callable[[Test], None], 
             calcify.context.database.add_template(BINS)
             await calcify.context.templates.remove(BINS.id)
 
-        response = await calcify.client.post(f'/templates/{BINS.id}/instances', json=body)
+        response = await calcify.client.post(f'/api/templates/{BINS.id}/instances', json=body)
 
         assert response.status_code == 404
         assert await calcify.held() == ()
@@ -255,7 +255,7 @@ def test_a_template_that_is_not_there_is_not_found(run: Callable[[Test], None], 
 @pytest.mark.parametrize('body', [{'colour': 'red'}, {'due': '2027-01-02T09:30:00'}])
 def test_a_wrong_shape_is_refused_before_the_template_is_looked_for(run: Callable[[Test], None], body: dict[str, Any]):
     async def test(calcify: Calcify):
-        response = await calcify.client.post('/templates/nothing/instances', json=body)
+        response = await calcify.client.post('/api/templates/nothing/instances', json=body)
 
         assert response.status_code == 422
 
@@ -302,7 +302,7 @@ BODIES = [pytest.param({}, id='valid'), pytest.param({'colour': 'red'}, id='wron
 
 @pytest.mark.parametrize('body', BODIES)
 def test_starting_needs_a_session(attached: Context, body: dict[str, Any]):
-    response = TestClient(app).post(f'/templates/{BINS.id}/instances', json=body)
+    response = TestClient(app).post(f'/api/templates/{BINS.id}/instances', json=body)
 
     assert response.status_code == 401
 
@@ -311,4 +311,4 @@ def test_starting_needs_a_session(attached: Context, body: dict[str, Any]):
 def test_starting_needs_a_live_session(attached: Context, dead_token: str, body: dict[str, Any]):
     client = TestClient(app, headers=session_cookie(dead_token))
 
-    assert client.post(f'/templates/{BINS.id}/instances', json=body).status_code == 401
+    assert client.post(f'/api/templates/{BINS.id}/instances', json=body).status_code == 401

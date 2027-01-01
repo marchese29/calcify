@@ -1,4 +1,4 @@
-"""``GET /events``, served by uvicorn with a local copy of an in-memory store behind it."""
+"""``GET /api/events``, served by uvicorn with a local copy of an in-memory store behind it."""
 
 import asyncio
 from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
@@ -83,7 +83,7 @@ class Calcify:
         self, token: str | None = None, headers: dict[str, str] | None = None
     ) -> AsyncGenerator[EventStream]:
         cookie = session_cookie(token or self.token)
-        async with self.client.stream('GET', '/events', headers=cookie | (headers or {})) as response:
+        async with self.client.stream('GET', '/api/events', headers=cookie | (headers or {})) as response:
             yield EventStream(response)
 
 
@@ -120,7 +120,7 @@ def uids(snapshot: Any) -> set[str]:
 
 def test_without_a_cookie_nothing_is_subscribed(run: Callable[..., None]):
     async def test(calcify: Calcify):
-        response = await calcify.client.get('/events')
+        response = await calcify.client.get('/api/events')
 
         assert response.status_code == 401
         assert calcify.feed.taken == 0
@@ -130,7 +130,7 @@ def test_without_a_cookie_nothing_is_subscribed(run: Callable[..., None]):
 
 def test_a_dead_session_subscribes_to_nothing(run: Callable[..., None], dead_token: str):
     async def test(calcify: Calcify):
-        response = await calcify.client.get('/events', headers=session_cookie(dead_token))
+        response = await calcify.client.get('/api/events', headers=session_cookie(dead_token))
 
         assert response.status_code == 401
         assert calcify.feed.taken == 0
@@ -608,7 +608,7 @@ def test_a_join_while_the_snapshot_is_read_is_not_missed(
         use_provider(calcify, identity_provider)
         finish = await start_sign_in(calcify, identity_provider, SAM)
         reached, release = hold(monkeypatch, calcify.context.database, 'members')
-        request = calcify.client.build_request('GET', '/events', headers=session_cookie(calcify.token))
+        request = calcify.client.build_request('GET', '/api/events', headers=session_cookie(calcify.token))
 
         opening = asyncio.create_task(calcify.client.send(request, stream=True))
         await until(reached.is_set)
@@ -628,7 +628,7 @@ def test_a_join_in_flight_when_a_stream_opens_is_not_repeated(
         use_provider(calcify, identity_provider)
         finish = await start_sign_in(calcify, identity_provider, SAM)
         reached, release = hold(monkeypatch, calcify.context.database, 'sign_in')
-        request = calcify.client.build_request('GET', '/events', headers=session_cookie(calcify.token))
+        request = calcify.client.build_request('GET', '/api/events', headers=session_cookie(calcify.token))
 
         joining = asyncio.create_task(finish())
         await until(reached.is_set)
@@ -719,7 +719,7 @@ def test_a_failure_to_read_the_members_is_a_500(run: Callable[..., None], monkey
 
         monkeypatch.setattr(calcify.context.database, 'members', fail)
 
-        response = await calcify.client.get('/events', headers=session_cookie(calcify.token))
+        response = await calcify.client.get('/api/events', headers=session_cookie(calcify.token))
 
         assert response.status_code == 500
         assert calcify.feed.taken == calcify.feed.left
@@ -778,7 +778,7 @@ def test_a_template_added_while_the_snapshot_is_read_follows_it(
 ):
     async def test(calcify: Calcify):
         reached, release = hold(monkeypatch, calcify.context.database, 'templates')
-        request = calcify.client.build_request('GET', '/events', headers=session_cookie(calcify.token))
+        request = calcify.client.build_request('GET', '/api/events', headers=session_cookie(calcify.token))
 
         opening = asyncio.create_task(calcify.client.send(request, stream=True))
         await until(reached.is_set)
@@ -805,7 +805,7 @@ def test_a_template_being_added_as_a_stream_opens_is_only_in_the_snapshot(
 ):
     async def test(calcify: Calcify):
         reached, release = hold(monkeypatch, calcify.context.database, 'add_template')
-        request = calcify.client.build_request('GET', '/events', headers=session_cookie(calcify.token))
+        request = calcify.client.build_request('GET', '/api/events', headers=session_cookie(calcify.token))
 
         adding = asyncio.create_task(calcify.context.templates.add(a_template()))
         await until(reached.is_set)
@@ -849,7 +849,7 @@ def test_without_a_live_session_no_templates_are_subscribed(
         monkeypatch.setattr(calcify.context.database, 'templates', fail)
 
         for headers in ({}, session_cookie(dead_token)):
-            response = await calcify.client.get('/events', headers=headers)
+            response = await calcify.client.get('/api/events', headers=headers)
 
             assert response.status_code == 401
 

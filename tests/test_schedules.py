@@ -227,7 +227,7 @@ def held(due: DueDate | None, start: DueDate | None = None) -> Task:
         pytest.param(TUESDAY, date(2027, 1, 8), id='a later day'),
         pytest.param(TUESDAY, date(2027, 1, 2), id='an earlier day'),
         pytest.param(TUESDAY, noon(2027, 1, 5), id='a time for a day'),
-        pytest.param(noon(2027, 1, 5), TUESDAY, id='a day for a time'),
+        pytest.param(noon(2027, 1, 5), noon(2027, 1, 8), id='a time for a time'),
         pytest.param(None, TUESDAY, id='a task with no due date'),
     ],
 )
@@ -246,6 +246,70 @@ def test_postponing_replaces_the_due_date_and_nothing_else(old: DueDate | None, 
     assert postponed(task, new, LA) == replace(task, due=new)
 
 
+@pytest.mark.parametrize(
+    ('old', 'day', 'expected'),
+    [
+        pytest.param(
+            datetime(2035, 1, 10, 9, tzinfo=LA), date(2035, 1, 15), datetime(2035, 1, 15, 9, tzinfo=LA), id='later'
+        ),
+        pytest.param(
+            datetime(2035, 1, 10, 9, 20, 30, tzinfo=LA),
+            date(2035, 1, 2),
+            datetime(2035, 1, 2, 9, 20, 30, tzinfo=LA),
+            id='earlier, with seconds',
+        ),
+        pytest.param(
+            datetime(2035, 3, 10, 9, tzinfo=LA),
+            date(2035, 3, 12),
+            datetime(2035, 3, 12, 9, tzinfo=LA),
+            id='clocks forward',
+        ),
+        pytest.param(
+            datetime(2035, 11, 3, 9, tzinfo=LA),
+            date(2035, 11, 5),
+            datetime(2035, 11, 5, 9, tzinfo=LA),
+            id='clocks back',
+        ),
+        pytest.param(
+            datetime(2035, 3, 10, 17, tzinfo=UTC),
+            date(2035, 3, 12),
+            datetime(2035, 3, 12, 16, tzinfo=UTC),
+            id='held in UTC, clocks forward',
+        ),
+        pytest.param(
+            datetime(2035, 11, 3, 17, tzinfo=ZoneInfo('Europe/Berlin')),
+            date(2035, 11, 5),
+            datetime(2035, 11, 5, 18, tzinfo=ZoneInfo('Europe/Berlin')),
+            id='held in another zone, clocks back',
+        ),
+        pytest.param(
+            datetime(2035, 1, 11, 5, tzinfo=UTC),
+            date(2035, 1, 15),
+            datetime(2035, 1, 16, 5, tzinfo=UTC),
+            id="the household's day",
+        ),
+        pytest.param(
+            datetime(2035, 3, 10, 2, 30, tzinfo=LA),
+            date(2035, 3, 11),
+            datetime(2035, 3, 11, 3, 30, tzinfo=LA),
+            id='a skipped time',
+        ),
+    ],
+)
+def test_postponing_a_time_to_a_day_keeps_the_time_of_day(old: datetime, day: date, expected: datetime):
+    moved = postponed(held(old), day, LA).due
+
+    assert shown(moved) == expected.isoformat()
+    assert isinstance(moved, datetime)
+    assert moved.tzinfo == expected.tzinfo
+
+
+def test_postponing_to_a_day_a_time_with_no_household_day_takes_the_day():
+    moved = postponed(held(datetime(1, 1, 1, tzinfo=UTC)), date(2027, 1, 12), LA).due
+
+    assert shown(moved) == '2027-01-12'
+
+
 @pytest.mark.parametrize('status', [TaskStatus.COMPLETED, TaskStatus.CANCELLED])
 @pytest.mark.parametrize(
     'due',
@@ -262,6 +326,7 @@ def test_only_an_open_task_is_postponed(status: TaskStatus, due: DueDate):
     [
         pytest.param(held(TUESDAY), TUESDAY, id='a day'),
         pytest.param(held(noon(2027, 1, 5)), datetime(2027, 1, 5, 20, tzinfo=UTC), id='another offset'),
+        pytest.param(held(noon(2027, 1, 5)), TUESDAY, id='the day of a time'),
         pytest.param(held(TUESDAY, date(2027, 1, 8)), TUESDAY, id='a day, the start after it'),
         pytest.param(
             held(noon(2027, 1, 5), noon(2027, 1, 8)),
@@ -306,7 +371,28 @@ def test_the_other_pass_of_a_repeated_hour_is_another_due_date():
             id='moved past the new due time',
         ),
         pytest.param(TUESDAY, TUESDAY, noon(2027, 1, 12), '2027-01-12T12:00:00-08:00', id='a day beside a time'),
-        pytest.param(noon(2027, 1, 5), noon(2027, 1, 5), date(2027, 1, 12), '2027-01-12', id='a time beside a day'),
+        pytest.param(
+            noon(2027, 1, 5),
+            noon(2027, 1, 5),
+            date(2027, 1, 12),
+            '2027-01-12T12:00:00-08:00',
+            id='a day for the due time',
+        ),
+        pytest.param(
+            noon(2027, 1, 5),
+            datetime(2027, 1, 3, 9, tzinfo=LA),
+            date(2027, 1, 12),
+            '2027-01-10T09:00:00-08:00',
+            id='a day for a time, a start days before',
+        ),
+        # moved on by the gap, the start would be after the due time
+        pytest.param(
+            datetime(2027, 1, 5, 3, 10, tzinfo=LA),
+            datetime(2027, 1, 5, 2, 45, tzinfo=LA),
+            date(2027, 3, 14),
+            '2027-03-14T03:10:00-07:00',
+            id='a day for a time, a start that no longer fits',
+        ),
         pytest.param(None, date(2027, 1, 3), TUESDAY, '2027-01-03', id='no old due date, a start that fits'),
         pytest.param(None, date(2027, 1, 8), TUESDAY, '2027-01-05', id='no old due date, a start after'),
         pytest.param(None, noon(2027, 1, 3), TUESDAY, '2027-01-05', id='no old due date, a start of the other kind'),
@@ -372,17 +458,30 @@ def test_a_start_keeps_its_time_of_day_and_zone_across_a_clock_change(old: date,
 
 @pytest.mark.parametrize('old', [TUESDAY, noon(2027, 1, 5)], ids=['held on a day', 'held at a time'])
 @pytest.mark.parametrize(
-    ('due', 'zone'),
+    'due',
     [
-        (datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=5))), LA),
-        (datetime(9999, 12, 31, 23, 30, tzinfo=timezone(timedelta(hours=-5))), LA),
-        (date(1, 1, 1), ZoneInfo('Europe/Berlin')),
+        datetime(1, 1, 1, tzinfo=timezone(timedelta(hours=5))),
+        datetime(9999, 12, 31, 23, 30, tzinfo=timezone(timedelta(hours=-5))),
     ],
-    ids=['before the first year', 'after the last year', 'a first day'],
+    ids=['before the first year', 'after the last year'],
 )
-def test_a_due_date_that_cannot_be_written_is_refused(old: DueDate, due: DueDate, zone: ZoneInfo):
+def test_a_due_date_that_cannot_be_written_is_refused(old: DueDate, due: DueDate):
     with pytest.raises(UnwritableTask, match=f'years that can be written: {re.escape(str(due))}'):
-        _ = postponed(held(old), due, zone)
+        _ = postponed(held(old), due, LA)
+
+
+@pytest.mark.parametrize(
+    ('old', 'day', 'zone'),
+    [
+        (TUESDAY, date(1, 1, 1), ZoneInfo('Europe/Berlin')),
+        (datetime(2027, 1, 5, 0, 30, tzinfo=ZoneInfo('Europe/Berlin')), date(1, 1, 1), ZoneInfo('Europe/Berlin')),
+        (datetime(2027, 1, 5, 23, tzinfo=LA), date(9999, 12, 31), LA),
+    ],
+    ids=['a first day', 'a time on the first day', 'a time on the last day'],
+)
+def test_a_day_that_cannot_be_written_is_refused(old: DueDate, day: date, zone: ZoneInfo):
+    with pytest.raises(UnwritableTask, match=f'years that can be written: {day}$'):
+        _ = postponed(held(old), day, zone)
 
 
 def test_a_start_that_would_leave_the_calendar_becomes_the_due_date():

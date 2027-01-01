@@ -151,7 +151,10 @@ async def reopen_task(list_id: ListId, uid: TaskUid, if_match: IfMatch, context:
 
 @router.post('/{uid}/postpone')
 async def postpone_task(list_id: ListId, uid: TaskUid, body: PostponeRequest, context: AttachedContext) -> WriteResult:
-    """Move a task to a new due date. Its template's schedule is not changed. No ``If-Match``, as on completing."""
+    """Move a task to a new due date. Its template's schedule is not changed. No ``If-Match``, as on completing.
+
+    A day given for a task due at a time keeps that time of day.
+    """
     with answering_refusals(takes_if_match=False):
         task = await context.writer.change(
             list_id, uid, lambda held: postponed(held, body.due, context.timezone), if_match=None

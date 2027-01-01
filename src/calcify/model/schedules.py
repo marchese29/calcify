@@ -75,19 +75,33 @@ def offset_due(offset: CalendarDuration, *, completed: datetime, timezone: ZoneI
 def postponed(task: Task, due: DueDate, timezone: ZoneInfo) -> Task:
     """``task`` moved to ``due``, its start moved along. Nothing else changes.
 
-    Raises ``WrongStatus`` if the task is not open, and ``UnwritableTask`` if ``due`` can't be written.
+    A day given for a task due at a time moves it to that day, at its own time of day.
+
+    Raises ``WrongStatus`` if the task is not open, and ``UnwritableTask`` if the new due date can't be written.
     """
     if not task.is_open:
         raise WrongStatus(f'task {task.uid!r} is not open')
-    # left as it is, even beside a start that could not be written
-    if task.due is not None and _is_same_due(task.due, due):
-        return task
     try:
-        _ = at_midnight(due, timezone).astimezone(UTC).astimezone(timezone)
+        new_due = _postponed_due(task.due, due, timezone)
+        # left as it is, even beside a start that could not be written
+        if task.due is not None and _is_same_due(task.due, new_due):
+            return task
+        _ = at_midnight(new_due, timezone).astimezone(UTC).astimezone(timezone)
     except OverflowError as error:
         raise UnwritableTask(f'a due date outside the years that can be written: {due}') from error
-    start = None if task.start is None else _moved_start(task.start, task.due, due, timezone)
-    return replace(task, due=due, start=start)
+    start = None if task.start is None else _moved_start(task.start, task.due, new_due, timezone)
+    return replace(task, due=new_due, start=start)
+
+
+def _postponed_due(held: DueDate | None, due: DueDate, timezone: ZoneInfo) -> DueDate:
+    """``due``, or if it is a day and ``held`` a time, ``held`` moved to that day."""
+    if not isinstance(held, datetime) or isinstance(due, datetime):
+        return due
+    try:
+        held_day = _day(held, timezone)
+    except OverflowError:  # no day in the household's timezone, so no time of day to keep
+        return due
+    return _days_later(held, (due - held_day).days, timezone)
 
 
 def _is_same_due(held: DueDate, due: DueDate) -> bool:

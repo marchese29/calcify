@@ -1208,7 +1208,8 @@ async def postpone(calcify: Calcify, held: Task, due: str, headers: dict[str, st
 @pytest.mark.parametrize(
     ('due', 'expected'),
     [
-        (LATER, date(2027, 1, 12)),
+        # due at 20:00 on 1 January for the household, and moved to that time on the 12th
+        (LATER, datetime(2027, 1, 13, 4, tzinfo=UTC)),
         ('2027-01-12T09:00:00-08:00', datetime(2027, 1, 12, 17, tzinfo=UTC)),
     ],
     ids=['to a day', 'to a time'],
@@ -1283,6 +1284,19 @@ def test_postponing_to_the_due_date_it_has_writes_nothing(run: Callable[[Test], 
             assert response.json()['etag'] == held.etag
             assert await pending(subscription) == []
             assert await calcify.held() == (held,)
+
+    run(test)
+
+
+def test_a_day_with_no_writable_time_of_day_is_refused_by_name(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        held = await holding(calcify, replace(task('a'), due=datetime(2027, 1, 5, 23, tzinfo=TIMEZONE)))
+
+        response = await postpone(calcify, held, '9999-12-31')
+
+        assert response.status_code == 422
+        assert response.json()['detail'].endswith(': 9999-12-31')
+        assert await calcify.held() == (held,)
 
     run(test)
 

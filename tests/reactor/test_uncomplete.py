@@ -593,6 +593,55 @@ def test_un_completing_does_not_undo_an_update():
     asyncio.run(run())
 
 
+async def kept_instance(world: World) -> Task:
+    """An open instance of ``other`` after ``bin``, whose ETag is kept though no completion made it."""
+    made = await world.add('kept', 'other', prev_uid='bin')
+    world.kept_etags.keep(made)
+    return made
+
+
+def test_a_kept_instance_that_no_completion_made_stays_and_calcifys_writes_move_it_on():
+    async def run():
+        async with chores() as (world, store):
+            await complete_bin(world)
+            made = await kept_instance(world)
+
+            await rename_others(world)
+            updated = world.held(made.uid)
+            assert updated.etag != made.etag
+            assert world.kept_etags.is_untouched(updated)
+
+            other = world.definitions.templates['other']
+            world.edit(replace(other, description='Edited', apply_edits_to_open_instances=True))
+            await world.settle()
+            rewritten = world.held(made.uid)
+            assert rewritten.etag != updated.etag
+            assert world.kept_etags.is_untouched(rewritten)
+
+            await reopen(world)
+
+            assert follow_ups(world) == {'other': rewritten}
+            assert made.uid not in store.deletes
+
+    asyncio.run(run())
+
+
+def test_an_update_does_not_make_an_edited_kept_instance_look_untouched():
+    async def run():
+        async with chores() as (world, store):
+            made = await kept_instance(world)
+            _ = store.put(replace(made, description='Theirs'))
+            await world.sync()
+
+            await rename_others(world)
+
+            updated = world.held(made.uid)
+            assert updated.summary == 'New'
+            assert not world.kept_etags.is_untouched(updated)
+
+    asyncio.run(run())
+
+
 def test_an_error_while_the_deletes_are_worked_out_does_not_stop_the_next_change(caplog: pytest.LogCaptureFixture):
     async def run():
         async with chores() as (world, _):

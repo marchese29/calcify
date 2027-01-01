@@ -59,10 +59,11 @@ A rework, a CI fix or any later pass runs only the scoped checks on what it touc
 
 `npm run dev` proxies `/api` and `/auth` to the calcify server at `CALCIFY_SERVER_URL` (default `http://localhost:8000`).
 
+The wireframe boards are in `docs/wireframes/boards/`, each with a picture beside it; `docs/wireframes/README.md` says how to read them.
+
 Still to come:
 
 - The style file.
-- The location of the wireframe boards.
 - How to start the server with seed data.
 - How to start the app for browser tests.
 - How to sign in through the dev server: the server builds the OIDC redirect URI from its `public_url`, not from the address the browser used.

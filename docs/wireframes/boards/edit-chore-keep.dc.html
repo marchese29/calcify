@@ -1,0 +1,86 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Edit, leave the open task alone</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#111}a:hover{color:#444}
+</style>
+</helmet>
+<div style="width:393px; height:852px; box-sizing:border-box; border:3px solid #111; border-radius:48px; overflow:hidden; position:relative; background:#fff; font-family:Inter, system-ui, sans-serif; color:#111; display:flex; flex-direction:column">
+<div style="height:54px; flex-shrink:0"></div>
+<div style="display:flex; align-items:center; padding:0 12px 8px"><button style="height:44px; padding:0 8px; border:none; background:none; color:#111; font-size:15px; text-decoration:underline; font:inherit; cursor:pointer; box-sizing:border-box">Cancel</button><div style="flex:1; text-align:center; font-size:16px; font-weight:700">Edit chore</div><button style="height:44px; padding:0 18px; border:none; border-radius:22px; background:#111; color:#fff; font-size:15px; font-weight:600; font:inherit; cursor:pointer; box-sizing:border-box">Save</button></div>
+<div style="flex:1; overflow:auto; padding:8px 20px 24px; display:flex; flex-direction:column; gap:14px">
+<div style="font-size:26px; font-weight:700; padding-bottom:8px; border-bottom:2px solid #111">Water the plants</div>
+<div style="display:flex; flex-wrap:wrap; gap:8px"><button onClick="{{rep.go}}" style="min-height:44px; padding:8px 14px; border:1px solid {{rep.edge}}; border-radius:22px; background:#fff; color:#111; font-size:16px; text-align:left; line-height:1.3; font:inherit; cursor:pointer; box-sizing:border-box"><span style="color:#444">repeats </span><strong>{{rep.val}}</strong></button><button onClick="{{due.go}}" style="min-height:44px; padding:8px 14px; border:1px solid {{due.edge}}; border-radius:22px; background:#fff; color:#111; font-size:16px; text-align:left; line-height:1.3; font:inherit; cursor:pointer; box-sizing:border-box"><span style="color:#444">due </span><strong>{{due.val}}</strong></button><button onClick="{{who.go}}" style="min-height:44px; padding:8px 14px; border:1px solid {{who.edge}}; border-radius:22px; background:#fff; color:#111; font-size:16px; text-align:left; line-height:1.3; font:inherit; cursor:pointer; box-sizing:border-box"><span style="color:#444">done by </span><strong>{{who.val}}</strong></button></div>
+<div style="font-size:12px; color:#444">Tap a chip to try a change.</div>
+<section style="display:flex; flex-direction:column; gap:8px; margin-top:4px">
+<h2 style="margin:0; font-size:12px; letter-spacing:0.08em; text-transform:uppercase; color:#333">The open task</h2>
+<div style="border:1px solid #bbb; border-radius:12px; background:#fff; padding:10px 12px 12px 14px; display:flex; flex-direction:column; gap:8px; {{cur.dim}}">
+<div style="display:flex; align-items:center; gap:12px"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="flex-shrink:0"><circle cx="12" cy="12" r="9" fill="none" stroke="#111" stroke-width="2"></circle></svg><span style="flex:1; font-size:16px; font-weight:600">Water the plants</span>
+<sc-if value="{{cur.whoChanged}}" hint-placeholder-val="{{ false }}"><span aria-label="{{cur.wasWhoLabel}}" style="width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; text-decoration:line-through; {{cur.wasAvStyle}}; opacity:0.6">{{cur.wasWho}}</span><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7h10M8 3l4 4-4 4" stroke="#111" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if>
+<span aria-label="{{cur.whoLabel}}" style="width:32px; height:32px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; {{cur.avStyle}}">{{cur.who}}</span></div>
+<div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px">
+<div style="display:flex; flex-direction:column; gap:1px"><span style="font-size:11px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#444">Shows up</span><span style="font-size:15px; font-weight:{{cur.startW}}">{{cur.start}}</span><sc-if value="{{cur.startChanged}}" hint-placeholder-val="{{ false }}"><span style="font-size:12px; color:#444; text-decoration:line-through">{{cur.wasStart}}</span></sc-if></div>
+<div style="display:flex; flex-direction:column; gap:1px"><span style="font-size:11px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#444">Due</span><span style="font-size:15px; font-weight:{{cur.dueW}}">{{cur.due}}</span><sc-if value="{{cur.dueChanged}}" hint-placeholder-val="{{ false }}"><span style="font-size:12px; color:#444; text-decoration:line-through">{{cur.wasDue}}</span></sc-if></div>
+</div></div>
+<sc-if value="{{changed}}" hint-placeholder-val="{{ true }}"><label style="display:flex; align-items:center; gap:12px; min-height:48px; padding:0 4px; font-size:15px; color:#111"><input type="checkbox" checked="{{apply}}" onChange="{{toggleApply}}" style="width:24px; height:24px; margin:0; accent-color:#111"> Change this task too</label></sc-if>
+</section>
+<section style="display:flex; flex-direction:column; gap:8px">
+<h2 style="margin:0; font-size:12px; letter-spacing:0.08em; text-transform:uppercase; color:#333">The next one</h2>
+<div style="border:1px solid #bbb; border-radius:12px; background:#fff; padding:10px 12px 12px 14px; display:flex; flex-direction:column; gap:8px; {{nxt.dim}}">
+<div style="display:flex; align-items:center; gap:12px"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" style="flex-shrink:0"><circle cx="12" cy="12" r="9" fill="none" stroke="#111" stroke-width="2"></circle></svg><span style="flex:1; font-size:16px; font-weight:600">Water the plants</span>
+<sc-if value="{{nxt.whoChanged}}" hint-placeholder-val="{{ false }}"><span aria-label="{{nxt.wasWhoLabel}}" style="width:24px; height:24px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:11px; font-weight:700; text-decoration:line-through; {{nxt.wasAvStyle}}; opacity:0.6">{{nxt.wasWho}}</span><svg width="14" height="14" viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7h10M8 3l4 4-4 4" stroke="#111" stroke-width="1.6" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if>
+<span aria-label="{{nxt.whoLabel}}" style="width:32px; height:32px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; {{nxt.avStyle}}">{{nxt.who}}</span></div>
+<div style="display:grid; grid-template-columns:repeat(2, minmax(0, 1fr)); gap:8px">
+<div style="display:flex; flex-direction:column; gap:1px"><span style="font-size:11px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#444">Shows up</span><span style="font-size:15px; font-weight:{{nxt.startW}}">{{nxt.start}}</span><sc-if value="{{nxt.startChanged}}" hint-placeholder-val="{{ false }}"><span style="font-size:12px; color:#444; text-decoration:line-through">{{nxt.wasStart}}</span></sc-if></div>
+<div style="display:flex; flex-direction:column; gap:1px"><span style="font-size:11px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#444">Due</span><span style="font-size:15px; font-weight:{{nxt.dueW}}">{{nxt.due}}</span><sc-if value="{{nxt.dueChanged}}" hint-placeholder-val="{{ false }}"><span style="font-size:12px; color:#444; text-decoration:line-through">{{nxt.wasDue}}</span></sc-if></div>
+</div></div>
+</section>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 393, "height": 852}}'>
+class Component extends DCLogic {
+  st() { return Object.assign({rep:0, due:0, who:0, apply:true}, {"rep": 1, "who": 1, "apply": false}, this.state || {}); }
+  renderVals() {
+    const s = this.st();
+    const set = (p) => this.setState(Object.assign({}, s, p));
+    const REP = [{label:'on the 15th, or the weekday before', cur:'Fri, Jan 15', nxt:'Mon, Feb 15', curD:new Date(2027,0,15), nxtD:new Date(2027,1,15)},
+                 {label:'on the 10th, or the weekday before', cur:'Fri, Jan 8', nxt:'Wed, Feb 10', curD:new Date(2027,0,8), nxtD:new Date(2027,1,10)}];
+    const DUE = [{label:'the same day', add:0}, {label:'3 days later', add:3}];
+    const WHO = [{label:'Dan → Teela', cur:'D', nxt:'T'}, {label:'Teela → Dan', cur:'T', nxt:'D'}, {label:'Teela', cur:'T', nxt:'T'}];
+    const fmt = (d) => d.toLocaleDateString('en-US', {weekday:'short', month:'short', day:'numeric'});
+    const addD = (d, n) => new Date(d.getFullYear(), d.getMonth(), d.getDate() + n);
+    const av = (k) => k==='D' ? 'background:#111; color:#fff' : 'background:#d6d6d6; color:#111';
+    const name = (k) => k==='D' ? 'Dan' : 'Teela';
+    const mk = (which, r, d, w, base) => {
+      const start = fmt(r[which + 'D']), due = fmt(addD(r[which + 'D'], d.add)), who = w[which];
+      const o = {start, due, who, whoLabel: 'Assigned to ' + name(who), avStyle: av(who)};
+      const b = base;
+      o.startChanged = start !== b.start; o.wasStart = b.start; o.startW = o.startChanged ? 700 : 400;
+      o.dueChanged = due !== b.due; o.wasDue = b.due; o.dueW = o.dueChanged ? 700 : 400;
+      o.whoChanged = who !== b.who; o.wasWho = b.who; o.wasAvStyle = av(b.who); o.wasWhoLabel = 'Was ' + name(b.who);
+      o.dim = '';
+      return o;
+    };
+    const plain = (which) => { const r = REP[0], d = DUE[0], w = WHO[0]; return {start: fmt(r[which+'D']), due: fmt(addD(r[which+'D'], d.add)), who: w[which]}; };
+    const changed = s.rep!==0 || s.due!==0 || s.who!==0;
+    let cur = mk('cur', REP[s.rep], DUE[s.due], WHO[s.who], plain('cur'));
+    if (!s.apply) { cur = mk('cur', REP[0], DUE[0], WHO[0], plain('cur')); cur.dim = 'opacity:0.75'; }
+    const nxt = mk('nxt', REP[s.rep], DUE[s.due], WHO[s.who], plain('nxt'));
+    const ch = (key, list) => ({val: list[s[key]].label, edge: s[key]!==0 ? '#111; border-width:2px' : '#888', go: () => set({[key]: (s[key] + 1) % list.length})});
+    return {rep: ch('rep', REP), due: ch('due', DUE), who: ch('who', WHO), cur, nxt, changed, apply: s.apply, toggleApply: () => set({apply: !s.apply})};
+  }
+}
+</script>
+</body>
+</html>

@@ -1,6 +1,6 @@
 # CalDAV as calcify's storage layer
 
-Date: 2026-11-21 (revised 2026-12-29)
+Date: 2026-11-21 (revised 2026-12-31)
 Status: draft for review. Nothing here is implemented yet.
 
 ## 1. Summary
@@ -78,7 +78,8 @@ Two things. Neither holds tasks; the database holds the definitions that CalDAV
 has no equivalent for.
 
 - **Config file.** The CalDAV URL and credentials, sign-in provider settings,
-  the admin member, and any task lists to leave alone.
+  the admin member, the household's timezone, and which task lists to manage
+  (see 3.2).
 - **Calcify database.** A small SQLite database holding templates, household
   members, their single sign-on identities, and sessions.
   See 5 and 6.9.
@@ -99,10 +100,22 @@ assignee, or acts as a one-off task, until someone changes it.
 ### 3.2 Task lists
 
 Calcify supports multiple task lists. Each CalDAV task list on the account
-appears as a list in calcify, and each has its own sync token. By default
-calcify manages every list on the account that can hold tasks; the config file
-can exclude some. A template names a default list for its instances, and a
-Create action can name a different one.
+appears as a list in calcify, and each has its own sync token. The config file
+chooses the lists in one of two ways:
+
+- **Name the lists to manage.** Calcify manages only those. A list someone
+  makes later in another client stays out until it is named.
+- **Name the lists to leave alone.** Calcify manages every other list on the
+  account that can hold tasks, including ones made later. This is also what
+  happens when the config names nothing.
+
+A household that wants one chore list, which is what the first web client is
+drawn for, names that list. The client shows a list picker only when the
+server sends more than one list.
+
+A template names a default list for its instances, and a Create action can
+name a different one. If a task is moved to a list calcify does not manage, it
+leaves calcify like a deleted task, and the rules in 6.7 apply.
 
 ## 4. Data model
 
@@ -113,8 +126,14 @@ Create action can name a different one.
 | Title, notes | `SUMMARY`, `DESCRIPTION` |
 | Due and start | `DUE`, `DTSTART` (a day by default; a time is optional and always written with a timezone) |
 | Open, done or skipped | `STATUS` (`NEEDS-ACTION`, `COMPLETED`, `CANCELLED`), `COMPLETED` |
+| Why a task is blocked | `COMMENT`, read only while the task is blocked (see 6.10) |
 | Notification | `VALARM` |
 | Priority, tags | `PRIORITY`, `CATEGORIES` |
+
+The standard has a status for a task in progress, `STATUS:IN-PROCESS`.
+Calcify does not write it and reads it as open, because Apple Reminders
+replaces it with `NEEDS-ACTION` on any edit (see 10.2). In progress is a
+calcify property instead (4.2).
 
 Calcify doesn't use `RRULE`. Our repetition would need too many exceptions to
 fit it, and writing it would put calcify in a fight with other clients over who
@@ -128,6 +147,8 @@ VTODO with one due date.
 | `X-CALCIFY-TEMPLATE` | template id | The template this task is an instance of |
 | `X-CALCIFY-PREV` | UID of a task in any list | The instance whose action created this one |
 | `X-CALCIFY-ASSIGNEE` | member id, e.g. `dan` | Who the task is assigned to |
+| `X-CALCIFY-STATE` | `in-progress` or `blocked` | Where an open task stands (see 6.10). Absent on a task that is simply to do |
+| `X-CALCIFY-ONE-TIME` | `yes` | An instance made by "Do one now". Completing or skipping it runs no actions (see 6.7) |
 
 A task with no `X-CALCIFY-TEMPLATE` is a one-off task. The chain uses calcify's
 own property rather than `RELATED-TO`, because `RELATED-TO` defaults to a
@@ -142,7 +163,9 @@ Calcify has no ID scheme of its own.
 
 All calcify properties are short scalar values in plain text, with no commas,
 semicolons or newlines. Structured configuration lives in calcify's database,
-never on a task.
+never on a task. Free text a person types, such as the reason a task is
+blocked, goes in a native text field, which servers and libraries already
+escape correctly.
 
 Testing showed why structured data does not belong in CalDAV. Radicale silently
 truncates a custom property at its first unescaped comma and still answers `201
@@ -163,11 +186,13 @@ A template holds:
 
 - **Task fields.** Title, notes, priority, tags, notification, and the default
   list for its instances.
-- **A schedule.** Where the next instance's due date falls (below).
+- **A schedule.** The date each next instance is for (see 5.4).
+- **A due rule.** How long after the schedule's date an instance is due: the
+  same day, a number of days or weeks later, or no deadline (see 5.4).
+- **An assignee rule.** Who gets each new instance: one member, the members
+  of a rotation in order, or nobody (see 6.3).
 - **A completed trigger.** The actions to run, in order, when an instance is
   completed.
-- **Settings**, such as whether edits to the template apply to its open
-  instances (see 6.6).
 
 ### 5.2 Trigger
 
@@ -175,7 +200,8 @@ Calcify has one trigger: an instance being completed, whichever client did it.
 It runs the template's actions in order, so one completion can, for example,
 create the next instance and a follow-up task at once. There is no trigger for
 a task coming due, because no chore needs one yet; overdue tasks are left to
-people (see 6.4).
+people (see 6.4). The one exception is a one-time instance (see 6.7):
+completing it runs nothing.
 
 ### 5.3 Actions
 
@@ -183,16 +209,53 @@ An action either creates a task or updates one.
 
 | Action | Does |
 | --- | --- |
-| Create | Creates an instance of a template, which can be the template itself. It sets when the new instance is due (the template's schedule, or an offset such as 4 hours), its list (the template's list unless the action names another) and its assignee (a fixed member, the next member in a rotation, or nobody) |
+| Create | Creates an instance of a template, which can be the template itself. It sets when the new instance is due (that template's schedule and due rule, or an offset such as 4 hours) and its list (that template's list unless the action names another). The assignee comes from that template's assignee rule |
 | Update | Changes fields on open instances of a template, such as reassigning them |
 
 ### 5.4 Schedules
 
-| Schedule | Next due date | Example |
+A schedule gives each instance one date, its **schedule date**. The template's
+due rule turns that into the due date written to CalDAV.
+
+| Schedule | Schedule date of the next instance | Example |
 | --- | --- | --- |
 | Calendar | The next point of a repeating calendar pattern, stored on the template as an RRULE-style rule and never written to CalDAV | Bins out every Tuesday |
-| After completion | Completion time plus a duration | Water plants 4 days after last done |
-| None | No due date | Start dishwasher: always available |
+| After completion | Completion time plus a duration of days, weeks or months | Water plants 4 days after last done |
+| None | The day the instance is made | Start dishwasher: always available |
+
+| Due rule | Due date | Example |
+| --- | --- | --- |
+| Same day | The schedule date | Bins out every Tuesday |
+| A window of days or weeks | The schedule date plus the window | Rent on the 10th, due a week after: due the 17th |
+| No deadline | None. The task has no `DUE` | Start dishwasher |
+
+An instance gets a `DUE` and nothing else: chores never write `DTSTART`. The
+schedule date is not stored on the task. When the web client shows a task
+before it is due is a matter for the client alone, and it can work the
+schedule date out again as the due date less the template's window. The first
+client shows every open task.
+
+**Which point comes next.** On a calendar schedule the next instance takes
+the first point after the later of two days: the day the last instance was
+completed, and that instance's due date less the window. So a chore done late
+skips ahead and does not come straight back, and a chore done early does not
+repeat the date it was just done for. When the last instance has no due date,
+only the completion day counts.
+
+**Calendar details.**
+
+- A day of the month that a short month lacks (the 29th to the 31st) falls
+  back to that month's last day.
+- A pattern may carry a weekend rule: keep the date, or move it to the weekday
+  before or the weekday after. This is a field beside the pattern, because an
+  RRULE cannot say it for dates that cross into another month.
+- A pattern that counts from its first date, such as every 4 weeks, has no
+  first date until the chore is started. Starting the chore sets it.
+
+**No deadline with a calendar schedule.** The next instance is made when the
+last one is completed, like any other, and carries no date. The schedule date
+then only matters once the client can hide a task until that date, which the
+first client does not do.
 
 ### 5.5 Instance chain
 
@@ -261,11 +324,16 @@ identities and can cause the server to send invitation emails.
 
 Unassigned tasks, including everything created outside calcify, are shown as
 unassigned. An unassigned task is open to anyone: a member claims it by setting
-themselves as its assignee. For instances, the Create action that makes them
-sets the assignee: a fixed member, the next member in a rotation, or nobody,
-which is how a "whoever wants it" chore works. A rotation picks the member
-after the previous instance's assignee, so it keeps no state of its own;
-reassigning an instance by hand changes who is next.
+themselves as its assignee.
+
+An instance gets its assignee from its template's assignee rule (see 5.1): one
+member, the next member in a rotation, or nobody, which is how a "whoever
+wants it" chore works. The rule belongs to the chore and not to the action
+that made the instance, so a chore is assigned the same way whether it
+repeats, is started by hand or follows from another chore. A rotation picks
+the member after the assignee of the template's newest instance, so it keeps
+no state of its own; reassigning that instance by hand changes who is next.
+One-time instances (see 6.7) are left out of that count.
 
 ### 6.4 Overdue Task Management
 
@@ -277,30 +345,46 @@ a person's choice, made in calcify's client:
 | Choice | Does |
 | --- | --- |
 | Leave it | The task stays open and shows as overdue |
-| Postpone | Moves the task to a new due date |
+| Postpone | Moves the task to a new due date. A task due at a time of day keeps that time |
 | Skip | Marks the task CANCELLED and creates the template's next instance at the following point of its schedule |
 
 Postponing never changes the template's schedule. On a calendar schedule the
-next instance is due at the first point after the postponed date, so
-postponing past a point does not leave two instances close together. On an
-after-completion schedule later instances already move, because each is due
-an interval after the one before it was done. To move a calendar schedule for
-good, edit the template (6.6).
+next instance still follows the rule in 5.4, which counts from the postponed
+due date, so postponing past a point does not leave two instances close
+together. On an after-completion schedule later instances already move,
+because each is due an interval after the one before it was done. To move a
+calendar schedule for good, edit the template (6.6).
+
+**Undoing a skip.** A skip can be taken back in calcify's client. The skipped
+task goes back to open, and the instance the skip created is deleted under the
+same rule as un-completing (see 6.7): only if nobody has changed it since.
 
 ### 6.5 History
 
 A template's history is the chain of its completed and skipped instances (see
-5.5), which the local copy already holds. The client reads it with `GET
-/lists/{list}/tasks/{uid}/history` (see 7.3). This relies on clients not
-purging old completed tasks, which is untested.
+5.5), which the local copy already holds. This relies on clients not purging
+old completed tasks, which is untested.
+
+The client reads finished tasks, meaning completed and skipped ones, with one
+call (see 7.3). It takes a time to look back to and, optionally, one
+template. That one call serves three views: what was done today, a chore's
+history, and when a chore was last done. Finished tasks stay off the event
+stream (see 7.1); the client asks again when a task leaves the open set.
 
 ### 6.6 Template edits
 
-Editing a template applies to its open instances straight away. Calcify
-rewrites their task fields and, if the schedule changed, works out their due
-dates again from the new schedule. This overwrites any change someone made to
-those fields in another client. A setting on the template turns this off, so
-that edits affect only instances created afterwards.
+An edit to a template always affects the instances created afterwards. Each
+edit also says whether to change the open instances too. If it does, calcify
+rewrites what the edit touched on them: task fields such as the title and
+notes, the due date if the schedule or due rule changed, and the assignee if
+the assignee rule changed. This overwrites any change someone made to those
+fields in another client. The choice is made per edit, so there is no setting
+for it on the template.
+
+Before saving a schedule the client can ask the server what dates it would
+give (see 7.3), so the person sees the next few due dates while editing. The
+server works them out so that the client holds no second copy of the date
+rules.
 
 Actions are read from the template when they run, so changes to them always
 take effect from then on.
@@ -332,6 +416,17 @@ phone. Cancelling an instance in another client has the same effect. A template
 left with no open instances shows in calcify as not running, with a Start
 button that creates a fresh instance.
 
+**Do one now.** A member can make one extra instance of a chore by hand, for a
+chore that is running or one that is stopped. The instance is marked
+`X-CALCIFY-ONE-TIME`. Completing or skipping it runs no actions, so it never
+adds a second chain to a running chore and never restarts a stopped one. It
+still counts in the chore's history. Start is different: it makes an ordinary
+instance, whose completion carries the chore on.
+
+**State after un-completing.** Completing a task leaves its in-progress or
+blocked marker in place (see 6.10), so a task that is un-completed returns to
+the state it was in.
+
 ### 6.8 Tasks created elsewhere
 
 A task created in Siri or another client has no template. Calcify shows it and
@@ -357,13 +452,42 @@ credentials.
 The planned choices: OIDC through the Authlib library, and sessions stored as
 rows in calcify's database.
 
+### 6.10 In progress and blocked
+
+An open task is in one of three states: to do, in progress or blocked. The
+state is calcify's own, stored in `X-CALCIFY-STATE` (see 4.2), and other
+clients show all three as an open task. It only counts while the task's
+`STATUS` is `NEEDS-ACTION`: a completed or cancelled task has no state,
+whatever the property says.
+
+| Change | Does |
+| --- | --- |
+| Start | Sets the state to in progress |
+| Block | Sets the state to blocked. Takes an optional reason, a short line of free text, written to `COMMENT` |
+| Unblock | Sets the task back to to do and removes the reason. Being unblocked does not mean the task is started |
+| Back to to do | Removes the property |
+
+- **The reason is plain text.** A task cannot yet wait on another task, and
+  nothing unblocks by itself.
+- **`COMMENT` is read as the reason only while the task is blocked.** A
+  `COMMENT` another client wrote on a task that is not blocked is left alone.
+- **Completing does not clear the state.** Calcify writes `STATUS` and leaves
+  the property, as Reminders does (see 10.2), so un-completing behaves the
+  same from either client.
+- **No record of each step.** Calcify does not keep who started or blocked a
+  task, or when.
+
 ## 7. API surface
 
 The web client reads all state from one server-sent event (SSE) stream and
 changes it through a small set of mutation calls. There are no list or query
 GETs for tasks: the stream opens with the full current state, then sends every
 change while the client stays connected. A few GETs remain for data that is not
-part of the open state, such as history.
+part of the open state, such as finished tasks.
+
+Every path in 7.1 to 7.3 sits under `/api`, so the stream is `GET
+/api/events`. The sign-in paths are the exception and sit under `/auth`.
+Everything else on the server belongs to the front end (see 7.4).
 
 The client never talks to CalDAV. The server holds the CalDAV credentials, the
 templates, the member accounts and the local copy, so it is the natural place
@@ -377,7 +501,7 @@ everything after it is a change.
 
 | Event | Data | Sent when |
 | --- | --- | --- |
-| `snapshot` | members, lists, templates, every open task | First event on every connection, reconnects included |
+| `snapshot` | members, lists, templates, every open task, the household's timezone | First event on every connection, reconnects included |
 | `task.upserted` | the whole task, with its ETag | A task is created or changed, by calcify or another client. A new instance arrives this way |
 | `task.removed` | uid, list, reason (`completed`, `skipped` or `deleted`) | A task leaves the open set |
 | `template.upserted`, `template.removed` | the template | A template is created, changed or deleted |
@@ -388,6 +512,11 @@ everything after it is a change.
   client replaces what it holds and never merges partial changes.
 - **Open tasks only.** Completed tasks leave the stream with `task.removed`.
   Completed and skipped instances, which make up history, never appear on it.
+  The client reads them with the finished-tasks call (see 7.3).
+- **Managed lists only.** The stream carries the lists calcify manages (see
+  3.2) and their tasks.
+- **The timezone** is the one in the config file. The client uses it to decide
+  what "today" and "overdue" mean, so every member sees the same day.
 - **Reconnects.** Every connection, reconnects included, starts with a fresh
   snapshot, and the client replaces whatever it held. The server keeps no event
   log, sends no SSE `id` and ignores `Last-Event-ID`.
@@ -406,22 +535,25 @@ soon as the server accepts them, with no wait for a sync.
 | Call | Does |
 | --- | --- |
 | `POST /lists/{list}/tasks` | Create a one-off task, with an optional assignee |
-| `PATCH /lists/{list}/tasks/{uid}` | Change fields. Sends the task's ETag as `If-Match`; a stale ETag returns `412` |
+| `PATCH /lists/{list}/tasks/{uid}` | Change fields, including the state and the blocked reason (see 6.10). Sends the task's ETag as `If-Match`; a stale ETag returns `412` |
 | `POST /lists/{list}/tasks/{uid}/complete` | Complete a task. Its template's actions run immediately instead of waiting for the next poll |
 | `POST /lists/{list}/tasks/{uid}/reopen` | Set a completed task back to open. Takes `If-Match`. The task returns to the stream with `task.upserted`, and the un-completing rule in 6.7 runs immediately |
 | `POST /lists/{list}/tasks/{uid}/postpone` | Move a task to a new due date |
-| `POST /lists/{list}/tasks/{uid}/skip` | Cancel a task and create its template's next instance |
+| `POST /lists/{list}/tasks/{uid}/skip` | Cancel a task and create its template's next instance. Returns the instance it created |
+| `POST /lists/{list}/tasks/{uid}/unskip` | Take a skip back (see 6.4). Takes `If-Match`. The task returns to the stream with `task.upserted` |
 | `DELETE /lists/{list}/tasks/{uid}` | Delete a task. Also takes `If-Match` |
-| `POST /templates`, `PATCH /templates/{id}`, `DELETE /templates/{id}` | Create, change or delete a template |
-| `POST /templates/{id}/instances` | Create an instance of a template, such as the Start button for a template that isn't running. A convenience: nothing else in the design depends on it |
+| `POST /templates`, `PATCH /templates/{id}`, `DELETE /templates/{id}` | Create, change or delete a template. A `PATCH` says whether to change the open instances too (see 6.6) |
+| `POST /templates/{id}/instances` | Create an instance of a template: the Start button for a template that isn't running, or, with `one_time`, "Do one now" (see 6.7) |
 
 ### 7.3 Other calls
 
 | Call | Returns |
 | --- | --- |
+| `GET /tasks/finished` | Completed and skipped tasks, newest first. Takes `since`, a time to look back to, and optionally `template`, to return one chore's tasks only |
 | `GET /lists/{list}/tasks/{uid}/history` | Earlier instances in the task's chain, newest first |
-| `POST /auth/logout`, OIDC callback | Sign-in. Sets a session cookie |
-| `GET /me` | The signed-in member |
+| `POST /schedules/preview` | The next few schedule dates and due dates a schedule and due rule would give, counted from a given day. Saves nothing |
+| `POST /auth/logout`, OIDC callback | Sign-in. Sets a session cookie. Under `/auth`, not `/api` |
+| `GET /me` | The signed-in member, and whether they are the admin |
 | `GET /status` | How syncing is going, for any member: how many sync passes have finished since calcify started; when the last one began, whether it was complete and what caused it (a push announcement, the push stream opening, a poll, or a write the server refused because calcify's copy was out of date); and, where JMAP push is set up, whether its stream is connected and has proved healthy |
 | `GET /members` | Every member. Admin only |
 | `PATCH /members/{id}` | Rename a member; the id does not change. Admin only |
@@ -433,6 +565,11 @@ Calcify serves its own front end from the same server, so everything is
 same-origin. Sign-in sets an `HttpOnly`, `SameSite=Strict` session cookie,
 which every call and the stream use. `SameSite=Strict` is the CSRF defense, so
 mutations need no separate CSRF token.
+
+The built front end is served at `/`. A path that is not under `/api` or
+`/auth` and is not one of the front end's files returns its index page, so the
+client's own routes survive a reload. A sign-in that fails sends the browser
+to a page of the front end that says so in plain words, not to a JSON error.
 
 The front end opens the stream with `fetch()` and parses SSE frames itself
 rather than using `EventSource`, since we own the client. Because every
@@ -522,6 +659,17 @@ one test task that carried the three `X-CALCIFY-*` properties.
 | Un-complete | `STATUS:NEEDS-ACTION`. `COMPLETED` and `PERCENT-COMPLETE` are removed | Kept |
 | Delete | Deletes the object from the server. It is not marked `CANCELLED` | n/a |
 
+A second run the same day, on a task that carried `STATUS:IN-PROCESS`, a
+`COMMENT` and a fourth, made-up `X-CALCIFY-*` property:
+
+| Action in Reminders | `STATUS:IN-PROCESS` | `COMMENT` | Fourth `X-CALCIFY-*` |
+| --- | --- | --- | --- |
+| Rename | Replaced with `NEEDS-ACTION` | Kept | Kept |
+| Complete, then un-complete | n/a | Kept | Kept |
+
+So in progress cannot live in `STATUS`, and a calcify property beside a
+`COMMENT` can carry blocked and its reason (see 6.10).
+
 ## 11. What has not been tested
 
 These were the main risks. Four of the six are now answered; 3 and 4 remain.
@@ -562,6 +710,14 @@ forward without writing `COMPLETED`.
    the database.
 2. **Per-member CalDAV accounts.** One shared account is the decision for now
    and may be revisited.
-3. **Recently completed tasks on the stream.** The stream drops a task once it
-   is done. Whether the client should still show today's completed tasks, and
-   so whether the snapshot carries them, is not decided.
+3. **When a task shows up.** The first client shows every open task. Hiding a
+   task until some days before it is due, and a "coming up" view, are for the
+   client to decide and need nothing new from the server (see 5.4).
+4. **Waiting on another task.** A blocked task carries only a line of text.
+   Naming the task it waits on, and unblocking when that task is done, are not
+   designed.
+5. **A record of each step.** Who started or blocked a task, and when, is not
+   kept (see 6.10).
+
+Decided since the first draft: tasks completed today are not on the stream.
+The client reads them with the finished-tasks call (see 6.5).

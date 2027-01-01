@@ -121,9 +121,7 @@ def test_a_postpone_body_of_the_wrong_shape_is_rejected(signed_in: TestClient, b
 @pytest.mark.parametrize(
     ('method', 'path', 'body'),
     [
-        ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home', 'due_rule': {'kind': 'same_day'}}),
         ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home', 'change_open_instances': True}),
-        ('PATCH', '/api/templates/bins', {'due_rule': {'kind': 'same_day'}}),
         ('PATCH', '/api/templates/bins', {'change_open_instances': True}),
     ],
 )

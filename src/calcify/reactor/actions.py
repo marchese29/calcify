@@ -14,10 +14,10 @@ from zoneinfo import ZoneInfo
 
 from calcify.model.assignment import UnknownMember, assign
 from calcify.model.changes import TemplateUpdated
-from calcify.model.instances import copied, instance_after, scheduled_due, with_copied
+from calcify.model.instances import copied, instance_after, scheduled_occurrence, with_copied
 from calcify.model.kept_etags import KeptETags
 from calcify.model.ports import Conflict, Definitions, NotFound, TaskReader, TaskWriter
-from calcify.model.schedules import first_due
+from calcify.model.schedules import due_of, first_occurrence
 from calcify.model.tasks import DueDate, ListId, Member, Task, TaskStatus, TaskUid, TemplateId
 from calcify.model.templates import KEEP, Action, CreateAction, InstanceChanges, Template, UpdateAction
 from calcify.reactor.follow_ups import FollowUps
@@ -211,7 +211,7 @@ class TaskActions:
             _log.info('task %r was changed or deleted elsewhere, so it is left alone', uid)
 
     def _due_again(self, task: Task, template: Template) -> DueDate | None:
-        """When an open instance is due by its template's schedule as it now is."""
+        """When an open instance is due by its template's schedule and due rule as they now are."""
         for previous in self._reader.tasks():
             if previous.uid != task.prev_uid:
                 continue
@@ -224,6 +224,6 @@ class TaskActions:
                 case _:
                     at = None
             if at is not None:
-                return scheduled_due(template, previous, at=at, timezone=self._timezone)
+                return due_of(scheduled_occurrence(template, previous, at=at, timezone=self._timezone))
         today = self._now().astimezone(self._timezone).date()
-        return first_due(template.schedule, today=today, timezone=self._timezone)
+        return due_of(first_occurrence(template.schedule, template.due_rule, today=today, timezone=self._timezone))

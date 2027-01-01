@@ -15,7 +15,7 @@ from calcify.db import NoSuchTemplate
 from calcify.model.assignment import assign, assignee_in_turn
 from calcify.model.instances import new_instance
 from calcify.model.ports import NotFound
-from calcify.model.schedules import first_due, one_time_due
+from calcify.model.schedules import due_of, first_occurrence, one_time_occurrence
 
 router = APIRouter(prefix='/templates', tags=['templates'])
 
@@ -66,8 +66,8 @@ async def create_instance(template_id: TemplateId, body: InstanceCreate, context
         due = body.due
         if due is None:
             today = datetime.fromtimestamp(context.clock(), context.timezone).date()
-            schedule_due = one_time_due if one_time else first_due
-            due = schedule_due(template.schedule, today=today, timezone=context.timezone)
+            occurrence = one_time_occurrence if one_time else first_occurrence
+            due = due_of(occurrence(template.schedule, template.due_rule, today=today, timezone=context.timezone))
         instance = new_instance(
             template,
             uid=str(uuid4()),

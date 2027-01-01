@@ -17,11 +17,15 @@ from calcify.model.templates import (
     AfterCompletionSchedule,
     CalendarSchedule,
     CreateAction,
+    DueRule,
+    DueWindow,
     FixedAssignee,
     InstanceChanges,
+    NoDeadline,
     NoSchedule,
     OffsetDue,
     RotationAssignee,
+    SameDay,
     Schedule,
     ScheduleDue,
     Template,
@@ -171,24 +175,37 @@ def test_the_list_of_the_new_instance(named: str | None, expected: str):
     asyncio.run(run())
 
 
+A_WEEK = DueWindow(CalendarDuration(days=7))
+EVERY_FOUR_DAYS = AfterCompletionSchedule(CalendarDuration(days=4))
+
+
 @pytest.mark.parametrize(
-    ('schedule', 'due', 'expected'),
+    ('schedule', 'rule', 'due', 'expected'),
     [
         pytest.param(
-            NoSchedule(), OffsetDue(FOUR_HOURS), datetime(2027, 1, 15, 3, 30, tzinfo=TIMEZONE), id='hours after'
+            NoSchedule(),
+            A_WEEK,
+            OffsetDue(FOUR_HOURS),
+            datetime(2027, 1, 15, 3, 30, tzinfo=TIMEZONE),
+            id='hours after, whatever the rule',
         ),
-        pytest.param(NoSchedule(), OffsetDue(ONE_DAY), date(2027, 1, 15), id='a day after'),
-        pytest.param(
-            AfterCompletionSchedule(CalendarDuration(days=4)), ScheduleDue(), date(2027, 1, 18), id='after completion'
-        ),
-        pytest.param(NoSchedule(), ScheduleDue(), None, id='no schedule'),
+        pytest.param(NoSchedule(), NoDeadline(), OffsetDue(ONE_DAY), date(2027, 1, 15), id='a day after'),
+        pytest.param(EVERY_FOUR_DAYS, SameDay(), ScheduleDue(), date(2027, 1, 18), id='after completion'),
+        pytest.param(EVERY_FOUR_DAYS, A_WEEK, ScheduleDue(), date(2027, 1, 25), id='a window'),
+        pytest.param(NoSchedule(), SameDay(), ScheduleDue(), date(2027, 1, 14), id='no schedule'),
+        pytest.param(EVERY_FOUR_DAYS, NoDeadline(), ScheduleDue(), None, id='no deadline'),
     ],
 )
-def test_when_the_new_instance_is_due(schedule: Schedule, due: ActionDue, expected: DueDate | None):
+@pytest.mark.parametrize('created', ['bins', 'other'], ids=['its own template', 'another template'])
+def test_when_the_new_instance_is_due(
+    created: TemplateId, schedule: Schedule, rule: DueRule, due: ActionDue, expected: DueDate | None
+):
     async def run():
-        task = await made(create('bins', due=due), completed_bin(EVENING), made_from('bins', schedule=schedule))
+        template = replace(made_from(created, schedule=schedule, due_rule=rule), alarm=ALARM)
 
-        assert task.due == expected
+        task = await made(create(created, due=due), completed_bin(EVENING), template)
+
+        assert (task.due, task.alarm) == (expected, None if expected is None else ALARM)
 
     asyncio.run(run())
 
@@ -204,7 +221,7 @@ def test_a_calendar_schedule_skips_the_previous_due_day_of_its_own_template(crea
         monday = datetime(2027, 1, 18, 20, tzinfo=UTC)
         instance = completed_bin(monday, due=date(2027, 1, 19))
 
-        task = await made(create(created), instance, made_from(created, schedule=tuesdays))
+        task = await made(create(created), instance, made_from(created, schedule=tuesdays, due_rule=SameDay()))
 
         assert task.due == expected
 
@@ -222,7 +239,7 @@ def test_a_calendar_schedule_skips_the_previous_due_day_of_its_own_template(crea
 def test_the_next_instance_counts_from_a_postponed_due_date(postponed_to: date, completed: date, expected: date):
     async def run():
         tuesdays = CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5))
-        bins = made_from('bins', create('bins'), schedule=tuesdays)
+        bins = made_from('bins', create('bins'), schedule=tuesdays, due_rule=SameDay())
         world, _ = await real_world(bins)
         async with started(world):
             _ = await world.add('bin', 'bins', due=date(2027, 1, 19))
@@ -247,7 +264,9 @@ def test_a_completion_without_a_time_is_due_from_when_it_counts(at: datetime, ex
     async def run():
         schedule = AfterCompletionSchedule(CalendarDuration(days=4))
 
-        task = await made(create('bins'), completed_bin(None), made_from('bins', schedule=schedule), at=at)
+        bins = made_from('bins', schedule=schedule, due_rule=SameDay())
+
+        task = await made(create('bins'), completed_bin(None), bins, at=at)
 
         assert (task.uid, task.due) == (BIN_FIRST_WITHOUT_A_TIME, expected)
 
@@ -255,16 +274,16 @@ def test_a_completion_without_a_time_is_due_from_when_it_counts(at: datetime, ex
 
 
 @pytest.mark.parametrize(
-    ('schedule', 'due', 'alarm'),
+    ('rule', 'due', 'alarm'),
     [
-        pytest.param(AfterCompletionSchedule(ONE_DAY), ScheduleDue(), ALARM, id='due by the schedule'),
-        pytest.param(NoSchedule(), OffsetDue(FOUR_HOURS), ALARM, id='due by an offset'),
-        pytest.param(NoSchedule(), ScheduleDue(), None, id='not due'),
+        pytest.param(SameDay(), ScheduleDue(), ALARM, id='due by the schedule'),
+        pytest.param(NoDeadline(), OffsetDue(FOUR_HOURS), ALARM, id='due by an offset'),
+        pytest.param(NoDeadline(), ScheduleDue(), None, id='not due'),
     ],
 )
-def test_the_alarm_is_copied_only_with_a_due_date(schedule: Schedule, due: ActionDue, alarm: Alarm | None):
+def test_the_alarm_is_copied_only_with_a_due_date(rule: DueRule, due: ActionDue, alarm: Alarm | None):
     async def run():
-        alarmed = replace(made_from('bins', schedule=schedule), alarm=ALARM)
+        alarmed = replace(made_from('bins', schedule=AfterCompletionSchedule(ONE_DAY), due_rule=rule), alarm=ALARM)
 
         task = await made(create('bins', due=due), completed_bin(), alarmed)
 

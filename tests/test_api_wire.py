@@ -58,6 +58,7 @@ from calcify.model.templates import (
     FixedAssignee,
     InstanceChanges,
     NoAssignee,
+    NoDeadline,
     NoSchedule,
     OffsetDue,
     RotationAssignee,
@@ -238,6 +239,7 @@ def _template(*actions: Action, schedule: Schedule | None = None, assignee: Assi
         alarm=Alarm(CalendarDuration(seconds=3600)),
         list_id='home',
         schedule=NoSchedule() if schedule is None else schedule,
+        due_rule=NoDeadline(),
         assignee=NoAssignee() if assignee is None else assignee,
         on_completed=actions,
         apply_edits_to_open_instances=False,
@@ -344,6 +346,7 @@ def test_a_template_event_holds_the_whole_template(
         'alarm': {'before_due': 'PT1H'},
         'list_id': 'home',
         'schedule': {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY;BYDAY=TU', 'starts': '2027-01-05', 'time': '19:30:00'},
+        'due_rule': {'kind': 'no_deadline'},
         'assignee': {'kind': 'nobody'},
         'on_completed': [
             {'kind': 'create', 'template_id': 'bins', 'due': {'kind': 'schedule'}, 'list_id': None},

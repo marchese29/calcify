@@ -21,7 +21,7 @@ class InvalidSchedule(ValueError):
 
 @dataclass(frozen=True, slots=True)
 class CalendarSchedule:
-    """Due at the next point of a repeating calendar pattern."""
+    """The schedule date is the next point of a repeating calendar pattern."""
 
     pattern: str
     """The value of an RRULE, such as ``FREQ=WEEKLY;BYDAY=TU``."""
@@ -38,7 +38,7 @@ class CalendarSchedule:
 
 @dataclass(frozen=True, slots=True)
 class AfterCompletionSchedule:
-    """Due this long after the previous instance was completed."""
+    """The schedule date is this long after the previous instance was completed."""
 
     interval: CalendarDuration | Months
     time: TimeOfDay | None = None
@@ -55,7 +55,7 @@ class AfterCompletionSchedule:
 
 @dataclass(frozen=True, slots=True)
 class NoSchedule:
-    """No due date."""
+    """The schedule date is the day the instance is made."""
 
 
 type Schedule = CalendarSchedule | AfterCompletionSchedule | NoSchedule
@@ -96,7 +96,7 @@ type DueRule = SameDay | DueWindow | NoDeadline
 
 @dataclass(frozen=True, slots=True)
 class ScheduleDue:
-    """Due per the created template's schedule."""
+    """Due per the created template's schedule and due rule."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -182,6 +182,7 @@ class Template:
     list_id: ListId
     """The default list for instances."""
     schedule: Schedule
+    due_rule: DueRule
     assignee: AssigneeRule
     """Who a new instance goes to."""
     on_completed: tuple[Action, ...]

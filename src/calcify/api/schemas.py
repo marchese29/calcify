@@ -259,7 +259,7 @@ type TemplateAlarm = Annotated[Alarm, AfterValidator(_before_due)]
 
 
 class CalendarSchedule(Schema):
-    """Due at the next point of a repeating calendar pattern, e.g. bins out every Tuesday."""
+    """The schedule date is the next point of a repeating calendar pattern, e.g. bins out every Tuesday."""
 
     kind: Literal['calendar'] = 'calendar'
     pattern: str
@@ -270,7 +270,7 @@ class CalendarSchedule(Schema):
 
 
 class AfterCompletionSchedule(Schema):
-    """Due a fixed duration after the previous instance was completed, e.g. water plants 4 days after last done."""
+    """The schedule date is this long after the previous instance was completed, e.g. water plants 4 days later."""
 
     kind: Literal['after_completion'] = 'after_completion'
     interval: Interval
@@ -278,7 +278,7 @@ class AfterCompletionSchedule(Schema):
 
 
 class NoSchedule(Schema):
-    """No due date: the instance is always available."""
+    """The schedule date is the day the instance is made."""
 
     kind: Literal['none'] = 'none'
 
@@ -314,7 +314,7 @@ type AssigneeRule = Annotated[FixedAssignee | RotationAssignee | NoAssignee, Fie
 
 
 class ScheduleDue(Schema):
-    """Due per the created template's own schedule."""
+    """Due per the created template's own schedule and due rule."""
 
     kind: Literal['schedule'] = 'schedule'
 
@@ -418,6 +418,7 @@ class TemplateCreate(Schema):
     list_id: ListId
     """Default list for the template's instances."""
     schedule: Schedule = NoSchedule()
+    due_rule: DueRule = SameDay()
     assignee: AssigneeRule = NoAssignee()
     """Who a new instance goes to."""
     on_completed: list[Action] = []
@@ -433,8 +434,8 @@ class TemplatePatch(Schema):
     """
 
     summary: TemplateSummary = Field(default_factory=str)
-    """The default is never read, nor are those of ``list_id``, ``schedule``, ``assignee``, ``on_completed`` and
-    ``settings``.
+    """The default is never read, nor are those of ``list_id``, ``schedule``, ``due_rule``, ``assignee``,
+    ``on_completed`` and ``settings``.
     """
     description: TemplateText | None = None
     priority: Priority | None = None
@@ -442,6 +443,7 @@ class TemplatePatch(Schema):
     alarm: TemplateAlarm | None = None
     list_id: ListId = Field(default_factory=str)
     schedule: Schedule = Field(default_factory=NoSchedule)
+    due_rule: DueRule = Field(default_factory=SameDay)
     assignee: AssigneeRule = Field(default_factory=NoAssignee)
     on_completed: list[Action] = Field(default_factory=list)
     settings: TemplateSettings = Field(default_factory=TemplateSettings)

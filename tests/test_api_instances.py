@@ -22,10 +22,14 @@ from calcify.model.templates import (
     AfterCompletionSchedule,
     AssigneeRule,
     CalendarSchedule,
+    DueRule,
+    DueWindow,
     FixedAssignee,
     NoAssignee,
+    NoDeadline,
     NoSchedule,
     RotationAssignee,
+    SameDay,
     Schedule,
     Template,
 )
@@ -39,8 +43,9 @@ ALARM = Alarm(CalendarDuration.parse('PT15M'))
 P4D = AfterCompletionSchedule(CalendarDuration.parse('P4D'))
 TUESDAYS = CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5))
 
+A_WEEK = DueWindow(CalendarDuration(days=7))
 BINS = a_template()
-"""In ``CHORES``, with no schedule."""
+"""In ``CHORES``, with no schedule and no deadline."""
 FULL = replace(
     BINS,
     id='full',
@@ -49,6 +54,7 @@ FULL = replace(
     categories=('home', 'outside'),
     alarm=ALARM,
     schedule=P4D,
+    due_rule=SameDay(),
 )
 """Sets every field that an instance takes from its template."""
 HOMELESS = replace(BINS, id='homeless', list_id='nowhere')
@@ -198,11 +204,24 @@ def test_an_instance_is_ordinary_unless_asked_for_once(run: Callable[[Test], Non
     run(test)
 
 
-def test_an_instance_made_to_do_once_is_due_today(run: Callable[[Test], None]):
+@pytest.mark.parametrize(
+    ('rule', 'due'),
+    [
+        pytest.param(SameDay(), TODAY, id='same day'),
+        pytest.param(A_WEEK, date(2027, 1, 22), id='a window'),
+        pytest.param(NoDeadline(), None, id='no deadline'),
+    ],
+)
+@pytest.mark.parametrize('schedule', [NoSchedule(), TUESDAYS, P4D], ids=['none', 'calendar', 'after completion'])
+def test_an_instance_made_to_do_once_is_due_by_the_rule_from_today(
+    run: Callable[[Test], None], schedule: Schedule, rule: DueRule, due: date | None
+):
     async def test(calcify: Calcify):
-        stored = await calcify.start(replace(BINS, schedule=TUESDAYS), {'one_time': True})
+        template = replace(BINS, schedule=schedule, due_rule=rule, alarm=ALARM)
 
-        assert stored.due == TODAY
+        stored = await calcify.start(template, {'one_time': True})
+
+        assert (stored.due, stored.alarm) == (due, None if due is None else ALARM)
 
     run(test)
 
@@ -275,28 +294,35 @@ def test_what_the_body_names_is_used(
 
 
 @pytest.mark.parametrize(
-    ('schedule', 'today', 'due'),
+    ('schedule', 'rule', 'today', 'due'),
     [
-        pytest.param(NoSchedule(), TODAY, None, id='no schedule'),
-        pytest.param(P4D, TODAY, TODAY, id='after completion'),
+        pytest.param(NoSchedule(), SameDay(), TODAY, TODAY, id='no schedule'),
+        pytest.param(NoSchedule(), A_WEEK, TODAY, date(2027, 1, 22), id='no schedule, a window'),
+        pytest.param(NoSchedule(), NoDeadline(), TODAY, None, id='no deadline'),
+        pytest.param(TUESDAYS, NoDeadline(), TODAY, None, id='no deadline, calendar'),
+        pytest.param(P4D, SameDay(), TODAY, TODAY, id='after completion'),
         pytest.param(
             replace(P4D, time=time(19, 30)),
+            SameDay(),
             TODAY,
             datetime(2027, 1, 15, 19, 30, tzinfo=TIMEZONE),
             id='after completion, at a time',
         ),
-        pytest.param(TUESDAYS, date(2027, 1, 19), date(2027, 1, 19), id='on a day of the pattern'),
-        pytest.param(TUESDAYS, TODAY, date(2027, 1, 19), id='on another day'),
-        pytest.param(replace(TUESDAYS, starts=date(2027, 2, 1)), TODAY, date(2027, 2, 2), id='not started yet'),
+        pytest.param(TUESDAYS, SameDay(), date(2027, 1, 19), date(2027, 1, 19), id='on a day of the pattern'),
+        pytest.param(TUESDAYS, SameDay(), TODAY, date(2027, 1, 19), id='on another day'),
+        pytest.param(TUESDAYS, A_WEEK, TODAY, date(2027, 1, 26), id='a window'),
+        pytest.param(
+            replace(TUESDAYS, starts=date(2027, 2, 1)), SameDay(), TODAY, date(2027, 2, 2), id='not started yet'
+        ),
     ],
 )
-def test_the_schedule_gives_the_due_date(
-    run: Callable[[Test], None], clock: Clock, schedule: Schedule, today: date, due: DueDate | None
+def test_the_schedule_and_the_due_rule_give_the_due_date(
+    run: Callable[[Test], None], clock: Clock, schedule: Schedule, rule: DueRule, today: date, due: DueDate | None
 ):
     async def test(calcify: Calcify):
         clock.now = datetime.combine(today, time(12), TIMEZONE).timestamp()
 
-        assert (await calcify.start(replace(BINS, schedule=schedule))).due == due
+        assert (await calcify.start(replace(BINS, schedule=schedule, due_rule=rule))).due == due
 
     run(test)
 
@@ -309,7 +335,7 @@ def test_today_is_the_households_day(run: Callable[[Test], None], clock: Clock, 
     async def test(calcify: Calcify):
         clock.now = datetime.fromisoformat(now).timestamp()
 
-        assert (await calcify.start(replace(BINS, schedule=P4D))).due == due
+        assert (await calcify.start(replace(BINS, schedule=P4D, due_rule=SameDay()))).due == due
 
     run(test)
 

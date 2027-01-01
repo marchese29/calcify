@@ -14,8 +14,12 @@ from calcify.model.tasks import Alarm, DueDate, Task, TaskStatus
 from calcify.model.templates import (
     AfterCompletionSchedule,
     CalendarSchedule,
+    DueRule,
+    DueWindow,
     FixedAssignee,
+    NoDeadline,
     NoSchedule,
+    SameDay,
     Schedule,
     Template,
     UpdateAction,
@@ -52,9 +56,12 @@ BINS = replace(
     priority=1,
     categories=('outside',),
     alarm=ALARM,
+    due_rule=SameDay(),
     apply_edits_to_open_instances=True,
 )
 RENAMED = replace(BINS, summary='New')
+UNDATED = replace(BINS, due_rule=NoDeadline())
+"""``BINS``, whose instances have no due date."""
 
 
 async def bins_world(template: Template = BINS) -> tuple[World, RefusingStore]:
@@ -167,6 +174,8 @@ OFF = replace(BINS, apply_edits_to_open_instances=False)
         pytest.param(BINS, replace(BINS, list_id=ERRANDS.id), id='the list'),
         pytest.param(BINS, replace(BINS, assignee=FixedAssignee('a')), id='the assignee rule'),
         pytest.param(BINS, replace(BINS, on_completed=(UpdateAction('bins', RENAME),)), id='the actions'),
+        pytest.param(BINS, UNDATED, id='the due rule'),
+        pytest.param(UNDATED, replace(BINS, due_rule=DueWindow(CalendarDuration(days=7))), id='gaining a deadline'),
         pytest.param(BINS, OFF, id='the setting turned off'),
         pytest.param(OFF, BINS, id='the setting turned on'),
         pytest.param(OFF, replace(OFF, summary='New'), id='the title, with the setting off'),
@@ -304,7 +313,7 @@ def test_a_schedule_without_a_due_date_takes_it_from_an_instance_after_a_skip():
         world, _ = await bins_world()
         _ = await add_instance_after_a_skip(world, alarm=ALARM)
 
-        await edit(world, replace(BINS, schedule=IN_THREE_DAYS), replace(BINS, schedule=NoSchedule()))
+        await edit(world, replace(BINS, schedule=IN_THREE_DAYS), replace(UNDATED, schedule=NoSchedule()))
 
         assert (world.held('one').due, world.held('one').alarm) == (None, None)
 
@@ -351,17 +360,35 @@ def test_an_instance_with_no_predecessor_is_due_from_today():
 
 
 @pytest.mark.parametrize(
-    ('schedules', 'due', 'alarm', 'expected'),
+    ('schedules', 'rule', 'due', 'alarm', 'expected'),
     [
-        pytest.param((NoSchedule(), IN_THREE_DAYS), None, None, (date(2026, 12, 30), ALARM), id='gains a due date'),
-        pytest.param((IN_THREE_DAYS, NoSchedule()), OLD_DUE, ALARM, (None, None), id='loses its due date'),
         pytest.param(
-            (NoSchedule(), IN_THREE_DAYS), OLD_DUE, THEIR_ALARM, (date(2026, 12, 30), ALARM), id='keeps a due date'
+            (NoSchedule(), IN_THREE_DAYS), SameDay(), None, None, (date(2026, 12, 30), ALARM), id='gains a due date'
+        ),
+        pytest.param(
+            (IN_THREE_DAYS, NoSchedule()), NoDeadline(), OLD_DUE, ALARM, (None, None), id='loses its due date'
+        ),
+        pytest.param(
+            (IN_THREE_DAYS, NoSchedule()),
+            DueWindow(CalendarDuration(days=7)),
+            OLD_DUE,
+            ALARM,
+            (date(2027, 1, 6), ALARM),
+            id='due by the rule',
+        ),
+        pytest.param(
+            (NoSchedule(), IN_THREE_DAYS),
+            SameDay(),
+            OLD_DUE,
+            THEIR_ALARM,
+            (date(2026, 12, 30), ALARM),
+            id='keeps a due date',
         ),
     ],
 )
 def test_a_schedule_edit_sets_the_alarm_with_the_due_date(
     schedules: tuple[Schedule, Schedule],
+    rule: DueRule,
     due: DueDate | None,
     alarm: Alarm | None,
     expected: tuple[DueDate | None, Alarm | None],
@@ -373,7 +400,7 @@ def test_a_schedule_edit_sets_the_alarm_with_the_due_date(
         )
         old, new = schedules
 
-        await edit(world, replace(BINS, schedule=old), replace(BINS, schedule=new))
+        await edit(world, replace(BINS, schedule=old, due_rule=rule), replace(BINS, schedule=new, due_rule=rule))
 
         new_due, new_alarm = expected
         assert replace(world.held('one'), etag='') == replace(before, etag='', due=new_due, alarm=new_alarm)

@@ -8,13 +8,25 @@ import pytest
 from calcify import codec
 from calcify.model.duration import CalendarDuration, Months
 from calcify.model.ports import UnwritableTask, WrongStatus
-from calcify.model.schedules import first_due, next_due, offset_due, one_time_due, postponed
+from calcify.model.schedules import (
+    Occurrence,
+    due_of,
+    first_occurrence,
+    next_occurrence,
+    offset_due,
+    one_time_occurrence,
+    postponed,
+)
 from calcify.model.tasks import Alarm, DueDate, Task, TaskStatus
 from calcify.model.templates import (
     AfterCompletionSchedule,
     CalendarSchedule,
+    DueRule,
+    DueWindow,
     InvalidSchedule,
+    NoDeadline,
     NoSchedule,
+    SameDay,
     Schedule,
 )
 
@@ -102,7 +114,7 @@ def shown(due: DueDate | None) -> str | None:
             None,
             '2027-01-05T16:00:00-08:00',
         ),
-        (NoSchedule(), noon(2027, 1, 5), TUESDAY, None),
+        (NoSchedule(), datetime(2027, 1, 5, 7, 30, tzinfo=UTC), TUESDAY, '2027-01-04'),
         # months, from the household's day: this is still 31 January
         (AfterCompletionSchedule(Months(1)), datetime(2035, 2, 1, 5, tzinfo=UTC), date(2035, 3, 10), '2035-02-28'),
         (
@@ -119,12 +131,16 @@ def test_next_due(
     previous_due: DueDate | None,
     due: str | None,
 ):
-    assert shown(next_due(schedule, completed=completed, previous_due=previous_due, timezone=LA)) == due
+    following = next_occurrence(schedule, SameDay(), finished=completed, previous_due=previous_due, timezone=LA)
+
+    assert shown(due_of(following)) == due
 
 
-def test_next_due_in_months_past_the_year_9999_overflows():
+def test_next_occurrence_in_months_past_the_year_9999_overflows():
+    schedule = AfterCompletionSchedule(Months(1))
+
     with pytest.raises(OverflowError):
-        next_due(AfterCompletionSchedule(Months(1)), completed=noon(9999, 12, 1), previous_due=None, timezone=LA)
+        next_occurrence(schedule, NoDeadline(), finished=noon(9999, 12, 1), previous_due=None, timezone=LA)
 
 
 @pytest.mark.parametrize(
@@ -137,11 +153,11 @@ def test_next_due_in_months_past_the_year_9999_overflows():
         (AfterCompletionSchedule(CalendarDuration(days=4)), TUESDAY, '2027-01-05'),
         (AfterCompletionSchedule(CalendarDuration(days=4), time(8)), TUESDAY, '2027-01-05T08:00:00-08:00'),
         (AfterCompletionSchedule(CalendarDuration(seconds=4 * 3600)), TUESDAY, '2027-01-05'),
-        (NoSchedule(), TUESDAY, None),
+        (NoSchedule(), TUESDAY, '2027-01-05'),
     ],
 )
 def test_first_due(schedule: Schedule, today: date, due: str | None):
-    assert shown(first_due(schedule, today=today, timezone=LA)) == due
+    assert shown(due_of(first_occurrence(schedule, SameDay(), today=today, timezone=LA))) == due
 
 
 @pytest.mark.parametrize(
@@ -157,12 +173,165 @@ def test_first_due(schedule: Schedule, today: date, due: str | None):
             '2027-01-08T19:30:00-08:00',
         ),
         (AfterCompletionSchedule(CalendarDuration(days=4)), date(2027, 1, 8), '2027-01-08'),
-        (NoSchedule(), date(2027, 1, 8), None),
+        (NoSchedule(), date(2027, 1, 8), '2027-01-08'),
     ],
     ids=['between two points', 'not started', 'no point left', 'at a time', 'after completion', 'no schedule'],
 )
-def test_a_one_time_instance_is_due_the_day_it_is_made(schedule: Schedule, today: date, due: str | None):
-    assert shown(one_time_due(schedule, today=today, timezone=LA)) == due
+def test_a_one_time_instance_is_due_the_day_it_is_made(schedule: Schedule, today: date, due: str):
+    occurrence = one_time_occurrence(schedule, SameDay(), today=today, timezone=LA)
+
+    assert (occurrence.schedule_date, shown(occurrence.due)) == (today, due)
+
+
+A_WEEK = DueWindow(CalendarDuration(days=7))
+TENTH = CalendarSchedule('FREQ=MONTHLY;BYMONTHDAY=10', date(2035, 1, 1))
+
+
+def dates(occurrence: Occurrence | None) -> tuple[str, str | None]:
+    """The schedule date and the due date."""
+    assert occurrence is not None
+    return occurrence.schedule_date.isoformat(), shown(occurrence.due)
+
+
+def test_the_first_occurrence_is_due_the_window_after_its_schedule_date():
+    first = first_occurrence(TENTH, A_WEEK, today=date(2035, 1, 2), timezone=LA)
+
+    assert dates(first) == ('2035-01-10', '2035-01-17')
+
+
+@pytest.mark.parametrize(
+    ('rule', 'finished', 'previous_due', 'expected'),
+    [
+        (A_WEEK, noon(2035, 1, 5), date(2035, 1, 17), ('2035-02-10', '2035-02-17')),
+        (A_WEEK, noon(2035, 1, 12), date(2035, 1, 17), ('2035-02-10', '2035-02-17')),
+        (A_WEEK, noon(2035, 2, 10), date(2035, 1, 17), ('2035-03-10', '2035-03-17')),
+        (A_WEEK, noon(2035, 1, 5), None, ('2035-01-10', '2035-01-17')),
+        (NoDeadline(), noon(2035, 1, 5), date(2035, 3, 17), ('2035-01-10', None)),
+        (A_WEEK, noon(2035, 1, 5), date(1, 1, 3), ('2035-01-10', '2035-01-17')),
+    ],
+    ids=[
+        'done early',
+        'done before it was due',
+        'done late',
+        'no previous due date',
+        'no deadline',
+        'a previous due date in the year 1',
+    ],
+)
+def test_the_next_point_follows_the_previous_due_date_less_the_window(
+    rule: DueRule, finished: datetime, previous_due: date | None, expected: tuple[str, str | None]
+):
+    following = next_occurrence(TENTH, rule, finished=finished, previous_due=previous_due, timezone=LA)
+
+    assert dates(following) == expected
+
+
+def test_the_window_taken_off_is_the_one_the_template_now_has():
+    # made due on the 17th by a window of a week, which now counts as for the 15th
+    daily = CalendarSchedule('FREQ=DAILY', date(2035, 1, 1))
+    two_days = DueWindow(CalendarDuration(days=2))
+
+    following = next_occurrence(daily, two_days, finished=noon(2035, 1, 5), previous_due=date(2035, 1, 17), timezone=LA)
+
+    assert dates(following) == ('2035-01-16', '2035-01-18')
+
+
+# The clocks change on 11 March and 4 November 2035.
+@pytest.mark.parametrize(
+    ('today', 'at', 'due'),
+    [
+        (date(2035, 3, 5), time(9), '2035-03-12T09:00:00-07:00'),
+        (date(2035, 11, 1), time(9), '2035-11-08T09:00:00-08:00'),
+        (date(2035, 3, 11), time(2, 30), '2035-03-18T02:30:00-07:00'),
+        (date(2035, 3, 4), time(2, 30), '2035-03-11T03:30:00-07:00'),
+    ],
+    ids=['clocks forward', 'clocks back', 'skipped on the schedule date', 'skipped on the due date'],
+)
+def test_the_time_of_day_is_put_on_the_due_day(today: date, at: time, due: str):
+    schedule = CalendarSchedule('FREQ=DAILY', date(2035, 1, 1), at)
+
+    assert dates(first_occurrence(schedule, A_WEEK, today=today, timezone=LA)) == (today.isoformat(), due)
+
+
+@pytest.mark.parametrize(
+    ('finished', 'expected'),
+    [
+        (noon(2035, 1, 5), ('2035-01-05', '2035-01-12T16:00:00-08:00')),
+        # across the clock change, at the same clock time
+        (noon(2035, 3, 8), ('2035-03-08', '2035-03-15T16:00:00-07:00')),
+        # the schedule date is the household's day of the moment the interval gives
+        (datetime(2035, 1, 5, 22, tzinfo=LA), ('2035-01-06', '2035-01-13T02:00:00-08:00')),
+    ],
+)
+def test_a_window_moves_the_time_that_an_interval_in_hours_gives(finished: datetime, expected: tuple[str, str]):
+    every_four_hours = AfterCompletionSchedule(CalendarDuration(seconds=4 * 3600))
+
+    following = next_occurrence(every_four_hours, A_WEEK, finished=finished, previous_due=None, timezone=LA)
+
+    assert dates(following) == expected
+
+
+NO_SCHEDULE_RULES = [
+    pytest.param(SameDay(), '2035-01-05', id='same day'),
+    pytest.param(A_WEEK, '2035-01-12', id='a window'),
+    pytest.param(NoDeadline(), None, id='no deadline'),
+]
+
+
+@pytest.mark.parametrize(('rule', 'due'), NO_SCHEDULE_RULES)
+def test_with_no_schedule_the_schedule_date_is_the_day_the_instance_is_made(rule: DueRule, due: str | None):
+    started = first_occurrence(NoSchedule(), rule, today=date(2035, 1, 5), timezone=LA)
+    # 20:00 on the 5th for the household
+    finished = datetime(2035, 1, 6, 4, tzinfo=UTC)
+    following = next_occurrence(NoSchedule(), rule, finished=finished, previous_due=date(2035, 3, 1), timezone=LA)
+
+    assert [dates(started), dates(following)] == [('2035-01-05', due)] * 2
+
+
+@pytest.mark.parametrize(
+    ('schedule', 'following_date'),
+    [
+        (CalendarSchedule('FREQ=DAILY', date(2035, 1, 1), time(9)), '2035-01-05'),
+        (AfterCompletionSchedule(CalendarDuration(days=1), time(9)), '2035-01-05'),
+        (AfterCompletionSchedule(CalendarDuration(seconds=24 * 3600)), '2035-01-05'),
+        (NoSchedule(), '2035-01-04'),
+    ],
+    ids=['calendar', 'after completion', 'after completion in hours', 'none'],
+)
+def test_no_deadline_keeps_the_schedule_date_and_gives_no_due_date(schedule: Schedule, following_date: str):
+    finished = noon(2035, 1, 4)
+
+    following = next_occurrence(schedule, NoDeadline(), finished=finished, previous_due=None, timezone=LA)
+    first = first_occurrence(schedule, NoDeadline(), today=date(2035, 1, 5), timezone=LA)
+    once = one_time_occurrence(schedule, NoDeadline(), today=date(2035, 1, 5), timezone=LA)
+
+    assert dates(first) == dates(once) == ('2035-01-05', None)
+    assert dates(following) == (following_date, None)
+
+
+@pytest.mark.parametrize(
+    'schedule',
+    [
+        CalendarSchedule('FREQ=DAILY', date(2027, 1, 1)),
+        AfterCompletionSchedule(CalendarDuration(days=1)),
+        AfterCompletionSchedule(CalendarDuration(seconds=3600)),
+        NoSchedule(),
+    ],
+    ids=['calendar', 'after completion', 'after completion in hours', 'none'],
+)
+def test_a_window_past_the_year_9999_overflows(schedule: Schedule):
+    with pytest.raises(OverflowError):
+        next_occurrence(schedule, A_WEEK, finished=noon(9999, 12, 26), previous_due=None, timezone=LA)
+
+
+def test_a_previous_due_date_with_no_day_for_the_household_overflows():
+    # 05:00 on 1 January 10000 in Tokyo
+    previous = datetime(9999, 12, 31, 20, tzinfo=UTC)
+
+    with pytest.raises(OverflowError):
+        next_occurrence(
+            TENTH, A_WEEK, finished=noon(2035, 1, 5), previous_due=previous, timezone=ZoneInfo('Asia/Tokyo')
+        )
 
 
 @pytest.mark.parametrize(

@@ -26,7 +26,6 @@ from calcify.model.templates import (
     CalendarSchedule,
     CreateAction,
     InstanceChanges,
-    NoAssignee,
     RotationAssignee,
     ScheduleDue,
     UpdateAction,
@@ -42,8 +41,10 @@ LIMIT = 10
 """Seconds to wait for what should happen at once."""
 
 TUESDAYS = CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5))
-CREATES_ITSELF = CreateAction('bins', ScheduleDue(), 'errands', RotationAssignee(('dan', 'sam')))
-BINS = replace(a_template(), schedule=TUESDAYS, on_completed=(CREATES_ITSELF,))
+CREATES_ITSELF = CreateAction('bins', ScheduleDue(), 'errands')
+BINS = replace(
+    a_template(), schedule=TUESDAYS, assignee=RotationAssignee(('dan', 'sam')), on_completed=(CREATES_ITSELF,)
+)
 OTHER = a_template('plants', 'Water the plants')
 T = Task(CHORES.id, 't', '', 'Bins this week', due=date(2027, 1, 19), template_id='bins', assignee='dan')
 
@@ -348,7 +349,7 @@ async def reacting(calcify: Calcify, context: Context) -> AsyncGenerator[Callabl
 
 
 def test_a_skip_runs_no_action_of_the_template(run: Callable[..., None], context: Context):
-    elsewhere = CreateAction('plants', ScheduleDue(), 'errands', NoAssignee())
+    elsewhere = CreateAction('plants', ScheduleDue(), 'errands')
     rewrite = UpdateAction('bins', InstanceChanges(summary='Rewritten'))
     context.database.replace_template(replace(BINS, on_completed=(CREATES_ITSELF, elsewhere, rewrite)))
 

@@ -7,6 +7,7 @@ from contextlib import closing
 from dataclasses import replace
 from datetime import date, time
 from pathlib import Path
+from typing import Any
 
 import pytest
 
@@ -40,6 +41,7 @@ BARE = Template(
     alarm=None,
     list_id='chores',
     schedule=NoSchedule(),
+    assignee=NoAssignee(),
     on_completed=(),
     apply_edits_to_open_instances=False,
 )
@@ -53,10 +55,10 @@ FULL = Template(
     alarm=Alarm(CalendarDuration(1, 7200)),
     list_id='chores',
     schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2026, 1, 6), time(19, 30)),
+    assignee=RotationAssignee(('sam', 'dan')),
     on_completed=(
-        CreateAction('full', ScheduleDue(), None, FixedAssignee('dan')),
-        CreateAction('bare', OffsetDue(CalendarDuration(2, 14400)), 'garden', RotationAssignee(('sam', 'dan'))),
-        CreateAction('bare', ScheduleDue(), None, NoAssignee()),
+        CreateAction('full', ScheduleDue(), None),
+        CreateAction('bare', OffsetDue(CalendarDuration(2, 14400)), 'garden'),
         UpdateAction('bare', InstanceChanges(summary='Bins in', assignee='sam')),
     ),
     apply_edits_to_open_instances=True,
@@ -89,8 +91,9 @@ def _reopened(path: Path, template: Template) -> Template | None:
         replace(BARE, schedule=CalendarSchedule('FREQ=DAILY', date(2026, 1, 6))),
         replace(BARE, schedule=AfterCompletionSchedule(CalendarDuration(4), time(8))),
         replace(BARE, schedule=AfterCompletionSchedule(CalendarDuration(seconds=3600))),
+        replace(BARE, assignee=FixedAssignee('dan')),
     ],
-    ids=['every-field', 'optional-fields-empty', 'calendar', 'after-completion-at-a-time', 'after-completion'],
+    ids=['every-field', 'optional-fields-empty', 'calendar', 'after-completion-at-a-time', 'after-completion', 'fixed'],
 )
 def test_a_template_reads_back_equal_after_reopening(path: Path, template: Template):
     assert _reopened(path, template) == template
@@ -123,8 +126,7 @@ def test_each_change_reads_back_as_kept_set_or_cleared(path: Path, changes: Inst
 
 def test_days_stay_apart_from_seconds_and_actions_keep_their_order(path: Path):
     actions = tuple(
-        CreateAction(template_id, OffsetDue(CalendarDuration(1, 90000)), None, NoAssignee())
-        for template_id in ('c', 'a', 'b')
+        CreateAction(template_id, OffsetDue(CalendarDuration(1, 90000)), None) for template_id in ('c', 'a', 'b')
     )
 
     assert _reopened(path, replace(BARE, on_completed=actions)) == replace(BARE, on_completed=actions)
@@ -144,28 +146,10 @@ def test_a_row_in_the_stored_format_reads_as_its_template(database: Database, pa
         'alarm': 'P1DT2H',
         'list_id': 'chores',
         'schedule': {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY', 'starts': '2026-01-06', 'time': '19:30:00'},
+        'assignee': {'kind': 'rotation', 'members': ['dan', 'sam']},
         'on_completed': [
-            {
-                'kind': 'create',
-                'template_id': 'bins',
-                'due': {'kind': 'offset', 'offset': 'PT4H'},
-                'list_id': None,
-                'assignee': {'kind': 'rotation', 'members': ['dan', 'sam']},
-            },
-            {
-                'kind': 'create',
-                'template_id': 'bins',
-                'due': {'kind': 'schedule'},
-                'list_id': 'garden',
-                'assignee': {'kind': 'fixed', 'member': 'dan'},
-            },
-            {
-                'kind': 'create',
-                'template_id': 'bins',
-                'due': {'kind': 'schedule'},
-                'list_id': None,
-                'assignee': {'kind': 'nobody'},
-            },
+            {'kind': 'create', 'template_id': 'bins', 'due': {'kind': 'offset', 'offset': 'PT4H'}, 'list_id': None},
+            {'kind': 'create', 'template_id': 'bins', 'due': {'kind': 'schedule'}, 'list_id': 'garden'},
             {
                 'kind': 'update',
                 'template_id': 'other',
@@ -192,10 +176,10 @@ def test_a_row_in_the_stored_format_reads_as_its_template(database: Database, pa
         alarm=Alarm(CalendarDuration(1, 7200)),
         list_id='chores',
         schedule=CalendarSchedule('FREQ=WEEKLY', date(2026, 1, 6), time(19, 30)),
+        assignee=RotationAssignee(('dan', 'sam')),
         on_completed=(
-            CreateAction('bins', OffsetDue(CalendarDuration(seconds=14400)), None, RotationAssignee(('dan', 'sam'))),
-            CreateAction('bins', ScheduleDue(), 'garden', FixedAssignee('dan')),
-            CreateAction('bins', ScheduleDue(), None, NoAssignee()),
+            CreateAction('bins', OffsetDue(CalendarDuration(seconds=14400)), None),
+            CreateAction('bins', ScheduleDue(), 'garden'),
             UpdateAction(
                 'other',
                 InstanceChanges(
@@ -238,6 +222,7 @@ def test_each_other_stored_schedule_reads_as_itself(
         'alarm': None,
         'list_id': 'chores',
         'schedule': stored,
+        'assignee': {'kind': 'nobody'},
         'on_completed': [],
         'apply_edits_to_open_instances': False,
     }
@@ -319,3 +304,140 @@ def test_the_kept_fields_are_left_out_of_the_row(database: Database, path: Path)
         stored = json.loads(connection.execute('SELECT definition FROM templates').fetchone()[0])
 
     assert stored['on_completed'][0]['changes'] == {'priority': 1}
+
+
+# The steps before the one that moves the assignee rule, and rows as the release with them wrote them.
+BEFORE_THE_MOVE = MIGRATIONS[:4]
+
+NOBODY: dict[str, object] = {'kind': 'nobody'}
+FIXED: dict[str, object] = {'kind': 'fixed', 'member': 'dan'}
+ROTATING: dict[str, object] = {'kind': 'rotation', 'members': ['sam', 'gone', 'dan']}
+
+
+def _old_create(template_id: str, rule: dict[str, object], list_id: str | None = None) -> dict[str, object]:
+    due = {'kind': 'schedule'}
+    return {'kind': 'create', 'template_id': template_id, 'due': due, 'list_id': list_id, 'assignee': rule}
+
+
+def _old_update(template_id: str, changes: dict[str, object]) -> dict[str, object]:
+    return {'kind': 'update', 'template_id': template_id, 'changes': changes}
+
+
+def _old_row(*actions: dict[str, object]) -> dict[str, object]:
+    return {
+        'summary': 'Say "bins" in the café 🗑️',
+        'description': None,
+        'priority': 5,
+        'categories': ['home'],
+        'alarm': 'P1DT2H',
+        'list_id': 'chores',
+        'schedule': {'kind': 'none'},
+        'on_completed': list(actions),
+        'apply_edits_to_open_instances': True,
+    }
+
+
+def _insert_old_rows(path: Path, *rows: tuple[str, dict[str, object]]):
+    """Puts the rows in an old database, as compact JSON with raw UTF-8."""
+    with closing(open_database(path, BEFORE_THE_MOVE)) as connection:
+        for template_id, row in rows:
+            definition = json.dumps(row, ensure_ascii=False, separators=(',', ':'))
+            _ = connection.execute('INSERT INTO templates VALUES (?, ?)', (template_id, definition))
+
+
+def _migrated(path: Path, *rows: tuple[str, dict[str, object]]) -> dict[str, Any]:
+    """The rows as JSON, after they are put in an old database and it is opened. Each must read as a template."""
+    _insert_old_rows(path, *rows)
+    with closing(Database(path)) as database:
+        assert [template.id for template in database.templates()] == sorted(template_id for template_id, _ in rows)
+    with closing(open_database(path)) as connection:
+        stored = connection.execute('SELECT id, definition FROM templates').fetchall()
+    return {template_id: json.loads(definition) for template_id, definition in stored}
+
+
+def test_an_old_row_holds_its_accents_and_emoji_unescaped(path: Path):
+    _insert_old_rows(path, ('m', _old_row()))
+
+    with closing(open_database(path, BEFORE_THE_MOVE)) as connection:
+        stored = connection.execute('SELECT definition FROM templates').fetchone()[0]
+
+    assert 'café 🗑️' in stored
+    assert '\\u' not in stored
+
+
+def test_a_template_that_creates_itself_takes_the_rule_of_its_first_such_action(path: Path):
+    own = _old_row(
+        _old_update('m', {'assignee': 'sam'}),
+        _old_create('other', NOBODY),
+        _old_create('m', FIXED),
+        _old_create('m', ROTATING),
+    )
+    smaller = _old_row(_old_create('m', NOBODY))
+
+    migrated = _migrated(path, ('m', own), ('a', smaller), ('other', _old_row()))
+
+    assert migrated['m']['assignee'] == FIXED
+
+
+def test_a_template_takes_else_the_rule_of_the_first_action_of_the_smallest_template_that_creates_it(path: Path):
+    migrated = _migrated(
+        path,
+        ('c', _old_row(_old_create('m', NOBODY))),
+        ('b', _old_row(_old_update('m', {}), _old_create('m', ROTATING), _old_create('m', FIXED))),
+        ('m', _old_row()),
+    )
+
+    assert migrated['m']['assignee'] == ROTATING
+
+
+def test_a_template_that_nothing_creates_gets_nobody(path: Path):
+    migrated = _migrated(
+        path,
+        ('a', _old_row(_old_update('m', {'assignee': 'sam'}))),
+        ('m', _old_row(_old_create('a', FIXED))),
+    )
+
+    assert migrated['m']['assignee'] == NOBODY
+
+
+@pytest.mark.parametrize('rule', [NOBODY, FIXED, ROTATING], ids=['nobody', 'fixed', 'rotation'])
+def test_each_kind_of_rule_is_carried_over_whole(path: Path, rule: dict[str, object]):
+    assert _migrated(path, ('m', _old_row(_old_create('m', rule))))['m']['assignee'] == rule
+
+
+def test_the_move_leaves_every_other_field_as_it_was(path: Path):
+    updates = (_old_update('m', {'assignee': None, 'description': None}), _old_update('m', {'assignee': 'sam'}))
+    creates = tuple(_old_create('m', FIXED, list_id=f'list-{number}') for number in range(10))
+    old = _old_row(*updates, *creates)
+
+    migrated = _migrated(path, ('m', old))
+
+    ruleless = [{key: value for key, value in action.items() if key != 'assignee'} for action in creates]
+    assert migrated['m'] == old | {'assignee': FIXED, 'on_completed': [*updates, *ruleless]}
+
+
+def test_an_old_database_with_no_templates_opens_and_a_second_opening_changes_nothing(path: Path):
+    open_database(path, BEFORE_THE_MOVE).close()
+
+    with closing(Database(path)) as database:
+        assert database.templates() == ()
+    before = path.read_bytes()
+    with closing(Database(path)) as database:
+        assert database.templates() == ()
+
+    assert path.read_bytes() == before
+
+
+def test_a_new_template_is_stored_in_the_shape_of_a_migrated_one(path: Path, tmp_path: Path):
+    migrated = _migrated(path, ('bare', _old_row(_old_create('bare', ROTATING))))['bare']
+
+    new = tmp_path / 'new.db'
+    with closing(Database(path)) as database:
+        template = database.template('bare')
+    assert template is not None
+    with closing(Database(new)) as database:
+        database.add_template(template)
+    with closing(open_database(new)) as connection:
+        stored = json.loads(connection.execute('SELECT definition FROM templates').fetchone()[0])
+
+    assert stored == migrated

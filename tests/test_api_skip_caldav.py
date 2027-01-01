@@ -10,7 +10,7 @@ import httpx2
 import pytest
 
 from calcify.api import Context
-from calcify.model.templates import CalendarSchedule, CreateAction, NoAssignee, ScheduleDue
+from calcify.model.templates import CalendarSchedule, CreateAction, ScheduleDue
 from calcify.store import open_store
 from tests.support.account import TIMEZONE, account_config, put_task
 from tests.support.api import a_template, serving_tasks
@@ -29,7 +29,7 @@ ALARM = ('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Due', 'TRIGGER;RELATED=E
 @pytest.fixture
 def context(attached: Context, clock: Clock) -> Context:
     """The template ``bins`` is on Tuesdays and creates itself in ``errands``."""
-    again = CreateAction('bins', ScheduleDue(), 'errands', NoAssignee())
+    again = CreateAction('bins', ScheduleDue(), 'errands')
     tuesdays = CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5))
     attached.database.add_template(replace(a_template(), schedule=tuesdays, on_completed=(again,)))
     return replace(attached, clock=clock)

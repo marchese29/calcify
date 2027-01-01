@@ -52,6 +52,7 @@ from calcify.model.tasks import Alarm, Member, Task, TaskList, TaskRemovedReason
 from calcify.model.templates import (
     Action,
     AfterCompletionSchedule,
+    AssigneeRule,
     CalendarSchedule,
     CreateAction,
     FixedAssignee,
@@ -227,7 +228,7 @@ def test_each_change_gives_its_event_or_none(change: TaskChange, event: Event | 
     assert change_event(change) == event
 
 
-def _template(*actions: Action, schedule: Schedule | None = None) -> Template:
+def _template(*actions: Action, schedule: Schedule | None = None, assignee: AssigneeRule | None = None) -> Template:
     return Template(
         id='bins',
         summary='Take out the bins',
@@ -237,6 +238,7 @@ def _template(*actions: Action, schedule: Schedule | None = None) -> Template:
         alarm=Alarm(CalendarDuration(seconds=3600)),
         list_id='home',
         schedule=NoSchedule() if schedule is None else schedule,
+        assignee=NoAssignee() if assignee is None else assignee,
         on_completed=actions,
         apply_edits_to_open_instances=False,
     )
@@ -325,9 +327,8 @@ def test_a_template_event_holds_the_whole_template(
     event: type[TemplateUpsertedEvent | TemplateRemovedEvent], name: str
 ):
     template = _template(
-        CreateAction('bins', ScheduleDue(), None, NoAssignee()),
-        CreateAction('wash', OffsetDue(CalendarDuration(seconds=4 * 3600)), 'yard', FixedAssignee('dan')),
-        CreateAction('wash', ScheduleDue(), None, RotationAssignee(('dan', 'sam'))),
+        CreateAction('bins', ScheduleDue(), None),
+        CreateAction('wash', OffsetDue(CalendarDuration(seconds=4 * 3600)), 'yard'),
         schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5), clock_time(19, 30)),
     )
 
@@ -343,28 +344,10 @@ def test_a_template_event_holds_the_whole_template(
         'alarm': {'before_due': 'PT1H'},
         'list_id': 'home',
         'schedule': {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY;BYDAY=TU', 'starts': '2027-01-05', 'time': '19:30:00'},
+        'assignee': {'kind': 'nobody'},
         'on_completed': [
-            {
-                'kind': 'create',
-                'template_id': 'bins',
-                'due': {'kind': 'schedule'},
-                'list_id': None,
-                'assignee': {'kind': 'nobody'},
-            },
-            {
-                'kind': 'create',
-                'template_id': 'wash',
-                'due': {'kind': 'offset', 'offset': 'PT4H'},
-                'list_id': 'yard',
-                'assignee': {'kind': 'fixed', 'member': 'dan'},
-            },
-            {
-                'kind': 'create',
-                'template_id': 'wash',
-                'due': {'kind': 'schedule'},
-                'list_id': None,
-                'assignee': {'kind': 'rotation', 'members': ['dan', 'sam']},
-            },
+            {'kind': 'create', 'template_id': 'bins', 'due': {'kind': 'schedule'}, 'list_id': None},
+            {'kind': 'create', 'template_id': 'wash', 'due': {'kind': 'offset', 'offset': 'PT4H'}, 'list_id': 'yard'},
         ],
         'settings': {'apply_edits_to_open_instances': False},
     }
@@ -383,6 +366,19 @@ def test_a_template_event_holds_the_whole_template(
 )
 def test_a_schedule_goes_on_the_wire_with_its_kind(schedule: Schedule, shown: dict[str, object]):
     assert _data(TemplateUpsertedEvent(wire_template(_template(schedule=schedule))))['schedule'] == shown
+
+
+@pytest.mark.parametrize(
+    ('rule', 'shown'),
+    [
+        (NoAssignee(), {'kind': 'nobody'}),
+        (FixedAssignee('dan'), {'kind': 'fixed', 'member': 'dan'}),
+        (RotationAssignee(('sam', 'dan')), {'kind': 'rotation', 'members': ['sam', 'dan']}),
+    ],
+    ids=['nobody', 'fixed', 'rotation'],
+)
+def test_an_assignee_rule_goes_on_the_wire_with_its_kind(rule: AssigneeRule, shown: dict[str, object]):
+    assert _data(TemplateUpsertedEvent(wire_template(_template(assignee=rule))))['assignee'] == shown
 
 
 @pytest.mark.parametrize(

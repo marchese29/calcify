@@ -156,7 +156,6 @@ class CreateAction:
     due: ActionDue
     list_id: ListId | None
     """``None`` means the created template's list."""
-    assignee: AssigneeRule
 
 
 @dataclass(frozen=True, slots=True)
@@ -181,6 +180,8 @@ class Template:
     list_id: ListId
     """The default list for instances."""
     schedule: Schedule
+    assignee: AssigneeRule
+    """Who a new instance goes to."""
     on_completed: tuple[Action, ...]
     """Run in order when an instance is completed."""
     apply_edits_to_open_instances: bool

@@ -116,14 +116,18 @@ async def _phase_3(
                     a,
                     streams,
                     'step 2: Empty dishwasher',
-                    {'summary': 'Empty dishwasher', 'list_id': 'home', 'alarm': {'before_due': 'PT0S'}},
+                    {
+                        'summary': 'Empty dishwasher',
+                        'list_id': 'home',
+                        'alarm': {'before_due': 'PT0S'},
+                        'assignee': {'kind': 'fixed', 'member': a_id},
+                    },
                 )
                 create_empty: dict[str, object] = {
                     'kind': 'create',
                     'template_id': empty.id,
                     'due': {'kind': 'offset', 'offset': 'PT4H'},
                     'list_id': 'kitchen',
-                    'assignee': {'kind': 'fixed', 'member': a_id},
                 }
                 start = await new_template(
                     a,
@@ -219,7 +223,8 @@ async def _phase_3(
                         'summary': 'Water plants',
                         'list_id': 'home',
                         'schedule': {'kind': 'after_completion', 'interval': 'P4D'},
-                        'on_completed': [{'kind': 'create', 'assignee': {'kind': 'rotation', 'members': [a_id, b_id]}}],
+                        'assignee': {'kind': 'rotation', 'members': [a_id, b_id]},
+                        'on_completed': [{'kind': 'create'}],
                     },
                 )
                 plant, _ = await start_instance(a, streams, 'step 7', water.id, assignee=a_id)

@@ -118,18 +118,12 @@ def test_a_postpone_body_of_the_wrong_shape_is_rejected(signed_in: TestClient, b
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
-LATER_TEMPLATE_FIELDS = [{'assignee': {'kind': 'nobody'}}, {'due_rule': {'kind': 'same_day'}}]
-
-
 @pytest.mark.parametrize(
     ('method', 'path', 'body'),
     [
-        *(
-            ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home'} | field)
-            for field in LATER_TEMPLATE_FIELDS
-        ),
+        ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home', 'due_rule': {'kind': 'same_day'}}),
         ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home', 'change_open_instances': True}),
-        *(('PATCH', '/api/templates/bins', field) for field in LATER_TEMPLATE_FIELDS),
+        ('PATCH', '/api/templates/bins', {'due_rule': {'kind': 'same_day'}}),
         ('PATCH', '/api/templates/bins', {'change_open_instances': True}),
         ('POST', '/api/templates/bins/instances', {'one_time': True}),
     ],
@@ -204,6 +198,7 @@ def test_an_update_may_clear_the_assignee():
         (schemas.TemplatePatch, 'summary'),
         (schemas.TemplatePatch, 'list_id'),
         (schemas.TemplatePatch, 'schedule'),
+        (schemas.TemplatePatch, 'assignee'),
         (schemas.TemplatePatch, 'on_completed'),
         (schemas.TemplatePatch, 'settings'),
         (schemas.InstanceChanges, 'summary'),

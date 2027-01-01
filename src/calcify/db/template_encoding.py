@@ -124,7 +124,6 @@ class _CreateAction(_Stored):
     template_id: str
     due: _ActionDue
     list_id: str | None
-    assignee: _AssigneeRule
 
 
 class _UpdateAction(_Stored):
@@ -144,6 +143,7 @@ class _Template(_Stored):
     alarm: _Alarm | None
     list_id: str
     schedule: _Schedule
+    assignee: _AssigneeRule
     on_completed: tuple[_Action, ...]
     apply_edits_to_open_instances: bool
 
@@ -157,6 +157,7 @@ def encode_template(template: Template) -> str:
         alarm=template.alarm,
         list_id=template.list_id,
         schedule=_stored_schedule(template.schedule),
+        assignee=_stored_assignee(template.assignee),
         on_completed=tuple(_stored_action(action) for action in template.on_completed),
         apply_edits_to_open_instances=template.apply_edits_to_open_instances,
     ).model_dump_json()
@@ -174,6 +175,7 @@ def decode_template(template_id: TemplateId, text: str) -> Template:
         alarm=stored.alarm,
         list_id=stored.list_id,
         schedule=_schedule(stored.schedule),
+        assignee=_assignee(stored.assignee),
         on_completed=tuple(_action(action) for action in stored.on_completed),
         apply_edits_to_open_instances=stored.apply_edits_to_open_instances,
     )
@@ -205,14 +207,8 @@ def _schedule(stored: _Schedule) -> Schedule:
 
 def _stored_action(action: Action) -> _Action:
     match action:
-        case CreateAction(template_id, due, list_id, assignee):
-            return _CreateAction(
-                kind='create',
-                template_id=template_id,
-                due=_stored_due(due),
-                list_id=list_id,
-                assignee=_stored_assignee(assignee),
-            )
+        case CreateAction(template_id, due, list_id):
+            return _CreateAction(kind='create', template_id=template_id, due=_stored_due(due), list_id=list_id)
         case UpdateAction(template_id, changes):
             named = {
                 field.name: value for field in fields(changes) if (value := getattr(changes, field.name)) is not KEEP
@@ -225,7 +221,7 @@ def _stored_action(action: Action) -> _Action:
 def _action(stored: _Action) -> Action:
     match stored:
         case _CreateAction():
-            return CreateAction(stored.template_id, _due(stored.due), stored.list_id, _assignee(stored.assignee))
+            return CreateAction(stored.template_id, _due(stored.due), stored.list_id)
         case _UpdateAction():
             return UpdateAction(stored.template_id, InstanceChanges(**stored.changes))
         case _:

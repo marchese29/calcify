@@ -12,7 +12,7 @@ import pytest
 from calcify.model.ports import StoreError
 from calcify.model.schedules import postponed
 from calcify.model.tasks import Member, Task, TaskStatus, TaskUid
-from calcify.model.templates import Action, CreateAction, FixedAssignee, InstanceChanges, ScheduleDue, UpdateAction
+from calcify.model.templates import Action, FixedAssignee, InstanceChanges, UpdateAction
 from tests.reactor.helpers import (
     BARRIER,
     BIN_FIRST,
@@ -663,9 +663,10 @@ def test_log_lines_of_deletes_hold_none_of_the_task_text(caplog: pytest.LogCaptu
 
     async def run():
         title, note, tag, member = secrets
-        secret = replace(made_from('other'), summary=title, description=note, categories=(tag,))
-        assigned = CreateAction('other', ScheduleDue(), None, FixedAssignee(member))
-        world, store = await real_world(secret, made_from('bins', assigned))
+        secret = replace(
+            made_from('other'), summary=title, description=note, categories=(tag,), assignee=FixedAssignee(member)
+        )
+        world, store = await real_world(secret, made_from('bins', create('other')))
         world.definitions.household = (Member(member, member),)
         async with started(world):
             await complete_bin(world, summary=title, description=note, categories=(tag,), assignee=member)

@@ -25,6 +25,29 @@ MIGRATIONS: tuple[Migration, ...] = (
     ('CREATE TABLE templates (id TEXT PRIMARY KEY NOT NULL, definition TEXT NOT NULL)',),
     # One row at most: how far the reactor has got, as ISO 8601 text in UTC, so that no precision is lost.
     ('CREATE TABLE checkpoint (id INTEGER PRIMARY KEY CHECK (id = 1), at TEXT NOT NULL)',),
+    # The assignee rule moves from the create actions to the template.
+    (
+        # Its own first action that creates itself, else the first of the other template with the smallest id that
+        # creates it, else nobody.
+        """
+        UPDATE templates SET definition = json_set(definition, '$.assignee', json(coalesce((
+            SELECT json_extract(action.value, '$.assignee')
+            FROM templates AS owner, json_each(owner.definition, '$.on_completed') AS action
+            WHERE json_extract(action.value, '$.kind') = 'create'
+                AND json_extract(action.value, '$.template_id') = templates.id
+            ORDER BY owner.id != templates.id, owner.id, action.key
+            LIMIT 1
+        ), '{"kind":"nobody"}')))
+        """,
+        # Only now that every rule is copied. The actions keep their order: a follow-up's UID comes from the position.
+        # An update's `changes.assignee` is another thing, and stays.
+        """
+        UPDATE templates SET definition = json_set(definition, '$.on_completed', json((
+            SELECT json_group_array(json(json_remove(action.value, '$.assignee')) ORDER BY action.key)
+            FROM json_each(templates.definition, '$.on_completed') AS action
+        )))
+        """,
+    ),
 )
 """Only ever appended to: ``PRAGMA user_version`` counts the steps a database has had."""
 

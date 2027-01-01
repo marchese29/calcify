@@ -50,7 +50,14 @@ def shown(due: DueDate | None) -> str | None:
         # `INTERVAL` counts from `starts`
         (CalendarSchedule('FREQ=WEEKLY;INTERVAL=2;BYDAY=TU', TUESDAY), noon(2027, 1, 5), None, '2027-01-19'),
         (CalendarSchedule('FREQ=WEEKLY;INTERVAL=2;BYDAY=TU', TUESDAY), noon(2027, 1, 12), None, '2027-01-19'),
-        (CalendarSchedule('FREQ=MONTHLY', date(2027, 1, 31)), noon(2027, 1, 31), None, '2027-03-31'),
+        (CalendarSchedule('FREQ=MONTHLY', date(2027, 1, 31)), noon(2027, 1, 31), None, '2027-02-28'),
+        # done early, with the instance for the last day of a short month open
+        (
+            CalendarSchedule('FREQ=MONTHLY;BYMONTHDAY=31', date(2035, 1, 1)),
+            noon(2035, 2, 20),
+            date(2035, 2, 28),
+            '2035-03-31',
+        ),
         (CalendarSchedule('FREQ=MONTHLY', date(2027, 1, 31)), noon(2026, 6, 1), None, '2027-01-31'),
         (
             CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', TUESDAY, time(19, 30)),

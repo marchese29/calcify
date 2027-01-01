@@ -3,7 +3,7 @@ from time import perf_counter
 
 import pytest
 
-from calcify.model.pattern import check_pattern
+from calcify.model.pattern import check_pattern, first_point
 
 # a Tuesday
 STARTS = date(2027, 1, 5)
@@ -37,6 +37,8 @@ NEW_YEAR = date(2027, 1, 1)
         # a yearly rule alone has one day a year, so the list gives it a 366th to pick
         'FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYSETPOS=366',
         'FREQ=YEARLY;BYDAY=MO,TU,WE,TH,FR,SA,SU;BYSETPOS=-366',
+        # February has no 30th, so its last day stands in
+        'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30',
     ],
 )
 def test_accepts_a_pattern_that_repeats(pattern: str):
@@ -122,7 +124,7 @@ def test_refuses_a_number_out_of_range(pattern: str):
 @pytest.mark.parametrize(
     ('pattern', 'starts'),
     [
-        ('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30', STARTS),
+        ('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30', STARTS),
         ('FREQ=DAILY;BYSETPOS=2', STARTS),
         # a Sunday, so every seventh day after it is one too
         ('FREQ=DAILY;INTERVAL=7;BYDAY=MO', date(2027, 1, 3)),
@@ -138,6 +140,78 @@ def test_refuses_a_pattern_that_does_not_repeat(pattern: str, starts: date):
 def test_the_search_for_points_is_bounded():
     began = perf_counter()
     with pytest.raises(ValueError, match='does not repeat'):
-        check_pattern('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30', STARTS)
+        check_pattern('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30', STARTS)
 
     assert perf_counter() - began < 2
+
+
+def points(pattern: str, starts: date, count: int) -> list[str]:
+    """The first ``count`` points from ``starts``, each the first after the one before it."""
+    found: list[str] = []
+    day, inclusive = starts, True
+    for _ in range(count):
+        point = first_point(pattern, starts, day, inclusive=inclusive)
+        assert point is not None
+        found.append(point.isoformat())
+        day, inclusive = point, False
+    return found
+
+
+@pytest.mark.parametrize(
+    ('pattern', 'starts', 'expected'),
+    [
+        (
+            'FREQ=MONTHLY;BYMONTHDAY=31',
+            date(2035, 1, 1),
+            ['2035-01-31', '2035-02-28', '2035-03-31', '2035-04-30'],
+        ),
+        ('FREQ=MONTHLY;BYMONTHDAY=31', date(2036, 2, 1), ['2036-02-29', '2036-03-31']),
+        ('FREQ=MONTHLY;BYMONTHDAY=30', date(2035, 1, 1), ['2035-01-30', '2035-02-28', '2035-03-30', '2035-04-30']),
+        ('FREQ=MONTHLY;BYMONTHDAY=29', date(2035, 1, 1), ['2035-01-29', '2035-02-28', '2035-03-29', '2035-04-29']),
+        ('FREQ=MONTHLY;BYMONTHDAY=29', date(2036, 2, 1), ['2036-02-29', '2036-03-29']),
+        # the day comes from the first date, and comes back after a short month
+        ('FREQ=MONTHLY', date(2035, 1, 31), ['2035-01-31', '2035-02-28', '2035-03-31', '2035-04-30']),
+        ('FREQ=YEARLY', date(2032, 2, 29), ['2032-02-29', '2033-02-28', '2034-02-28', '2035-02-28', '2036-02-29']),
+        (
+            'FREQ=YEARLY;BYMONTH=2;BYMONTHDAY=29',
+            date(2032, 2, 29),
+            ['2032-02-29', '2033-02-28', '2034-02-28', '2035-02-28', '2036-02-29'],
+        ),
+        # only the day comes from the first date when the months are named
+        ('FREQ=YEARLY;BYMONTH=2,4', date(2035, 1, 31), ['2035-02-28', '2035-04-30', '2036-02-29']),
+        ('FREQ=MONTHLY;INTERVAL=3', date(2035, 11, 30), ['2035-11-30', '2036-02-29', '2036-05-30']),
+        (
+            'FREQ=MONTHLY;BYMONTHDAY=29,30,31',
+            date(2035, 1, 30),
+            ['2035-01-30', '2035-01-31', '2035-02-28', '2035-03-29', '2035-03-30', '2035-03-31'],
+        ),
+        ('FREQ=MONTHLY;BYMONTHDAY=15,31', date(2035, 1, 1), ['2035-01-15', '2035-01-31', '2035-02-15', '2035-02-28']),
+        ('FREQ=MONTHLY;BYMONTHDAY=-2,31', date(2035, 1, 1), ['2035-01-30', '2035-01-31', '2035-02-27', '2035-02-28']),
+        # the last day of a month counts only when it is a Friday
+        ('FREQ=MONTHLY;BYMONTHDAY=31;BYDAY=FR', date(2035, 1, 1), ['2035-08-31', '2035-11-30']),
+        ('freq=monthly;bymonthday=31', date(2035, 2, 1), ['2035-02-28', '2035-03-31']),
+        ('freq=monthly', date(2035, 1, 31), ['2035-01-31', '2035-02-28']),
+        # these give what the library gives
+        ('FREQ=MONTHLY', date(2035, 1, 28), ['2035-01-28', '2035-02-28', '2035-03-28']),
+        ('FREQ=MONTHLY;BYMONTHDAY=-1', date(2035, 1, 31), ['2035-01-31', '2035-02-28', '2035-03-31']),
+        ('FREQ=MONTHLY;BYMONTHDAY=-31', date(2035, 1, 1), ['2035-01-01', '2035-03-01', '2035-05-01']),
+        ('FREQ=MONTHLY;BYDAY=-1FR', date(2035, 1, 31), ['2035-02-23', '2035-03-30']),
+        ('FREQ=YEARLY;BYYEARDAY=60', date(2035, 1, 31), ['2035-03-01', '2036-02-29']),
+        ('FREQ=YEARLY;BYWEEKNO=1', date(2035, 12, 31), ['2035-12-31', '2036-01-01']),
+        (
+            'FREQ=MONTHLY;BYMONTHDAY=28,29,30,31;BYSETPOS=-1',
+            date(2035, 1, 1),
+            ['2035-01-31', '2035-02-28', '2035-03-31'],
+        ),
+        ('FREQ=MONTHLY;BYMONTHDAY=31;BYSETPOS=1', date(2035, 1, 1), ['2035-01-31', '2035-03-31']),
+    ],
+)
+def test_the_points_of_a_pattern(pattern: str, starts: date, expected: list[str]):
+    assert points(pattern, starts, len(expected)) == expected
+
+
+@pytest.mark.parametrize(('inclusive', 'expected'), [(True, date(2035, 2, 28)), (False, date(2035, 3, 31))])
+def test_a_day_fallen_back_to_is_counted_if_inclusive(inclusive: bool, expected: date):
+    day = date(2035, 2, 28)
+
+    assert first_point('FREQ=MONTHLY;BYMONTHDAY=31', date(2035, 1, 1), day, inclusive=inclusive) == expected

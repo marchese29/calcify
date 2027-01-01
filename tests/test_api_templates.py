@@ -301,8 +301,8 @@ REFUSED_SCHEDULES = [
     pytest.param(calendar('FREQ=DAILY;INTERVAL=0'), 'INTERVAL must be at least 1', id='zero step'),
     pytest.param(calendar('FREQ=MONTHLY;BYDAY=1MO,8MO'), 'a number out of range in BYDAY: 8MO', id='eighth Monday'),
     pytest.param(
-        calendar('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30'),
-        NO_REPEAT + "'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=30'",
+        calendar('FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30'),
+        NO_REPEAT + "'FREQ=DAILY;BYMONTH=2;BYMONTHDAY=-30'",
         id='no points',
     ),
     pytest.param(calendar('FREQ=YEARLY;INTERVAL=500'), NO_REPEAT + "'FREQ=YEARLY;INTERVAL=500'", id='one point'),

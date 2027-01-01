@@ -41,6 +41,7 @@ happen.
 | 2. Shared to-do list | One-off tasks can be created, edited, completed, reopened, deleted, assigned and claimed through the API | Two members create, edit, assign, claim, complete, reopen and delete tasks. A stale `PATCH` after a direct CalDAV edit returns 412, and the CalDAV server ends up holding exactly the expected tasks |
 | 3. Chores | Templates, schedules, the completed trigger, Create and Update actions, rotation, and the un-complete and delete rules | Completing "Start dishwasher" by a direct CalDAV write creates both follow-ups with the right due dates and assignees. Rotation cycles. A restart mid-trigger or a repeated poll creates no duplicate. Un-completing removes untouched follow-ups |
 | 4. Overdue, history and faster change notices | Postpone, skip and history, and a JMAP push change source for Stalwart. Packaging and deployment are planned later | Postpone, skip, and a history that returns the whole chain across lists. Against a Stalwart container, a CalDAV change reaches `/events` through JMAP push faster than the poll |
+| 5. Server features for the web client | What the web client's wireframes need and the server lacks: task states, due-after windows, assignment and history owned by the chore, edits that reach open tasks by choice, a finished-tasks call, and hosting under `/api` | A task is started, blocked with a reason, unblocked back to to do, skipped and un-skipped. A chore on the 10th with a week's window is due the 17th, and a chore on the 31st lands on the last day of a short month. "Do one now" on a stopped chore leaves it stopped. An edit changes the open task only when asked. The finished-tasks call returns today's completed tasks and one chore's history. Every call answers under `/api`, and `/` serves the app's index page |
 
 Phase tests live in their own suite and run in CI against the CalDAV test
 server, driving calcify only through its HTTP API. A phase is done when its
@@ -48,7 +49,9 @@ test passes. The workflow then stops so you can review the structure of the
 code before the next phase builds on it.
 
 There is no front end in this plan. Phases are judged by API tests alone, and
-the web client gets its own plan once its design is done.
+the web client gets its own plan once its design is done. Phase 5 is the last
+server phase before that plan: it came from comparing the client's wireframes
+with the server on 2026-12-31.
 
 Risks 3 and 4 (clients purging completed tasks, completed instances piling up)
 can only be answered by months of use, so they are watched from phase 3 onward
@@ -194,6 +197,9 @@ dependencies worth naming:
   in phase 3.
 - E4.4 JMAP push depended on the result of E0.3. Stalwart's source shows it
   announces task changes, so E4.4 goes ahead.
+- In phase 5, E5.2 Hosting and E5.3 Task states come first, because the
+  client's first screen needs them. E5.4, E5.5 and E5.6 all change the
+  template, so they run in that order and not side by side.
 
 ## 6. Implementation workflow
 
@@ -385,3 +391,62 @@ design doc.
   on as a safety net. An announcement says only that calendar data changed for
   an account, so calcify syncs when one arrives. The tests cover a change in a
   shared list reaching each member. [3; 11, risk 5]
+
+### Phase 5: Server features for the web client
+
+Four known bugs are fixed inside the epics that own them, and each is named
+there by its bead.
+
+**E5.1 Phase contract** (Domain, Server)
+
+- Model types and API shapes for the task state and blocked reason, the due
+  rule, the weekend rule, the assignee rule on the template, and the one-time
+  marker. Stubs for the new routes. [4.2, 5.1, 7.2, 7.3]
+
+**E5.2 Hosting the web app** (Server)
+
+- Every API route moves under `/api`; sign-in stays under `/auth`. [7]
+- The built front end is served at `/`, and unknown paths return its index
+  page. [7.4]
+- A failed sign-in lands on a plain page, not a JSON error (`calcify-g9w`).
+  [7.4]
+- The config says which lists calcify manages; the stream carries only those.
+  [3.2, 7.1]
+- The snapshot carries the household's timezone, and `GET /me` says whether
+  the member is the admin. [7.1, 7.3]
+
+**E5.3 Task states** (Storage, Domain, Server)
+
+- `X-CALCIFY-STATE` for in progress and blocked, with the reason in `COMMENT`.
+  `STATUS:IN-PROCESS` is read as open and never written. [4.1, 4.2, 6.10]
+- Start, block, unblock and back to to do through `PATCH`. Unblocking returns
+  the task to to do. [6.10, 7.2]
+- `POST .../unskip` takes a skip back, and skip returns the instance it
+  created. [6.4, 7.2]
+
+**E5.4 Chores own their turns and history** (Domain, Server)
+
+- The assignee rule moves from the Create action to the template, with a
+  migration. A rotation counts from the template's newest instance. [5.1, 5.3,
+  6.3]
+- "Do one now": a one-time instance whose completion or skip runs no actions,
+  so a stopped chore stays stopped (`calcify-ec8`). [5.2, 6.7]
+- `GET /tasks/finished`, by time and optionally by template. [6.5, 7.3]
+
+**E5.5 Deadlines and schedules** (Domain)
+
+- The due rule: same day, a window of days or weeks, or no deadline. [5.4]
+- Which point comes next, counted from the later of the completion day and
+  the due date less the window. [5.4]
+- Calendar details: short months fall back to the last day (`calcify-1pp`),
+  the weekend rule, and a first date that is set when the chore is started.
+  Months in an after-completion schedule. [5.4]
+- Postponing a task due at a time of day keeps the time (`calcify-bfd`). [6.4]
+
+**E5.6 Editing a live chore** (Domain, Server)
+
+- Each `PATCH /templates/{id}` says whether to change the open instances too,
+  including their assignee. The template's own setting for this goes away.
+  [6.6]
+- `POST /schedules/preview` returns the next dates a schedule would give.
+  [6.6, 7.3]

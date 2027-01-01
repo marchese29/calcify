@@ -102,7 +102,8 @@ def _in_order(snapshot: Event) -> Event:
 
 def _snapshot(member: object, tasks: list[dict[str, object]]) -> Event:
     lists = [{'id': 'chores', 'name': 'Chores'}, {'id': 'shopping', 'name': 'Groceries'}]
-    return _in_order(Event('snapshot', {'members': [member], 'lists': lists, 'templates': [], 'tasks': tasks}))
+    data: dict[str, object] = {'members': [member], 'lists': lists, 'templates': [], 'tasks': tasks}
+    return _in_order(Event('snapshot', data | {'timezone': 'America/Los_Angeles'}))
 
 
 @dataclass(frozen=True)
@@ -192,12 +193,13 @@ async def _phase_1(dav: httpx2.Client, public_url: str, identity_provider: Ident
         session = await sign_in(client, public_url, identity_provider)
         answer = await request(client, 'GET', '/api/me')
         assert answer.status_code == 200, answer.text
-        member = parse_json(answer.text)
-        match member:
-            case {'id': str(member_id), 'name': DANA.name, **others} if not others:
+        me = parse_json(answer.text)
+        match me:
+            case {'id': str(member_id), 'name': DANA.name, 'admin': False, **others} if not others:
                 assert re.fullmatch('[a-z0-9-]+', member_id), member_id
             case _:
-                raise AssertionError(f'not the member who signed in: {member}')
+                raise AssertionError(f'not the member who signed in: {me}')
+        member = {'id': member_id, 'name': DANA.name}
 
         # 3. The snapshot.
         async with open_events(client) as response:

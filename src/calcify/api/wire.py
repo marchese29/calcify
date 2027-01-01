@@ -3,6 +3,7 @@
 from collections.abc import Sequence
 from dataclasses import dataclass, fields, replace
 from typing import ClassVar, assert_never
+from zoneinfo import ZoneInfo
 
 from fastapi.sse import format_sse_event
 
@@ -50,6 +51,10 @@ from calcify.model.templates import (
 
 def wire_member(member: Member) -> schemas.Member:
     return schemas.Member.model_validate(member, from_attributes=True)
+
+
+def wire_me(member: Member, *, admin: bool) -> schemas.Me:
+    return schemas.Me(id=member.id, name=member.name, admin=admin)
 
 
 def wire_list(task_list: TaskList) -> schemas.TaskList:
@@ -232,7 +237,11 @@ type Event = (
 
 
 def snapshot_event(
-    members: Sequence[Member], lists: Sequence[TaskList], templates: Sequence[Template], open_tasks: Sequence[Task]
+    members: Sequence[Member],
+    lists: Sequence[TaskList],
+    templates: Sequence[Template],
+    open_tasks: Sequence[Task],
+    timezone: ZoneInfo,
 ) -> SnapshotEvent:
     return SnapshotEvent(
         schemas.Snapshot(
@@ -240,6 +249,7 @@ def snapshot_event(
             lists=[wire_list(task_list) for task_list in lists],
             templates=[wire_template(template) for template in templates],
             tasks=[wire_task(task) for task in open_tasks],
+            timezone=timezone.key,
         )
     )
 

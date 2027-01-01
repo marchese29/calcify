@@ -554,7 +554,6 @@ async def _editing_a_live_chore(setup: _Setup):
             assert held == {('home', t1.uid): 'NEEDS-ACTION', ('home', soap): 'NEEDS-ACTION'}, held
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='calcify does not serve the front end yet')
 def test_hosting(setup: _Setup):
     asyncio.run(_hosting(setup))
 

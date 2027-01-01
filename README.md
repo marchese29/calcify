@@ -19,7 +19,9 @@ given time, and `GET /api/status`, which says how syncing is going, are
 implemented. A task can
 be started, blocked and unblocked with `PATCH`. A skip can be taken back, which
 removes the next instance unless somebody changed it or calcify was restarted
-since. Every other path serves the front end, for now a placeholder page. At
+since. The stream's snapshot gives the household's timezone, and `GET /api/me`
+says whether the member is the admin.
+Every other path serves the front end, for now a placeholder page. At
 startup calcify loads every task list before it listens, then polls the CalDAV
 server for changes. Completing an instance, in calcify or in another client, runs its
 template's actions. A chore can be due on its date, some days later or never.
@@ -41,7 +43,7 @@ Every key without a default is required, and an unknown key is an error.
 ```toml
 database = "/var/lib/calcify/calcify.db"  # its directory must exist
 public_url = "http://localhost:8000"      # the redirect URI is this + /auth/oidc/callback
-timezone = "America/Los_Angeles"          # for times other clients write without a zone
+timezone = "America/Los_Angeles"          # the household's; also for times other clients write without a zone
 admin = "dana"                            # the admin's member id; default none
 
 [caldav]

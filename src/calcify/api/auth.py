@@ -3,8 +3,8 @@
 import logging
 from typing import Annotated
 
-from fastapi import APIRouter, Cookie, HTTPException, Response, status
-from fastapi.responses import JSONResponse, PlainTextResponse, RedirectResponse
+from fastapi import APIRouter, Cookie, Response, status
+from fastapi.responses import RedirectResponse
 
 from calcify.api.context import AttachedContext, Context
 from calcify.api.provider import SignInError, authorization_request, fetch_identity
@@ -29,24 +29,25 @@ def _redirect_uri(public_url: str) -> str:
     return f'{public_url.rstrip("/")}/auth/oidc/callback'
 
 
-def _log_failure(failure: SignInError):
+def _failed_page() -> RedirectResponse:
+    """Where every failed sign-in ends. No query, so the browser learns nothing of the cause."""
+    return RedirectResponse('/sign-in-failed.html', status.HTTP_302_FOUND)
+
+
+def _refused(failure: SignInError) -> RedirectResponse:
     _log.warning(
         'Sign-in failed at the %s step (exception=%s, error=%r)', failure.step, failure.cause_type, failure.error_code
     )
+    return _failed_page()
 
 
-def _refused(failure: SignInError) -> JSONResponse:
-    _log_failure(failure)
-    return JSONResponse({'detail': 'Sign-in failed'}, status.HTTP_400_BAD_REQUEST)
-
-
-async def _start_session(context: Context, identity: Identity) -> Response:
-    """The redirect into the app, or a 500 for a database fault, which is returned so it can carry cookies."""
+async def _start_session(context: Context, identity: Identity) -> RedirectResponse:
+    """The redirect into the app, or to the failed page for a database fault, so the caller can set cookies on it."""
     try:
         token = (await context.membership.sign_in(identity)).token
     except Exception:
         _log.exception('Sign-in failed at the database step')
-        return PlainTextResponse('Internal Server Error', status.HTTP_500_INTERNAL_SERVER_ERROR)
+        return _failed_page()
     response = RedirectResponse('/', status.HTTP_302_FOUND)
     set_session_cookie(response, token, context.public_url)
     return response
@@ -58,8 +59,7 @@ async def login(context: AttachedContext) -> RedirectResponse:
     try:
         url, pending = await authorization_request(context.oidc, _redirect_uri(context.public_url))
     except SignInError as failure:
-        _log_failure(failure)
-        raise HTTPException(status.HTTP_502_BAD_GATEWAY, 'The identity provider could not be used') from None
+        return _refused(failure)
     response = RedirectResponse(url, status.HTTP_302_FOUND)
     set_sign_in_cookie(response, pending, context.public_url)
     return response

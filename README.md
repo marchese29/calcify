@@ -49,6 +49,9 @@ client_secret = "..."
 
 `public_url` must match the address you use to reach calcify.
 
+A sign-in that fails ends at `/sign-in-failed.html`, and the log names the step
+that failed.
+
 `jmap_url` is optional, and setting it turns push on: calcify holds the server's
 JMAP event stream open and syncs as soon as a change is announced. It is the URL
 of the JMAP session resource, usually `https://<host>/.well-known/jmap`. calcify

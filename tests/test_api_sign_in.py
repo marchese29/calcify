@@ -22,6 +22,8 @@ from tests.support.process import free_port
 from tests.support.stub_provider import CODE, DISCOVERY, HTML, Answer, StubProvider, json_answer
 
 CLIENT_SECRET = 'test-client-secret'
+SIGNED_IN = (302, '/')
+FAILED = (302, '/sign-in-failed.html')
 
 
 def _use_provider(context: Context, issuer: str) -> Context:
@@ -36,10 +38,15 @@ def _browser(context: Context) -> TestClient:
     return TestClient(app, base_url=context.public_url, follow_redirects=False)
 
 
+def _redirect(response: httpx2.Response) -> tuple[int, str]:
+    return response.status_code, response.headers['location']
+
+
 def _login(client: TestClient) -> str:
     """Start a sign-in and give the authorization URL."""
     response = client.get('/auth/login')
     assert response.status_code == 302, response.text
+    assert _redirect(response) != FAILED
     return response.headers['location']
 
 
@@ -81,7 +88,7 @@ def test_a_sign_in_ends_in_a_session(provided: Context, identity_provider: Ident
 
     response = _sign_in(client, identity_provider)
 
-    assert (response.status_code, response.headers['location']) == (302, '/')
+    assert _redirect(response) == SIGNED_IN
     session = _set_cookie(response, 'calcify_session')
     assert session is not None
     assert {'httponly', 'samesite=strict', 'path=/', 'secure', 'max-age=7776000'} == _attributes(session)
@@ -131,17 +138,29 @@ def test_a_wrong_state_leaves_the_sign_in_usable_once(provided: Context, identit
 
     stray = client.get('/auth/oidc/callback', params={'code': 'c0de', 'state': 'st4te'})
 
-    assert stray.status_code == 400
+    assert _redirect(stray) == FAILED
     assert 'set-cookie' not in stray.headers
-    assert client.get(callback).status_code == 302
-    assert client.get(callback).status_code == 400
+    assert _redirect(client.get(callback)) == SIGNED_IN
+    assert _redirect(client.get(callback)) == FAILED
+
+
+def test_a_failed_callback_leaves_a_live_session(provided: Context, identity_provider: IdentityProvider):
+    client = _browser(provided)
+    assert _redirect(_sign_in(client, identity_provider)) == SIGNED_IN
+    state = _query(_login(client))['state']
+
+    response = client.get('/auth/oidc/callback', params={'error': 'access_denied', 'state': state})
+
+    assert _redirect(response) == FAILED
+    assert _set_cookie(response, 'calcify_session') is None
+    assert client.get('/api/me').status_code == 200
 
 
 def test_each_user_is_one_member(provided: Context, identity_provider: IdentityProvider):
     ids: list[str] = []
     for person in (DANA, DANA, SAM):
         client = _browser(provided)
-        assert _sign_in(client, identity_provider, person).status_code == 302
+        assert _redirect(_sign_in(client, identity_provider, person)) == SIGNED_IN
         ids.append(client.get('/api/me').json()['id'])
 
     assert ids == [DANA.preferred_username, DANA.preferred_username, SAM.preferred_username]
@@ -160,7 +179,7 @@ def test_a_trailing_slash_in_the_config(attached: Context, identity_provider: Id
     url = _login(client)
 
     assert urlsplit(_query(url)['redirect_uri']).path == '/auth/oidc/callback'
-    assert client.get(identity_provider.authorize(url).headers['location']).status_code == 302
+    assert _redirect(client.get(identity_provider.authorize(url).headers['location'])) == SIGNED_IN
 
 
 # Through the stub, which can also get things wrong.
@@ -211,7 +230,7 @@ def test_name_and_username_come_from_userinfo_or_the_id_token(stubbed: Context, 
         stub.answers[DISCOVERY] = json_answer(discovery)
     client = _browser(stubbed)
 
-    assert client.get(stub.authorize(_login(client))).status_code == 302
+    assert _redirect(client.get(stub.authorize(_login(client)))) == SIGNED_IN
 
     assert stubbed.database.members() == (claims.member,)
 
@@ -338,7 +357,7 @@ def test_a_refused_callback(
 
     response = client.get(f'/auth/oidc/callback?{urlencode(query)}')
 
-    assert response.status_code == 400
+    assert _redirect(response) == FAILED
     assert _set_cookie(response, 'calcify_session') is None
     assert _rows(tmp_path) == (0, 0)
     # Only an answer to this browser's sign-in uses its cookie up.
@@ -362,14 +381,16 @@ def test_an_error_code_is_logged(stubbed: Context, stub: StubProvider, caplog: p
     assert "(exception=None, error='access_denied')" in caplog.text
 
 
-def test_a_database_fault_is_not_a_refusal(stubbed: Context, stub: StubProvider, caplog: pytest.LogCaptureFixture):
+def test_a_database_fault_is_logged_and_uses_the_sign_in_up(
+    stubbed: Context, stub: StubProvider, caplog: pytest.LogCaptureFixture
+):
     client = _browser(stubbed)
     callback = stub.authorize(_login(client))
     stubbed.database.close()
 
     response = client.get(callback)
 
-    assert response.status_code == 500
+    assert _redirect(response) == FAILED
     assert _set_cookie(response, 'calcify_session') is None
     cleared = _set_cookie(response, 'calcify_sign_in')
     assert cleared is not None
@@ -405,13 +426,13 @@ def test_login_fails_until_the_provider_answers_properly(
 
         response = client.get('/auth/login')
 
-        assert response.status_code == 502
+        assert _redirect(response) == FAILED
         assert 'set-cookie' not in response.headers
         assert 'at the discovery step' in caplog.text
 
         stub = stub or StubProvider(port)
         stub.answers.clear()
-        assert client.get(stub.authorize(_login(client))).status_code == 302
+        assert _redirect(client.get(stub.authorize(_login(client)))) == SIGNED_IN
     finally:
         if stub is not None:
             stub.stop()

@@ -99,7 +99,8 @@ def create(task: Task, *, now: datetime, timezone: ZoneInfo) -> str:
         'END:VTODO',
         'END:VCALENDAR',
     ]
-    lines = {'UID': f'UID:{_escape(task.uid)}', 'DTSTAMP': f'DTSTAMP{write_utc(now)}'}
+    stamp = write_utc(now)
+    lines = {'UID': f'UID:{_escape(task.uid)}', 'DTSTAMP': f'DTSTAMP{stamp}', 'CREATED': f'CREATED{stamp}'}
     lines |= {value.name: value.line for value in properties.values()}
     due = as_read(task.due, timezone)
     new_alarm = []
@@ -223,6 +224,7 @@ def _properties(task: Task, timezone: ZoneInfo) -> dict[str, _Property]:
         'prev_uid': raw('X-CALCIFY-PREV', task.prev_uid),
         'assignee': raw('X-CALCIFY-ASSIGNEE', task.assignee),
         'state': raw('X-CALCIFY-STATE', task.state),
+        'one_time': raw('X-CALCIFY-ONE-TIME', 'yes' if task.one_time else None),
     }
 
 

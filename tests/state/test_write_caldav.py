@@ -78,6 +78,26 @@ def test_the_server_holds_what_the_subscriber_is_told(caldav_server: CalDavAccou
     asyncio.run(run())
 
 
+def test_a_one_time_task_keeps_its_mark_and_creation_time(
+    caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    async def run():
+        async with _subscribed(caldav_server) as (state, _):
+            created = await state.create(replace(task('a'), one_time=True))
+            completed = await state.change('chores', 'a', _complete, if_match=created.etag)
+            async with _subscribed(caldav_server) as (fresh, _):
+                (loaded,) = fresh.tasks()
+
+            assert created.created is not None and created.modified is not None and completed.modified is not None
+            assert completed.modified >= created.modified
+            for held in (created, completed, loaded):
+                assert (held.one_time, held.created) == (True, created.created)
+            assert loaded.modified == completed.modified
+            assert 'X-CALCIFY-ONE-TIME:yes' in object_lines(client, objects_by_uid(client, chores)['a'])
+
+    asyncio.run(run())
+
+
 def test_a_blocked_reason_goes_beside_another_clients_comments(
     caldav_server: CalDavAccount, client: httpx2.Client, chores: str
 ):

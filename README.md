@@ -14,7 +14,9 @@ session. Sign-in through OpenID Connect, `GET /api/me`, `POST /auth/logout`, the
 `POST .../reopen` and `POST .../postpone` on a task, `POST /api/templates`, `PATCH` and
 `DELETE /api/templates/{id}`, starting a template with
 `POST /api/templates/{id}/instances`, skipping a task and reading its history, and
-`GET /api/status`, which says how syncing is going, are implemented. Every other
+`GET /api/status`, which says how syncing is going, are implemented. The stream's
+snapshot gives the household's timezone, and `GET /api/me` says whether the member
+is the admin. Every other
 path serves the front end, for now a placeholder page. At startup
 calcify loads every task list before it listens, then polls the CalDAV server for
 changes. Completing an instance, in calcify or in another client, runs its
@@ -30,7 +32,7 @@ Every key without a default is required, and an unknown key is an error.
 ```toml
 database = "/var/lib/calcify/calcify.db"  # its directory must exist
 public_url = "http://localhost:8000"      # the redirect URI is this + /auth/oidc/callback
-timezone = "America/Los_Angeles"          # for times other clients write without a zone
+timezone = "America/Los_Angeles"          # the household's; also for times other clients write without a zone
 admin = "dana"                            # the admin's member id; default none
 
 [caldav]

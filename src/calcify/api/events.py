@@ -51,7 +51,9 @@ async def _subscribed(
         context.templates.subscribe() as templates,
         context.feed.subscribe() as subscription,
     ):
-        snapshot = snapshot_event(membership.members, subscription.lists, templates.templates, subscription.open_tasks)
+        snapshot = snapshot_event(
+            membership.members, subscription.lists, templates.templates, subscription.open_tasks, context.timezone
+        )
         yield _Subscribed(snapshot, membership.changes, templates.changes, subscription.changes)
 
 

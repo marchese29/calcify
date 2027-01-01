@@ -4,6 +4,7 @@ from typing import Any
 
 import pytest
 
+from calcify.api.schemas import Snapshot
 from calcify.app import app
 
 TASK = '/api/lists/{list_id}/tasks/{uid}'
@@ -36,6 +37,7 @@ def _body(content: dict[str, Any]) -> Any:
             '200',
             {'type': 'array', 'items': _ref('ScheduleDate')},
         ),
+        ('get', '/api/me', [], None, '200', _ref('Me')),
         ('get', '/api/status', [], None, '200', _ref('SyncStatus')),
         ('get', '/api/members', [], None, '200', {'type': 'array', 'items': _ref('Member')}),
         ('patch', MEMBER, [], _ref('MemberPatch'), '200', _ref('Member')),
@@ -70,6 +72,7 @@ def test_finished_tasks_are_asked_for_since_a_time():
 @pytest.mark.parametrize(
     ('name', 'fields'),
     [
+        ('Me', {'id', 'name', 'admin'}),
         ('SchedulePreviewRequest', {'schedule', 'due_rule', 'day'}),
         ('ScheduleDate', {'schedule_date', 'due'}),
     ],
@@ -78,6 +81,11 @@ def test_a_new_shape_requires_all_its_fields(name: str, fields: set[str]):
     shape = app.openapi()['components']['schemas'][name]
 
     assert set(shape['properties']) == set(shape['required']) == fields
+
+
+def test_a_snapshot_requires_the_timezone():
+    # The event stream's shapes are not in the app's schema.
+    assert 'timezone' in Snapshot.model_json_schema()['required']
 
 
 def test_a_finished_task_is_a_task_with_the_time_it_finished():

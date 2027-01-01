@@ -84,6 +84,12 @@ class Member(Schema):
     name: str
 
 
+class Me(Member):
+    """The signed-in member, as ``GET /api/me`` gives them."""
+
+    admin: bool
+
+
 class MemberPatch(Schema):
     """Body of ``PATCH /api/members/{id}``."""
 
@@ -465,6 +471,8 @@ class Snapshot(Schema):
     templates: list[Template]
     tasks: list[Task]
     """Every open task."""
+    timezone: str
+    """The household's, as the IANA name in the config."""
 
 
 class TaskRemoved(Schema):

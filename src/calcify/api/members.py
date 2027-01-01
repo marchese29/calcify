@@ -2,7 +2,7 @@
 
 from fastapi import APIRouter, Depends, HTTPException, status
 
-from calcify.api.context import AttachedContext
+from calcify.api.context import AttachedContext, is_admin
 from calcify.api.schemas import Member, MemberId, MemberPatch
 from calcify.api.session import SignedInMember
 from calcify.api.wire import wire_member
@@ -11,7 +11,7 @@ from calcify.db import NoSuchMember
 
 def _require_admin(member: SignedInMember, context: AttachedContext):
     """403 unless the signed-in member is the admin. With no admin in the context, nobody is."""
-    if member.id != context.admin:
+    if not is_admin(context, member.id):
         raise HTTPException(status.HTTP_403_FORBIDDEN, 'Only the admin may manage members')
 
 
@@ -42,7 +42,7 @@ async def rename_member(member_id: MemberId, body: MemberPatch, context: Attache
 @router.delete('/{member_id}', status_code=status.HTTP_204_NO_CONTENT)
 async def remove_member(member_id: MemberId, context: AttachedContext) -> None:
     """Remove a member. Their tasks keep the id."""
-    if member_id == context.admin:
+    if is_admin(context, member_id):
         raise HTTPException(status.HTTP_409_CONFLICT, 'The admin cannot be removed')
     try:
         _ = await context.membership.remove(member_id)

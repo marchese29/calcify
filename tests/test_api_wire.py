@@ -5,6 +5,7 @@ from dataclasses import replace
 from datetime import date, datetime, timedelta, timezone
 from datetime import time as clock_time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 from fastapi import FastAPI
@@ -230,7 +231,8 @@ def _template(*actions: Action, schedule: Schedule | None = None) -> Template:
 
 
 def test_a_snapshot_holds_the_members_lists_templates_and_tasks():
-    event = snapshot_event([Member('dan', 'Dan')], [TaskList('home', 'Home')], [_template()], [BARE])
+    members, lists = [Member('dan', 'Dan')], [TaskList('home', 'Home')]
+    event = snapshot_event(members, lists, [_template()], [BARE], ZoneInfo('Europe/Paris'))
 
     assert encode(event).startswith(b'event: snapshot\n')
     assert _data(event) == {
@@ -238,11 +240,18 @@ def test_a_snapshot_holds_the_members_lists_templates_and_tasks():
         'lists': [{'id': 'home', 'name': 'Home'}],
         'templates': [_data(TemplateUpsertedEvent(wire_template(_template())))],
         'tasks': [_data(TaskUpsertedEvent(wire_task(BARE)))],
+        'timezone': 'Europe/Paris',
     }
 
 
 def test_an_empty_snapshot_has_every_key():
-    assert _data(snapshot_event([], [], [], [])) == {'members': [], 'lists': [], 'templates': [], 'tasks': []}
+    assert _data(snapshot_event([], [], [], [], ZoneInfo('Europe/Paris'))) == {
+        'members': [],
+        'lists': [],
+        'templates': [],
+        'tasks': [],
+        'timezone': 'Europe/Paris',
+    }
 
 
 @pytest.mark.parametrize(
@@ -396,7 +405,7 @@ def test_a_kept_field_is_left_out_wherever_a_template_is_encoded(changes: Instan
 
     encoded = [
         _data(TemplateUpsertedEvent(template)),
-        _data(snapshot_event([], [], [stored], []))['templates'][0],
+        _data(snapshot_event([], [], [stored], [], ZoneInfo('Europe/Paris')))['templates'][0],
         TestClient(app).get('/template').json(),
     ]
 

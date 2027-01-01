@@ -7,6 +7,7 @@ from dataclasses import dataclass, replace
 from datetime import timedelta
 from typing import Any
 from urllib.parse import urlsplit
+from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
@@ -157,6 +158,18 @@ def test_a_stream_starts_with_a_snapshot(run: Callable[..., None], attached: Con
         assert [member['id'] for member in snapshot.data['members']] == ['dan', 'sam']
         assert [task_list['id'] for task_list in snapshot.data['lists']] == ['chores', 'errands']
         assert uids(snapshot.data) == {'open', 'errand'}
+
+    run(test)
+
+
+def test_a_snapshot_has_the_timezone_of_the_context(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        attach(app, replace(calcify.context, timezone=ZoneInfo('Europe/Paris')))
+
+        async with calcify.events() as stream:
+            snapshot = await stream.event()
+
+        assert snapshot.data['timezone'] == 'Europe/Paris'
 
     run(test)
 

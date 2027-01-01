@@ -6,12 +6,12 @@ from typing import Annotated
 from fastapi import APIRouter, Cookie, Response, status
 from fastapi.responses import RedirectResponse
 
-from calcify.api.context import AttachedContext, Context
+from calcify.api.context import AttachedContext, Context, is_admin
 from calcify.api.provider import SignInError, authorization_request, fetch_identity
-from calcify.api.schemas import Member
+from calcify.api.schemas import Me
 from calcify.api.session import SessionToken, SignedInMember, clear_session_cookie, set_session_cookie
 from calcify.api.sign_in_cookie import SIGN_IN_COOKIE, PendingSignIn, clear_sign_in_cookie, set_sign_in_cookie
-from calcify.api.wire import wire_member
+from calcify.api.wire import wire_me
 from calcify.db import Identity
 
 api_router = APIRouter(tags=['auth'])
@@ -103,6 +103,6 @@ async def oidc_callback(
 
 
 @api_router.get('/me')
-async def me(member: SignedInMember) -> Member:
+async def me(member: SignedInMember, context: AttachedContext) -> Me:
     """The signed-in member."""
-    return wire_member(member)
+    return wire_me(member, admin=is_admin(context, member.id))

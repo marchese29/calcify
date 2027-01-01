@@ -105,7 +105,40 @@ def test_defaults(path: Path):
     config = load(path, tables)
 
     assert (config.caldav.exclude_lists, config.caldav.poll_interval_seconds, config.admin) == ((), 45, None)
+    assert config.caldav.only_lists == ()
     assert config.caldav.jmap_url is None
+
+
+def with_only_lists(value: str) -> Tables:
+    """Every key but ``exclude_lists``, with ``only_lists`` set to the TOML ``value``."""
+    tables = without('caldav.exclude_lists')
+    tables['caldav']['only_lists'] = value
+    return tables
+
+
+def test_only_lists(path: Path):
+    config = load(path, with_only_lists('["chores", "errands"]'))
+
+    assert (config.caldav.only_lists, config.caldav.exclude_lists) == (('chores', 'errands'), ())
+
+
+@pytest.mark.parametrize('value', ['[]', '"chores"', '["chores", 1]'], ids=['empty', 'a string', 'a number in it'])
+def test_a_refused_only_lists(path: Path, value: str):
+    assert 'caldav.only_lists' in refusal_of(path, with_only_lists(value))
+
+
+@pytest.mark.parametrize('excluded', ['["work"]', '[]'], ids=['with names', 'empty'])
+def test_both_ways_of_choosing_lists(path: Path, excluded: str):
+    tables = TABLES | {'caldav': CALDAV | {'exclude_lists': excluded, 'only_lists': '["chores"]'}}
+    _ = path.write_text(toml(tables))
+
+    error = refusal(path)
+
+    assert 'only_lists' in str(error)
+    assert 'exclude_lists' in str(error)
+    printed = ''.join(traceback.format_exception(error))
+    assert PASSWORD not in printed
+    assert CLIENT_SECRET not in printed
 
 
 @pytest.mark.parametrize('url', ['http://localhost:5173', 'http://127.0.0.1:8100', 'http://[::1]:8000'])

@@ -31,13 +31,13 @@ def client(caldav_server: CalDavAccount) -> Iterator[httpx2.Client]:
 
 @asynccontextmanager
 async def _subscribed(
-    account: CalDavAccount, caplog: pytest.LogCaptureFixture
+    account: CalDavAccount, caplog: pytest.LogCaptureFixture, *, only: tuple[str, ...] = ()
 ) -> AsyncGenerator[tuple[State, Subscription]]:
-    """The local copy of the account, without the list `hidden`, and a subscriber to it.
+    """The local copy of the account and a subscriber to it: of the lists in `only`, or else of all but `hidden`.
 
     What was logged while loading is cleared.
     """
-    config = account_config(account, exclude=('hidden',))
+    config = account_config(account, only=only) if only else account_config(account, exclude=('hidden',))
     async with asyncio.timeout(LIMIT), open_store(config, TIMEZONE) as store:
         state = await load_state(store)
         caplog.clear()
@@ -165,6 +165,54 @@ def test_an_excluded_list_and_a_calendar_of_events_are_not_published(
             for list_id in ('hidden', 'meetings'):
                 with pytest.raises(NotFound):
                     _ = await state.create(task('a', list_id))
+
+    asyncio.run(run())
+
+
+def test_only_the_named_lists_are_published_also_one_made_later(
+    caldav_server: CalDavAccount, client: httpx2.Client, caplog: pytest.LogCaptureFixture
+):
+    _ = make_calendar(client, 'chores', name='Chores')
+
+    async def run():
+        async with _subscribed(caldav_server, caplog, only=('chores', 'garden')) as (state, subscription):
+            pantry = make_calendar(client, 'pantry')
+            put_task(client, f'{pantry}stock.ics', 'stock')
+            await state.sync()
+
+            assert await pending(subscription) == []
+            with pytest.raises(NotFound):
+                _ = await state.create(task('shop', 'pantry'))
+
+            garden = make_calendar(client, 'garden', name='Garden')
+            put_task(client, f'{garden}weed.ics', 'weed')
+            await state.sync()
+
+            listed, added = await pending(subscription)
+            assert listed == ListAdded(TaskList('garden', 'Garden'))
+            assert isinstance(added, TaskAdded)
+            assert (added.task.list_id, added.task.uid) == ('garden', 'weed')
+            assert warnings(caplog) == []
+
+            _ = await state.create(task('mow', 'garden'))
+            assert 'mow' in objects_by_uid(client, garden)
+
+    asyncio.run(run())
+
+
+def test_with_no_named_list_the_copy_waits_for_one(
+    caldav_server: CalDavAccount, client: httpx2.Client, caplog: pytest.LogCaptureFixture
+):
+    _ = make_calendar(client, 'chores', name='Chores')
+
+    async def run():
+        async with _subscribed(caldav_server, caplog, only=('garden',)) as (state, subscription):
+            assert subscription.lists == ()
+
+            _ = make_calendar(client, 'garden', name='Garden')
+            await state.sync()
+
+            assert await pending(subscription) == [ListAdded(TaskList('garden', 'Garden'))]
 
     asyncio.run(run())
 

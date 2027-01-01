@@ -27,6 +27,17 @@
   together, `(302, '/')`. A failed sign-in is a 302 too, so the status alone
   does not tell the two apart. This holds for `provider_sign_in` and the two
   join tests in `tests/test_api_events.py`. (decided by triage, 2027-01-01)
+- The docstring of `TaskStore.lists` in `src/calcify/model/ports.py` says the
+  same as `CalDavStore.lists`: the task lists the config chooses, never a
+  collection that can't hold tasks. The port is the contract the state layer and
+  the fake store are read against, so it follows the store when `only_lists`
+  changes what is chosen. The story of `only_lists` (`calcify-dtz.2.4`) edits
+  the docstring though the epic plan does not list the file for it.
+  (decided by triage, 2027-01-01)
+- The warning for a name in `only_lists` or `exclude_lists` that the account
+  has nothing for says "which is no task list on the account", as the README
+  does. With `only_lists` the name may be a calendar that holds only events,
+  and "no list" reads as a wrong id. (decided by triage, 2027-01-01)
 
 ## Review-pass rules
 

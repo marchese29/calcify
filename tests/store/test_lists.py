@@ -153,6 +153,99 @@ def test_failed_lookup_does_not_make_an_unknown_excluded_name_warn_again(caplog:
         asyncio.run(run())
 
 
+def test_only_the_named_list_is_given(caldav_server: CalDavAccount, client: httpx2.Client):
+    _ = make_calendar(client, 'chores', name='Chores')
+    _ = make_calendar(client, 'errands', name='Errands')
+    _ = make_calendar(client, 'events', component='VEVENT', name='Events')
+
+    assert _lists(account_config(caldav_server, only=('chores',))) == [TaskList('chores', 'Chores')]
+
+
+@pytest.mark.parametrize(
+    ('segment', 'list_id'),
+    [(quote('my 100% @homé'), 'my 100% @homé'), ('li%2540st', 'li%40st')],
+)
+def test_a_list_is_named_by_its_decoded_url_segment(
+    caldav_server: CalDavAccount, client: httpx2.Client, segment: str, list_id: str
+):
+    _ = make_calendar(client, segment, name='Odd')
+    _ = make_calendar(client, 'chores')
+
+    assert _lists(account_config(caldav_server, only=(list_id,))) == [TaskList(list_id, 'Odd')]
+
+
+def test_a_named_list_that_is_no_task_list_is_warned_about_once(
+    caldav_server: CalDavAccount, client: httpx2.Client, caplog: pytest.LogCaptureFixture
+):
+    _ = make_calendar(client, 'chores', name='Chores')
+    _ = make_calendar(client, 'events', component='VEVENT', name='Events')
+
+    async def run():
+        config = account_config(caldav_server, only=('chores', 'events', 'garden'))
+        async with open_store(config, TIMEZONE) as store:
+            for _ in range(3):
+                assert await store.lists() == (TaskList('chores', 'Chores'),)
+
+    asyncio.run(run())
+
+    [events, garden] = warnings(caplog)
+    assert 'only_lists' in events
+    assert "'events'" in events
+    assert 'only_lists' in garden
+    assert "'garden'" in garden
+
+
+def test_a_missing_named_list_is_warned_about_again_after_it_was_there(
+    caldav_server: CalDavAccount, client: httpx2.Client, caplog: pytest.LogCaptureFixture
+):
+    _ = make_calendar(client, 'chores')
+
+    async def run():
+        async with open_store(account_config(caldav_server, only=('chores', 'garden')), TIMEZONE) as store:
+
+            async def list_ids() -> list[str]:
+                caplog.clear()
+                return sorted(task_list.id for task_list in await store.lists())
+
+            _ = await list_ids()
+            garden = make_calendar(client, 'garden')
+
+            assert await list_ids() == ['chores', 'garden']
+            assert warnings(caplog) == []
+
+            delete_calendar(client, garden)
+
+            assert await list_ids() == ['chores']
+            [warning] = warnings(caplog)
+            assert "'garden'" in warning
+
+            _ = await list_ids()
+            assert warnings(caplog) == []
+
+    asyncio.run(run())
+
+
+def test_failed_lookup_does_not_make_a_missing_named_list_warn_again(caplog: pytest.LogCaptureFixture):
+    with stand_in(discovery()) as server:
+
+        async def run():
+            config = replace(_config(server.url), only_lists=('garden',))
+            async with open_store(config, TIMEZONE) as store:
+                _ = await store.lists()
+                assert len(warnings(caplog)) == 1
+                caplog.clear()
+
+                working, server.replies['/'] = server.replies['/'], BROKEN['status 500']
+                with pytest.raises(StoreError):
+                    _ = await store.lists()
+                server.replies['/'] = working
+                _ = await store.lists()
+
+                assert warnings(caplog) == []
+
+        asyncio.run(run())
+
+
 def test_list_without_a_component_set_or_a_name_is_a_task_list_named_by_its_id():
     with stand_in(discovery()) as server:
         assert _lists(_config(server.url)) == [TaskList('chores', 'chores')]

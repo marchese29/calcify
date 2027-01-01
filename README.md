@@ -22,7 +22,7 @@ removes the next instance unless somebody changed it or calcify was restarted
 since. The stream's snapshot gives the household's timezone, and `GET /api/me`
 says whether the member is the admin.
 Every other path serves the front end, for now a placeholder page. At
-startup calcify loads every task list before it listens, then polls the CalDAV
+startup calcify loads the task lists it manages before it listens, then polls the CalDAV
 server for changes. Completing an instance, in calcify or in another client, runs its
 template's actions. A chore can be due on its date, some days later or never.
 A chore on a calendar pattern that has no first date gets one when it is first
@@ -50,7 +50,8 @@ admin = "dana"                            # the admin's member id; default none
 url = "https://dav.example/"
 username = "household"
 password = "..."
-exclude_lists = []                        # list ids; default none
+# only_lists = ["chores"]                 # manage only these lists; default all
+# exclude_lists = ["work"]                # manage all but these lists; default none
 poll_interval_seconds = 300               # default 45, or 300 with jmap_url
 jmap_url = "https://dav.example/.well-known/jmap"  # optional; default none
 
@@ -61,6 +62,16 @@ client_secret = "..."
 ```
 
 `public_url` must match the address you use to reach calcify.
+
+Choose which task lists calcify manages in one of two ways. A list is named by
+its id, the last part of its URL, and giving both keys is an error.
+
+- `only_lists` names the lists to manage. A list made later in another client
+  stays out until it is named. A name with no task list on the account is logged,
+  and the list is picked up once it exists. An empty list is an error.
+- `exclude_lists` names the lists to leave alone. calcify manages every other
+  list that can hold tasks, also ones made later. With neither key, it manages
+  all of them.
 
 For tests only, a `[testing]` table pins the server's day, so that due dates stay
 where a test put them. The clock starts at noon of that day, in `timezone`, and

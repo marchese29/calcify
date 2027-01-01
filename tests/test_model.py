@@ -109,5 +109,6 @@ def test_config_defaults_and_keeps_secrets_out_of_repr():
         assert 'caldav-secret' not in shown
         assert 'oidc-secret' not in shown
     assert caldav.exclude_lists == ()
+    assert caldav.only_lists == ()
     assert caldav.poll_interval_seconds == 45
     assert caldav.jmap_url is None

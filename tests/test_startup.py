@@ -169,6 +169,19 @@ def test_the_snapshot_has_the_timezone_in_the_config(tmp_path: Path, port: int, 
     assert data['timezone'] == 'Europe/Paris'
 
 
+def test_only_the_lists_named_in_the_config_are_sent(tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client):
+    for name in ('chores', 'errands'):
+        put_task(dav, f'{make_calendar(dav, name, name=name.title())}{name}-task.ics', f'{name}-task')
+    config = replace(settings, only_lists=('chores',)).write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        data = snapshot(settings, sign_in(settings))
+
+    assert data['lists'] == [{'id': 'chores', 'name': 'Chores'}]
+    assert [task['uid'] for task in data['tasks']] == ['chores-task']
+
+
 def test_the_timezone_is_the_one_in_the_config(tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch):
     config = replace(settings, timezone='Europe/Paris').write(tmp_path / 'calcify.toml')
     monkeypatch.setenv('CALCIFY_CONFIG', str(config))

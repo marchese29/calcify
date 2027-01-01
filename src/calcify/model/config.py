@@ -18,6 +18,8 @@ class CalDavConfig:
     """At least 1, so tests can poll quickly. 30 to 60 is the normal range without push, and 300 with it."""
     jmap_url: str | None = None
     """The URL of the server's JMAP session resource. ``None`` means no push."""
+    only_lists: tuple[ListId, ...] = ()
+    """The only lists to manage. Empty means all but ``exclude_lists``."""
 
 
 @dataclass(frozen=True, slots=True)

@@ -15,10 +15,11 @@ session. Sign-in through OpenID Connect, `GET /api/me`, `POST /auth/logout`, the
 `DELETE /api/templates/{id}`, starting a template with
 `POST /api/templates/{id}/instances`, skipping a task and reading its history, and
 `GET /api/status`, which says how syncing is going, are implemented. A task can
-be started, blocked and unblocked with `PATCH`. Every other path serves the front
-end, for now a placeholder page. At startup
-calcify loads every task list before it listens, then polls the CalDAV server for
-changes. Completing an instance, in calcify or in another client, runs its
+be started, blocked and unblocked with `PATCH`. A skip can be taken back, which
+removes the next instance unless somebody changed it or calcify was restarted
+since. Every other path serves the front end, for now a placeholder page. At
+startup calcify loads every task list before it listens, then polls the CalDAV
+server for changes. Completing an instance, in calcify or in another client, runs its
 template's actions. Un-completing it removes the follow-ups nobody has changed,
 except those made before the last restart. An edit of a template reaches its open
 instances, unless the template opts out. The server shows the schema at `/api/docs`.
@@ -49,6 +50,9 @@ client_secret = "..."
 ```
 
 `public_url` must match the address you use to reach calcify.
+
+A sign-in that fails ends at `/sign-in-failed.html`, and the log names the step
+that failed.
 
 `jmap_url` is optional, and setting it turns push on: calcify holds the server's
 JMAP event stream open and syncs as soon as a change is announced. It is the URL

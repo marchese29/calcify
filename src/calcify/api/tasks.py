@@ -23,7 +23,7 @@ from calcify.api.schemas import (
     TemplateId,
     WriteResult,
 )
-from calcify.api.skip import skip
+from calcify.api.skip import skip, unskip
 from calcify.api.wire import wire_skip_result, wire_task, wire_write_result
 from calcify.model.assignment import UnknownMember, assign
 from calcify.model.ports import NotFound, UnwritableTask, WrongStatus
@@ -170,9 +170,10 @@ async def skip_task(list_id: ListId, uid: TaskUid, context: AttachedContext) -> 
 
 
 @router.post('/{uid}/unskip')
-async def unskip_task(list_id: ListId, uid: TaskUid, if_match: IfMatch) -> WriteResult:
+async def unskip_task(list_id: ListId, uid: TaskUid, if_match: IfMatch, context: AttachedContext) -> WriteResult:
     """Take a skip back. Returns the reopened task's new ETag. A stale ``If-Match`` returns 412."""
-    raise NotImplementedError
+    with answering_refusals(takes_if_match=True):
+        return wire_write_result(await unskip(context, list_id, uid, if_match=if_match))
 
 
 @finished_router.get('/finished')

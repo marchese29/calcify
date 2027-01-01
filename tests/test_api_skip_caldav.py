@@ -1,4 +1,4 @@
-"""The skip route, over a local copy of a real CalDAV server."""
+"""The skip and unskip routes, over a local copy of a real CalDAV server."""
 
 import asyncio
 from collections.abc import AsyncGenerator
@@ -22,6 +22,7 @@ LIMIT = 60
 """Seconds for a whole test. Generous, so that a slow server can't fail it."""
 
 SKIP = '/api/lists/chores/tasks/bin/skip'
+UNSKIP = '/api/lists/chores/tasks/bin/unskip'
 ALARM = ('BEGIN:VALARM', 'ACTION:DISPLAY', 'DESCRIPTION:Due', 'TRIGGER;RELATED=END:-PT5M', 'END:VALARM')
 
 
@@ -74,6 +75,31 @@ def test_a_skip_cancels_the_object_and_writes_the_next_instance(
             ((_, made),) = objects_by_uid(dav, errands).items()
             assert {'X-CALCIFY-PREV:bin', 'X-CALCIFY-TEMPLATE:bins'} <= set(object_lines(dav, made))
             assert response.json()['next']['etag'] == etag(dav, made)
+
+    asyncio.run(run())
+
+
+def test_a_skip_can_be_taken_back_again_and_again(
+    context: Context, caldav_server: CalDavAccount, dav: httpx2.Client, chores: str, errands: str
+):
+    url = _put_bin(dav, chores)
+
+    async def run():
+        async with _serving(context, caldav_server) as calcify:
+            made: list[str] = []
+            for _ in range(2):
+                skipped = await calcify.post(SKIP)
+                assert skipped.status_code == 200, skipped.text
+                (uid,) = objects_by_uid(dav, errands)
+                made.append(uid)
+
+                response = await calcify.post(UNSKIP, headers={'If-Match': skipped.json()['etag']})
+
+                assert response.status_code == 200, response.text
+                assert response.json()['etag'] == etag(dav, url)
+                assert 'STATUS:NEEDS-ACTION' in object_lines(dav, url)
+                assert objects_by_uid(dav, errands) == {}
+            assert made[0] == made[1]
 
     asyncio.run(run())
 

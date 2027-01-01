@@ -6,7 +6,7 @@ import pytest
 
 from calcify.codec import create, decode
 from calcify.model.duration import CalendarDuration
-from calcify.model.instances import Copied, copied, new_instance, next_after_skip, with_copied
+from calcify.model.instances import Copied, copied, new_instance, next_after_skip, skip_uid, with_copied
 from calcify.model.ports import UnwritableTask
 from calcify.model.tasks import Alarm, DueDate, Member, Task, TaskStatus
 from calcify.model.templates import (
@@ -255,6 +255,7 @@ def test_the_uid_is_derived_from_the_skipped_uid_alone():
     edited = replace(repeating(EVERY_THREE_DAYS, create_of(list_id='errands')), summary='Recycling')
 
     assert after_skip(repeating()).uid == uid
+    assert skip_uid(skipped_bin().uid) == uid
     assert after_skip(edited, skipped=datetime(2028, 3, 1, tzinfo=LA)).uid == uid
     assert after_skip(repeating(), skipped_bin(uid='another')).uid != uid
 

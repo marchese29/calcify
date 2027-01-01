@@ -120,6 +120,7 @@ async def _phase_3(
                     {
                         'summary': 'Empty dishwasher',
                         'list_id': 'home',
+                        'due_rule': {'kind': 'no_deadline'},
                         'alarm': {'before_due': 'PT0S'},
                         'assignee': {'kind': 'fixed', 'member': a_id},
                     },
@@ -137,6 +138,7 @@ async def _phase_3(
                     {
                         'summary': 'Start dishwasher',
                         'list_id': 'home',
+                        'due_rule': {'kind': 'no_deadline'},
                         'on_completed': [{'kind': 'create'}, create_empty],
                     },
                 )
@@ -278,6 +280,7 @@ async def _phase_3(
                     {
                         'summary': 'Dana is home',
                         'list_id': 'home',
+                        'due_rule': {'kind': 'no_deadline'},
                         'on_completed': [{'kind': 'update', 'template_id': water.id, 'changes': {'assignee': a_id}}],
                     },
                 )

@@ -33,6 +33,7 @@ DEFAULTS: dict[str, Any] = {
     'categories': [],
     'alarm': None,
     'schedule': {'kind': 'none'},
+    'due_rule': {'kind': 'same_day'},
     'assignee': {'kind': 'nobody'},
     'on_completed': [],
     'settings': {'apply_edits_to_open_instances': True},
@@ -46,6 +47,7 @@ EVERY_FIELD: dict[str, Any] = {
     'alarm': {'before_due': 'PT15M'},
     'list_id': CHORES.id,
     'schedule': {'kind': 'calendar', 'pattern': 'FREQ=DAILY', 'starts': '2027-01-02', 'time': '19:30:00'},
+    'due_rule': {'kind': 'window', 'length': 'P7D'},
     'assignee': {'kind': 'rotation', 'members': ['sam', 'dan']},
     'on_completed': [
         {
@@ -257,6 +259,55 @@ def test_an_update_keeps_only_what_it_names(run: Callable[[Test], None], changes
     run(test)
 
 
+@pytest.mark.parametrize(
+    ('rule', 'shown'),
+    [
+        pytest.param({'kind': 'same_day'}, {'kind': 'same_day'}, id='same day'),
+        pytest.param({'kind': 'window', 'length': 'P7D'}, {'kind': 'window', 'length': 'P7D'}, id='a week'),
+        pytest.param({'kind': 'window', 'length': 'P2W'}, {'kind': 'window', 'length': 'P14D'}, id='two weeks'),
+        pytest.param({'kind': 'window', 'length': 'P36525D'}, {'kind': 'window', 'length': 'P36525D'}, id='longest'),
+        pytest.param({'kind': 'no_deadline'}, {'kind': 'no_deadline'}, id='no deadline'),
+    ],
+)
+def test_each_due_rule_is_kept_and_replaced(run: Callable[[Test], None], rule: dict[str, Any], shown: dict[str, Any]):
+    async def test(calcify: Calcify):
+        created = await calcify.create(MINIMAL | {'due_rule': rule})
+        other = await calcify.create(MINIMAL | {'due_rule': {'kind': 'window', 'length': 'P1D'}})
+
+        changed = await calcify.change(other['id'], {'due_rule': rule})
+        renamed = await calcify.change(other['id'], {'summary': 'Renamed'})
+
+        assert (created['due_rule'], changed['due_rule'], renamed['due_rule']) == (shown, shown, shown)
+        async with calcify.client.stream('GET', '/api/events') as later:
+            snapshot = await EventStream(later).event()
+            held = {template['id']: template['due_rule'] for template in snapshot.data['templates']}
+            assert (held[created['id']], held[other['id']]) == (shown, shown)
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    'rule',
+    [
+        pytest.param(None, id='null'),
+        pytest.param({'kind': 'window'}, id='no length'),
+        *(
+            pytest.param({'kind': 'window', 'length': length}, id=length)
+            for length in ('P0D', '-P1D', 'PT24H', 'P1M', 'P36526D')
+        ),
+    ],
+)
+@pytest.mark.parametrize(('method', 'path'), [('POST', '/api/templates'), ('PATCH', f'/api/templates/{EMPTY.id}')])
+def test_a_refused_due_rule_changes_nothing(run: Callable[[Test], None], method: str, path: str, rule: object):
+    async def test(calcify: Calcify):
+        response = await calcify.client.request(method, path, json=MINIMAL | {'due_rule': rule})
+
+        assert response.status_code == 422
+        await calcify.assert_nothing_happened()
+
+    run(test)
+
+
 RULES = [
     pytest.param({'kind': 'fixed', 'member': 'dan'}, id='fixed'),
     pytest.param({'kind': 'rotation', 'members': ['sam', 'dan']}, id='rotation'),
@@ -396,6 +447,7 @@ CHANGES: dict[str, Any] = {
     'alarm': {'before_due': 'PT30M'},
     'list_id': ERRANDS.id,
     'schedule': {'kind': 'after_completion', 'interval': 'P4D', 'time': '08:00:00'},
+    'due_rule': {'kind': 'no_deadline'},
     'assignee': {'kind': 'fixed', 'member': 'dan'},
     'on_completed': [{'kind': 'create', 'template_id': EMPTY.id, 'due': {'kind': 'schedule'}, 'list_id': None}],
     'settings': {'apply_edits_to_open_instances': True},

@@ -20,12 +20,16 @@ from calcify.model.templates import (
     AssigneeRule,
     CalendarSchedule,
     CreateAction,
+    DueRule,
+    DueWindow,
     FixedAssignee,
     InstanceChanges,
     NoAssignee,
+    NoDeadline,
     NoSchedule,
     OffsetDue,
     RotationAssignee,
+    SameDay,
     Schedule,
     ScheduleDue,
     Template,
@@ -91,6 +95,22 @@ class _NoSchedule(_Stored):
 type _Schedule = Annotated[_CalendarSchedule | _AfterCompletionSchedule | _NoSchedule, Field(discriminator='kind')]
 
 
+class _SameDay(_Stored):
+    kind: Literal['same_day']
+
+
+class _DueWindow(_Stored):
+    kind: Literal['window']
+    length: _Duration
+
+
+class _NoDeadline(_Stored):
+    kind: Literal['no_deadline']
+
+
+type _DueRule = Annotated[_SameDay | _DueWindow | _NoDeadline, Field(discriminator='kind')]
+
+
 class _ScheduleDue(_Stored):
     kind: Literal['schedule']
 
@@ -154,6 +174,7 @@ class _Template(_Stored):
     alarm: _Alarm | None
     list_id: str
     schedule: _Schedule
+    due_rule: _DueRule
     assignee: _AssigneeRule
     on_completed: tuple[_Action, ...]
     apply_edits_to_open_instances: bool
@@ -168,6 +189,7 @@ def encode_template(template: Template) -> str:
         alarm=template.alarm,
         list_id=template.list_id,
         schedule=_stored_schedule(template.schedule),
+        due_rule=_stored_due_rule(template.due_rule),
         assignee=_stored_assignee(template.assignee),
         on_completed=tuple(_stored_action(action) for action in template.on_completed),
         apply_edits_to_open_instances=template.apply_edits_to_open_instances,
@@ -186,6 +208,7 @@ def decode_template(template_id: TemplateId, text: str) -> Template:
         alarm=stored.alarm,
         list_id=stored.list_id,
         schedule=_schedule(stored.schedule),
+        due_rule=_due_rule(stored.due_rule),
         assignee=_assignee(stored.assignee),
         on_completed=tuple(_action(action) for action in stored.on_completed),
         apply_edits_to_open_instances=stored.apply_edits_to_open_instances,
@@ -212,6 +235,30 @@ def _schedule(stored: _Schedule) -> Schedule:
             return AfterCompletionSchedule(stored.interval, stored.time)
         case _NoSchedule():
             return NoSchedule()
+        case _:
+            assert_never(stored)
+
+
+def _stored_due_rule(rule: DueRule) -> _DueRule:
+    match rule:
+        case SameDay():
+            return _SameDay(kind='same_day')
+        case DueWindow(length):
+            return _DueWindow(kind='window', length=length)
+        case NoDeadline():
+            return _NoDeadline(kind='no_deadline')
+        case _:
+            assert_never(rule)
+
+
+def _due_rule(stored: _DueRule) -> DueRule:
+    match stored:
+        case _SameDay():
+            return SameDay()
+        case _DueWindow():
+            return DueWindow(stored.length)
+        case _NoDeadline():
+            return NoDeadline()
         case _:
             assert_never(stored)
 

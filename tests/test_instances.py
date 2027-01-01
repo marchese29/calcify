@@ -16,12 +16,16 @@ from calcify.model.templates import (
     AssigneeRule,
     CalendarSchedule,
     CreateAction,
+    DueRule,
+    DueWindow,
     FixedAssignee,
     InstanceChanges,
     NoAssignee,
+    NoDeadline,
     NoSchedule,
     OffsetDue,
     RotationAssignee,
+    SameDay,
     Schedule,
     ScheduleDue,
     Template,
@@ -39,6 +43,7 @@ TEMPLATE = Template(
     alarm=ALARM,
     list_id='home',
     schedule=NoSchedule(),
+    due_rule=SameDay(),
     assignee=NoAssignee(),
     on_completed=(),
     apply_edits_to_open_instances=True,
@@ -157,10 +162,23 @@ def test_an_after_completion_schedule_counts_from_the_skip(due: date):
     assert after_skip(repeating(EVERY_THREE_DAYS), skipped_bin(due)).due == date(2027, 1, 23)
 
 
-def test_with_no_schedule_there_is_no_due_date_and_no_alarm():
-    task = after_skip(repeating(NoSchedule()))
+@pytest.mark.parametrize(
+    ('schedule', 'rule', 'due'),
+    [
+        (NoSchedule(), SameDay(), date(2027, 1, 20)),
+        (NoSchedule(), DueWindow(CalendarDuration(days=7)), date(2027, 1, 27)),
+        # the point on the 26th, due a week after
+        (TUESDAYS, DueWindow(CalendarDuration(days=7)), date(2027, 2, 2)),
+        (NoSchedule(), NoDeadline(), None),
+        (TUESDAYS, NoDeadline(), None),
+        (EVERY_THREE_DAYS, NoDeadline(), None),
+    ],
+    ids=['no schedule', 'no schedule, a window', 'a window', 'none', 'none, calendar', 'none, after completion'],
+)
+def test_a_skip_applies_the_due_rule(schedule: Schedule, rule: DueRule, due: date | None):
+    task = after_skip(replace(repeating(schedule), due_rule=rule))
 
-    assert (task.due, task.alarm) == (None, None)
+    assert (task.due, task.alarm) == (due, None if due is None else ALARM)
 
 
 @pytest.mark.parametrize('schedule', [NoSchedule(), TUESDAYS, EVERY_THREE_DAYS])
@@ -277,25 +295,32 @@ def test_the_uid_is_derived_from_the_skipped_uid_alone():
     [
         (repeating(NoSchedule(), create_of(due=OffsetDue(CalendarDuration(days=3_000_000)))), DUE),
         (repeating(), date(9999, 12, 31)),
+        (replace(repeating(), due_rule=DueWindow(CalendarDuration(days=36525))), date(9999, 12, 31)),
     ],
-    ids=['an offset past the last year', 'a calendar with no point left'],
+    ids=['an offset past the last year', 'a calendar with no point left', 'a window past the last year'],
 )
 def test_a_due_date_past_the_last_year_is_unwritable(template: Template, due: date):
     with pytest.raises(UnwritableTask):
         _ = after_skip(template, skipped_bin(due))
 
 
+def test_a_skip_with_no_point_left_is_unwritable_with_no_deadline():
+    # the Tuesday weekly pattern has no point after Friday 31 December 9999
+    with pytest.raises(UnwritableTask):
+        _ = after_skip(replace(repeating(), due_rule=NoDeadline()), skipped=datetime(9999, 12, 28, 12, tzinfo=LA))
+
+
 @pytest.mark.parametrize(
-    ('schedule', 'rule'),
+    ('rule', 'due'),
     [
-        (TUESDAYS, ScheduleDue()),
-        (NoSchedule(), OffsetDue(FOUR_HOURS)),
-        (NoSchedule(), ScheduleDue()),
+        (SameDay(), ScheduleDue()),
+        (SameDay(), OffsetDue(FOUR_HOURS)),
+        (NoDeadline(), ScheduleDue()),
     ],
     ids=['a day', 'a time', 'none'],
 )
-def test_the_codec_can_write_the_instance_after_a_skip(schedule: Schedule, rule: ActionDue):
-    task = after_skip(repeating(schedule, create_of(due=rule)))
+def test_the_codec_can_write_the_instance_after_a_skip(rule: DueRule, due: ActionDue):
+    task = after_skip(replace(repeating(TUESDAYS, create_of(due=due)), due_rule=rule))
 
     ics = create(task, now=datetime(2027, 1, 1, tzinfo=UTC), timezone=LA)
 

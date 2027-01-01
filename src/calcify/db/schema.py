@@ -48,6 +48,16 @@ MIGRATIONS: tuple[Migration, ...] = (
         )))
         """,
     ),
+    # Templates get a due rule. A chore with no schedule had no due date and keeps none; the others were due on the day.
+    (
+        """
+        UPDATE templates SET definition = json_set(definition, '$.due_rule', json(
+            CASE json_extract(definition, '$.schedule.kind')
+                WHEN 'none' THEN '{"kind":"no_deadline"}' ELSE '{"kind":"same_day"}'
+            END
+        ))
+        """,
+    ),
 )
 """Only ever appended to: ``PRAGMA user_version`` counts the steps a database has had."""
 

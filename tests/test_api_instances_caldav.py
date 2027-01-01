@@ -17,6 +17,7 @@ from calcify.model.templates import (
     AfterCompletionSchedule,
     CreateAction,
     RotationAssignee,
+    SameDay,
     ScheduleDue,
     Template,
 )
@@ -54,7 +55,8 @@ def chores(client: httpx2.Client) -> str:
 def _due_at_a_time(before_due: str) -> Template:
     """A template whose instances are due at 19:30, with an alarm ``before_due``."""
     schedule = AfterCompletionSchedule(CalendarDuration.parse('P4D'), time(19, 30))
-    return replace(a_template(), schedule=schedule, alarm=Alarm(CalendarDuration.parse(before_due)))
+    alarm = Alarm(CalendarDuration.parse(before_due))
+    return replace(a_template(), schedule=schedule, due_rule=SameDay(), alarm=alarm)
 
 
 async def _start(

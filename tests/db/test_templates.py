@@ -2,29 +2,34 @@
 
 import hashlib
 import json
-from collections.abc import Iterator
+from collections.abc import Iterator, Sequence
 from contextlib import closing
 from dataclasses import replace
-from datetime import date, time
+from datetime import date, datetime, time
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 
 from calcify.db import Database, NoSuchTemplate
-from calcify.db.schema import MIGRATIONS, open_database
+from calcify.db.schema import MIGRATIONS, Migration, open_database
 from calcify.model.duration import CalendarDuration, Months
+from calcify.model.schedules import due_of, first_occurrence, next_occurrence
 from calcify.model.tasks import Alarm, Member
 from calcify.model.templates import (
     AfterCompletionSchedule,
     CalendarSchedule,
     CreateAction,
+    DueWindow,
     FixedAssignee,
     InstanceChanges,
     NoAssignee,
+    NoDeadline,
     NoSchedule,
     OffsetDue,
     RotationAssignee,
+    SameDay,
     Schedule,
     ScheduleDue,
     Template,
@@ -41,6 +46,7 @@ BARE = Template(
     alarm=None,
     list_id='chores',
     schedule=NoSchedule(),
+    due_rule=NoDeadline(),
     assignee=NoAssignee(),
     on_completed=(),
     apply_edits_to_open_instances=False,
@@ -55,6 +61,7 @@ FULL = Template(
     alarm=Alarm(CalendarDuration(1, 7200)),
     list_id='chores',
     schedule=CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2026, 1, 6), time(19, 30)),
+    due_rule=DueWindow(CalendarDuration(7)),
     assignee=RotationAssignee(('sam', 'dan')),
     on_completed=(
         CreateAction('full', ScheduleDue(), None),
@@ -93,6 +100,7 @@ def _reopened(path: Path, template: Template) -> Template | None:
         replace(BARE, schedule=AfterCompletionSchedule(CalendarDuration(seconds=3600))),
         replace(BARE, schedule=AfterCompletionSchedule(Months(3), time(8))),
         replace(BARE, assignee=FixedAssignee('dan')),
+        replace(BARE, due_rule=SameDay()),
     ],
     ids=[
         'every-field',
@@ -102,6 +110,7 @@ def _reopened(path: Path, template: Template) -> Template | None:
         'after-completion',
         'after-completion-in-months',
         'fixed',
+        'same-day',
     ],
 )
 def test_a_template_reads_back_equal_after_reopening(path: Path, template: Template):
@@ -155,6 +164,7 @@ def test_a_row_in_the_stored_format_reads_as_its_template(database: Database, pa
         'alarm': 'P1DT2H',
         'list_id': 'chores',
         'schedule': {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY', 'starts': '2026-01-06', 'time': '19:30:00'},
+        'due_rule': {'kind': 'window', 'length': 'P7D'},
         'assignee': {'kind': 'rotation', 'members': ['dan', 'sam']},
         'on_completed': [
             {'kind': 'create', 'template_id': 'bins', 'due': {'kind': 'offset', 'offset': 'PT4H'}, 'list_id': None},
@@ -185,6 +195,7 @@ def test_a_row_in_the_stored_format_reads_as_its_template(database: Database, pa
         alarm=Alarm(CalendarDuration(1, 7200)),
         list_id='chores',
         schedule=CalendarSchedule('FREQ=WEEKLY', date(2026, 1, 6), time(19, 30)),
+        due_rule=DueWindow(CalendarDuration(7)),
         assignee=RotationAssignee(('dan', 'sam')),
         on_completed=(
             CreateAction('bins', OffsetDue(CalendarDuration(seconds=14400)), None),
@@ -239,6 +250,7 @@ def test_each_other_stored_schedule_reads_as_itself(
         'alarm': None,
         'list_id': 'chores',
         'schedule': stored,
+        'due_rule': {'kind': 'no_deadline'},
         'assignee': {'kind': 'nobody'},
         'on_completed': [],
         'apply_edits_to_open_instances': False,
@@ -354,17 +366,19 @@ def _old_row(*actions: dict[str, object]) -> dict[str, object]:
     }
 
 
-def _insert_old_rows(path: Path, *rows: tuple[str, dict[str, object]]):
-    """Puts the rows in an old database, as compact JSON with raw UTF-8."""
-    with closing(open_database(path, BEFORE_THE_MOVE)) as connection:
+def _insert_old_rows(path: Path, *rows: tuple[str, dict[str, object]], before: Sequence[Migration] = BEFORE_THE_MOVE):
+    """Puts the rows in a database with only the steps ``before``, as compact JSON with raw UTF-8."""
+    with closing(open_database(path, before)) as connection:
         for template_id, row in rows:
             definition = json.dumps(row, ensure_ascii=False, separators=(',', ':'))
             _ = connection.execute('INSERT INTO templates VALUES (?, ?)', (template_id, definition))
 
 
-def _migrated(path: Path, *rows: tuple[str, dict[str, object]]) -> dict[str, Any]:
+def _migrated(
+    path: Path, *rows: tuple[str, dict[str, object]], before: Sequence[Migration] = BEFORE_THE_MOVE
+) -> dict[str, Any]:
     """The rows as JSON, after they are put in an old database and it is opened. Each must read as a template."""
-    _insert_old_rows(path, *rows)
+    _insert_old_rows(path, *rows, before=before)
     with closing(Database(path)) as database:
         assert [template.id for template in database.templates()] == sorted(template_id for template_id, _ in rows)
     with closing(open_database(path)) as connection:
@@ -430,7 +444,9 @@ def test_the_move_leaves_every_other_field_as_it_was(path: Path):
     migrated = _migrated(path, ('m', old))
 
     ruleless = [{key: value for key, value in action.items() if key != 'assignee'} for action in creates]
-    assert migrated['m'] == old | {'assignee': FIXED, 'on_completed': [*updates, *ruleless]}
+    # the due rule is a later step's
+    added = {'assignee': FIXED, 'due_rule': {'kind': 'no_deadline'}}
+    assert migrated['m'] == old | added | {'on_completed': [*updates, *ruleless]}
 
 
 def test_an_old_database_with_no_templates_opens_and_a_second_opening_changes_nothing(path: Path):
@@ -458,3 +474,74 @@ def test_a_new_template_is_stored_in_the_shape_of_a_migrated_one(path: Path, tmp
         stored = json.loads(connection.execute('SELECT definition FROM templates').fetchone()[0])
 
     assert stored == migrated
+
+
+# The steps before the one that adds the due rule, and rows as the release with them wrote them.
+BEFORE_THE_DUE_RULE = MIGRATIONS[:5]
+
+LA = ZoneInfo('America/Los_Angeles')
+
+
+def _ruled_row(schedule: dict[str, object]) -> dict[str, object]:
+    return _old_row() | {'schedule': schedule, 'assignee': ROTATING}
+
+
+def _calendar_row(time: str | None) -> dict[str, object]:
+    schedule: dict[str, object] = {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY;BYDAY=TU', 'starts': '2035-01-02'}
+    return _ruled_row(schedule | {'time': time})
+
+
+def _after_row(interval: str) -> dict[str, object]:
+    return _ruled_row({'kind': 'after_completion', 'interval': interval, 'time': None})
+
+
+# Each with the due date of a Start on 2035-01-04, and of the instance after one due on the 9th and done on the 10th,
+# as the release before the due rule gave them.
+OLD_DUE_DATES = [
+    pytest.param(_ruled_row({'kind': 'none'}), 'no_deadline', None, None, id='none'),
+    pytest.param(_calendar_row(None), 'same_day', '2035-01-09', '2035-01-16', id='calendar'),
+    pytest.param(
+        _calendar_row('19:30:00'),
+        'same_day',
+        '2035-01-09T19:30:00-08:00',
+        '2035-01-16T19:30:00-08:00',
+        id='calendar at a time',
+    ),
+    pytest.param(_after_row('P4D'), 'same_day', '2035-01-04', '2035-01-14', id='days after completion'),
+    pytest.param(
+        _after_row('PT4H'), 'same_day', '2035-01-04', '2035-01-10T16:00:00-08:00', id='hours after completion'
+    ),
+]
+
+
+@pytest.mark.parametrize(('old', 'rule', 'first', 'following'), OLD_DUE_DATES)
+def test_an_old_row_gets_the_due_rule_that_keeps_its_due_dates(
+    path: Path, old: dict[str, object], rule: str, first: str | None, following: str | None
+):
+    migrated = _migrated(path, ('m', old), before=BEFORE_THE_DUE_RULE)
+
+    assert migrated['m'] == old | {'due_rule': {'kind': rule}}
+    with closing(Database(path)) as database:
+        template = database.template('m')
+    assert template is not None
+    started = due_of(first_occurrence(template.schedule, template.due_rule, today=date(2035, 1, 4), timezone=LA))
+    completed = due_of(
+        next_occurrence(
+            template.schedule,
+            template.due_rule,
+            finished=datetime(2035, 1, 10, 12, tzinfo=LA),
+            previous_due=date(2035, 1, 9),
+            timezone=LA,
+        )
+    )
+    assert [None if due is None else due.isoformat() for due in (started, completed)] == [first, following]
+
+
+def test_a_second_opening_after_the_due_rule_is_added_changes_nothing(path: Path):
+    _insert_old_rows(path, ('m', _calendar_row(None)), before=BEFORE_THE_DUE_RULE)
+    Database(path).close()
+    before = path.read_bytes()
+
+    Database(path).close()
+
+    assert path.read_bytes() == before

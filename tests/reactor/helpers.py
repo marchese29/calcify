@@ -19,8 +19,10 @@ from calcify.model.templates import (
     Action,
     ActionDue,
     CreateAction,
+    DueRule,
     InstanceChanges,
     NoAssignee,
+    NoDeadline,
     NoSchedule,
     Schedule,
     ScheduleDue,
@@ -66,6 +68,7 @@ def template(template_id: TemplateId, *actions: str) -> Template:
         alarm=None,
         list_id=CHORES.id,
         schedule=NoSchedule(),
+        due_rule=NoDeadline(),
         assignee=NoAssignee(),
         on_completed=tuple(action(name) for name in actions),
         apply_edits_to_open_instances=False,
@@ -324,8 +327,15 @@ def create(template_id: TemplateId, *, due: ActionDue | None = None, list_id: st
     return CreateAction(template_id, due or ScheduleDue(), list_id)
 
 
-def made_from(template_id: TemplateId, *actions: Action, schedule: Schedule | None = None) -> Template:
-    return replace(template(template_id), on_completed=actions, schedule=schedule or NoSchedule())
+def made_from(
+    template_id: TemplateId, *actions: Action, schedule: Schedule | None = None, due_rule: DueRule | None = None
+) -> Template:
+    return replace(
+        template(template_id),
+        on_completed=actions,
+        schedule=schedule or NoSchedule(),
+        due_rule=due_rule or NoDeadline(),
+    )
 
 
 class RefusingStore(WatchedStore):

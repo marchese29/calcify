@@ -26,6 +26,7 @@ from calcify.model.templates import (
     CreateAction,
     InstanceChanges,
     RotationAssignee,
+    SameDay,
     ScheduleDue,
     UpdateAction,
 )
@@ -42,7 +43,11 @@ LIMIT = 10
 TUESDAYS = CalendarSchedule('FREQ=WEEKLY;BYDAY=TU', date(2027, 1, 5))
 CREATES_ITSELF = CreateAction('bins', ScheduleDue(), 'errands')
 BINS = replace(
-    a_template(), schedule=TUESDAYS, assignee=RotationAssignee(('dan', 'sam')), on_completed=(CREATES_ITSELF,)
+    a_template(),
+    schedule=TUESDAYS,
+    due_rule=SameDay(),
+    assignee=RotationAssignee(('dan', 'sam')),
+    on_completed=(CREATES_ITSELF,),
 )
 OTHER = a_template('plants', 'Water the plants')
 T = Task(CHORES.id, 't', '', 'Bins this week', due=date(2027, 1, 19), template_id='bins', assignee='dan')

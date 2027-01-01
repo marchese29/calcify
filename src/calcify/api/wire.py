@@ -30,12 +30,16 @@ from calcify.model.templates import (
     AssigneeRule,
     CalendarSchedule,
     CreateAction,
+    DueRule,
+    DueWindow,
     FixedAssignee,
     InstanceChanges,
     NoAssignee,
+    NoDeadline,
     NoSchedule,
     OffsetDue,
     RotationAssignee,
+    SameDay,
     Schedule,
     ScheduleDue,
     Template,
@@ -87,6 +91,7 @@ def wire_template(template: Template) -> schemas.Template:
         alarm=None if template.alarm is None else schemas.Alarm.model_validate(template.alarm, from_attributes=True),
         list_id=template.list_id,
         schedule=_wire_schedule(template.schedule),
+        due_rule=_wire_due_rule(template.due_rule),
         assignee=_wire_assignee(template.assignee),
         on_completed=[_wire_action(action) for action in template.on_completed],
         settings=schemas.TemplateSettings(apply_edits_to_open_instances=template.apply_edits_to_open_instances),
@@ -103,6 +108,18 @@ def _wire_schedule(schedule: Schedule) -> schemas.Schedule:
             return schemas.NoSchedule()
         case _:
             assert_never(schedule)
+
+
+def _wire_due_rule(rule: DueRule) -> schemas.DueRule:
+    match rule:
+        case SameDay():
+            return schemas.SameDay()
+        case DueWindow(length):
+            return schemas.DueWindow(length=length)
+        case NoDeadline():
+            return schemas.NoDeadline()
+        case _:
+            assert_never(rule)
 
 
 def _wire_action(action: Action) -> schemas.Action:

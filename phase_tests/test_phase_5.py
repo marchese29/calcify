@@ -567,7 +567,6 @@ def test_chore_turns_and_history(setup: _Setup):
     asyncio.run(_chore_turns_and_history(setup))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='templates have no due rule yet')
 def test_deadlines_and_schedules(setup: _Setup):
     asyncio.run(_deadlines_and_schedules(setup))
 

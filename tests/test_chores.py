@@ -260,9 +260,10 @@ def add_instance_that_takes_edits(settings: Settings, dav: httpx2.Client, chores
 EMPTY_EDIT: dict[str, object] = {
     'summary': 'Emptied',
     'schedule': {'kind': 'after_completion', 'interval': 'P1D'},
+    'due_rule': {'kind': 'same_day'},
     'alarm': {'before_due': 'PT15M'},
 }
-"""A new title, a schedule and an alarm."""
+"""A new title, a schedule, a due rule and an alarm."""
 
 
 def patch_template(settings: Settings, token: str, template_id: str, body: dict[str, object]):

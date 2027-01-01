@@ -1,4 +1,4 @@
-"""Which instance of a template is the newest."""
+"""The order of a template's instances."""
 
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
@@ -8,7 +8,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from calcify.model.tasks import Task, TaskStatus
-from calcify.model.turns import newest_instance
+from calcify.model.turns import newest_instance, oldest_first
 
 LA = ZoneInfo('America/Los_Angeles')
 NOON = datetime(2027, 1, 15, 12, tzinfo=UTC)
@@ -186,3 +186,15 @@ def test_a_prev_uid_that_names_no_held_task_links_nothing():
     greatest = instance('b', 'gone')
 
     assert newest(instance('a', 'gone'), greatest) is greatest
+
+
+def test_oldest_first_takes_the_newest_of_those_left_in_turn():
+    # `c` follows `a` through a finished task that is not asked about, so `a` is older than `c`
+    later = instance('b', created=LATER)
+    follower = instance('c', 'done')
+    followed = instance('a')
+    done = instance('done', 'a')
+    tasks = (later, follower, followed, done)
+
+    for order in permutations((later, follower, followed)):
+        assert oldest_first(order, tasks) == [followed, follower, later]

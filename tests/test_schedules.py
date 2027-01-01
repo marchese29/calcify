@@ -135,7 +135,9 @@ def test_next_due(
     previous_due: DueDate | None,
     due: str | None,
 ):
-    following = next_occurrence(schedule, SameDay(), finished=completed, previous_due=previous_due, timezone=LA)
+    following = next_occurrence(
+        schedule, SameDay(), finished=completed, previous_due=previous_due, previous_rule=SameDay(), timezone=LA
+    )
 
     assert shown(due_of(following)) == due
 
@@ -144,7 +146,9 @@ def test_next_occurrence_in_months_past_the_year_9999_overflows():
     schedule = AfterCompletionSchedule(Months(1))
 
     with pytest.raises(OverflowError):
-        next_occurrence(schedule, NoDeadline(), finished=noon(9999, 12, 1), previous_due=None, timezone=LA)
+        next_occurrence(
+            schedule, NoDeadline(), finished=noon(9999, 12, 1), previous_due=None, previous_rule=SameDay(), timezone=LA
+        )
 
 
 @pytest.mark.parametrize(
@@ -228,7 +232,9 @@ def every_day(weekend: WeekendRule) -> CalendarSchedule:
 def test_the_next_point_is_compared_as_the_weekend_rule_moves_it(
     schedule: CalendarSchedule, finished: datetime, previous_due: date, expected: str
 ):
-    following = next_occurrence(schedule, SameDay(), finished=finished, previous_due=previous_due, timezone=LA)
+    following = next_occurrence(
+        schedule, SameDay(), finished=finished, previous_due=previous_due, previous_rule=SameDay(), timezone=LA
+    )
 
     assert dates(following) == (expected, expected)
 
@@ -306,19 +312,23 @@ def test_the_first_occurrence_is_due_the_window_after_its_schedule_date():
 def test_the_next_point_follows_the_previous_due_date_less_the_window(
     rule: DueRule, finished: datetime, previous_due: date | None, expected: tuple[str, str | None]
 ):
-    following = next_occurrence(TENTH, rule, finished=finished, previous_due=previous_due, timezone=LA)
+    following = next_occurrence(
+        TENTH, rule, finished=finished, previous_due=previous_due, previous_rule=rule, timezone=LA
+    )
 
     assert dates(following) == expected
 
 
-def test_the_window_taken_off_is_the_one_the_template_now_has():
-    # made due on the 17th by a window of a week, which now counts as for the 15th
+def test_the_window_taken_off_is_that_of_the_rule_the_previous_due_date_was_made_by():
+    # made due on the 17th by a window of a week, so for the 10th
     daily = CalendarSchedule('FREQ=DAILY', date(2035, 1, 1))
     two_days = DueWindow(CalendarDuration(days=2))
 
-    following = next_occurrence(daily, two_days, finished=noon(2035, 1, 5), previous_due=date(2035, 1, 17), timezone=LA)
+    following = next_occurrence(
+        daily, two_days, finished=noon(2035, 1, 5), previous_due=date(2035, 1, 17), previous_rule=A_WEEK, timezone=LA
+    )
 
-    assert dates(following) == ('2035-01-16', '2035-01-18')
+    assert dates(following) == ('2035-01-11', '2035-01-13')
 
 
 # The clocks change on 11 March and 4 November 2035.
@@ -351,7 +361,9 @@ def test_the_time_of_day_is_put_on_the_due_day(today: date, at: time, due: str):
 def test_a_window_moves_the_time_that_an_interval_in_hours_gives(finished: datetime, expected: tuple[str, str]):
     every_four_hours = AfterCompletionSchedule(CalendarDuration(seconds=4 * 3600))
 
-    following = next_occurrence(every_four_hours, A_WEEK, finished=finished, previous_due=None, timezone=LA)
+    following = next_occurrence(
+        every_four_hours, A_WEEK, finished=finished, previous_due=None, previous_rule=SameDay(), timezone=LA
+    )
 
     assert dates(following) == expected
 
@@ -368,7 +380,9 @@ def test_with_no_schedule_the_schedule_date_is_the_day_the_instance_is_made(rule
     started = first_occurrence(NoSchedule(), rule, today=date(2035, 1, 5), timezone=LA)
     # 20:00 on the 5th for the household
     finished = datetime(2035, 1, 6, 4, tzinfo=UTC)
-    following = next_occurrence(NoSchedule(), rule, finished=finished, previous_due=date(2035, 3, 1), timezone=LA)
+    following = next_occurrence(
+        NoSchedule(), rule, finished=finished, previous_due=date(2035, 3, 1), previous_rule=rule, timezone=LA
+    )
 
     assert [dates(started), dates(following)] == [('2035-01-05', due)] * 2
 
@@ -386,7 +400,9 @@ def test_with_no_schedule_the_schedule_date_is_the_day_the_instance_is_made(rule
 def test_no_deadline_keeps_the_schedule_date_and_gives_no_due_date(schedule: Schedule, following_date: str):
     finished = noon(2035, 1, 4)
 
-    following = next_occurrence(schedule, NoDeadline(), finished=finished, previous_due=None, timezone=LA)
+    following = next_occurrence(
+        schedule, NoDeadline(), finished=finished, previous_due=None, previous_rule=SameDay(), timezone=LA
+    )
     first = first_occurrence(schedule, NoDeadline(), today=date(2035, 1, 5), timezone=LA)
     once = one_time_occurrence(schedule, NoDeadline(), today=date(2035, 1, 5), timezone=LA)
 
@@ -406,7 +422,9 @@ def test_no_deadline_keeps_the_schedule_date_and_gives_no_due_date(schedule: Sch
 )
 def test_a_window_past_the_year_9999_overflows(schedule: Schedule):
     with pytest.raises(OverflowError):
-        next_occurrence(schedule, A_WEEK, finished=noon(9999, 12, 26), previous_due=None, timezone=LA)
+        next_occurrence(
+            schedule, A_WEEK, finished=noon(9999, 12, 26), previous_due=None, previous_rule=SameDay(), timezone=LA
+        )
 
 
 def test_a_previous_due_date_with_no_day_for_the_household_overflows():
@@ -415,7 +433,12 @@ def test_a_previous_due_date_with_no_day_for_the_household_overflows():
 
     with pytest.raises(OverflowError):
         next_occurrence(
-            TENTH, A_WEEK, finished=noon(2035, 1, 5), previous_due=previous, timezone=ZoneInfo('Asia/Tokyo')
+            TENTH,
+            A_WEEK,
+            finished=noon(2035, 1, 5),
+            previous_due=previous,
+            previous_rule=A_WEEK,
+            timezone=ZoneInfo('Asia/Tokyo'),
         )
 
 
@@ -507,7 +530,9 @@ def test_a_start_gives_the_first_date(
     dated = replace(schedule, starts=starts)
     occurrence = first_occurrence(schedule, SameDay(), today=today, timezone=LA)
     finished = datetime.combine(first, time(12), LA)
-    after = next_occurrence(dated, SameDay(), finished=finished, previous_due=first, timezone=LA)
+    after = next_occurrence(
+        dated, SameDay(), finished=finished, previous_due=first, previous_rule=SameDay(), timezone=LA
+    )
 
     assert started(schedule, today) == dated
     assert dates(occurrence) == (first.isoformat(), first.isoformat())
@@ -519,7 +544,9 @@ def test_a_follow_up_gives_the_first_date_from_the_households_day():
     # 20:00 on Monday the 1st for the household
     finished = datetime(2035, 1, 2, 4, tzinfo=UTC)
 
-    following = next_occurrence(schedule, SameDay(), finished=finished, previous_due=None, timezone=LA)
+    following = next_occurrence(
+        schedule, SameDay(), finished=finished, previous_due=None, previous_rule=SameDay(), timezone=LA
+    )
 
     assert followed(schedule, date(2035, 1, 1)) == replace(schedule, starts=date(2035, 1, 1))
     assert dates(following) == ('2035-01-29', '2035-01-29')
@@ -528,10 +555,21 @@ def test_a_follow_up_gives_the_first_date_from_the_households_day():
 def test_the_points_after_a_first_date_from_a_follow_up():
     dated = followed(FOURTH_SATURDAY, date(2035, 1, 2))
 
-    first = next_occurrence(FOURTH_SATURDAY, SameDay(), finished=noon(2035, 1, 2), previous_due=None, timezone=LA)
+    first = next_occurrence(
+        FOURTH_SATURDAY, SameDay(), finished=noon(2035, 1, 2), previous_due=None, previous_rule=SameDay(), timezone=LA
+    )
     # postponed to the 15th, and done that day
-    second = next_occurrence(dated, SameDay(), finished=noon(2035, 1, 15), previous_due=date(2035, 1, 15), timezone=LA)
-    third = next_occurrence(dated, SameDay(), finished=noon(2035, 2, 5), previous_due=date(2035, 2, 5), timezone=LA)
+    second = next_occurrence(
+        dated,
+        SameDay(),
+        finished=noon(2035, 1, 15),
+        previous_due=date(2035, 1, 15),
+        previous_rule=SameDay(),
+        timezone=LA,
+    )
+    third = next_occurrence(
+        dated, SameDay(), finished=noon(2035, 2, 5), previous_due=date(2035, 2, 5), previous_rule=SameDay(), timezone=LA
+    )
 
     assert dated == replace(FOURTH_SATURDAY, starts=date(2035, 1, 6))
     assert [dates(first)[0], dates(second)[0], dates(third)[0]] == ['2035-01-08', '2035-02-05', '2035-03-05']

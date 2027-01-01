@@ -88,6 +88,8 @@ class TemplateAdded:
 class TemplateUpdated:
     before: Template
     after: Template
+    at: datetime
+    """When the edit was saved, by the clock that gives a task its ``created``."""
 
 
 @dataclass(frozen=True, slots=True)

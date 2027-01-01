@@ -546,6 +546,7 @@ def test_an_old_row_gets_the_due_rule_that_keeps_its_due_dates(
             template.due_rule,
             finished=datetime(2035, 1, 10, 12, tzinfo=LA),
             previous_due=date(2035, 1, 9),
+            previous_rule=template.due_rule,
             timezone=LA,
         )
     )

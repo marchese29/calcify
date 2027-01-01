@@ -11,7 +11,7 @@ from calcify.model.assignment import assignee_in_turn
 from calcify.model.ports import UnwritableTask
 from calcify.model.schedules import Occurrence, due_of, next_occurrence, offset_due
 from calcify.model.tasks import Alarm, DueDate, ListId, Member, MemberId, Task, TaskUid
-from calcify.model.templates import KEEP, CreateAction, InstanceChanges, OffsetDue, ScheduleDue, Template
+from calcify.model.templates import KEEP, CreateAction, DueRule, InstanceChanges, OffsetDue, ScheduleDue, Template
 
 # Neither this nor the name, the skipped task's UID, may change: a repeated skip would make a second next instance.
 _SKIP_NAMESPACE = UUID('1b0216de-2a4e-44e9-bce3-abb0fbd32e2d')
@@ -102,14 +102,23 @@ def new_instance(
     return with_copied(blank, copied(template))
 
 
-def scheduled_occurrence(template: Template, previous: Task, *, at: datetime, timezone: ZoneInfo) -> Occurrence | None:
+def scheduled_occurrence(
+    template: Template, previous: Task, *, at: datetime, previous_rule: DueRule, timezone: ZoneInfo
+) -> Occurrence | None:
     """The occurrence of an instance of ``template`` by its schedule and due rule, if it follows ``previous`` at ``at``.
+
+    ``previous_rule`` is the due rule that ``previous`` was made by, if it is an instance of ``template``.
 
     ``None`` and ``OverflowError`` as for ``next_occurrence``.
     """
     previous_due = previous.due if previous.template_id == template.id else None
     return next_occurrence(
-        template.schedule, template.due_rule, finished=at, previous_due=previous_due, timezone=timezone
+        template.schedule,
+        template.due_rule,
+        finished=at,
+        previous_due=previous_due,
+        previous_rule=previous_rule,
+        timezone=timezone,
     )
 
 
@@ -131,7 +140,9 @@ def instance_after(
     """
     match action.due:
         case ScheduleDue():
-            due = due_of(scheduled_occurrence(template, previous, at=at, timezone=timezone))
+            due = due_of(
+                scheduled_occurrence(template, previous, at=at, previous_rule=template.due_rule, timezone=timezone)
+            )
         case OffsetDue(offset=offset):
             due = offset_due(offset, completed=at, timezone=timezone)
     return _following(previous, action, template, members, tasks, uid=uid, due=due)
@@ -201,7 +212,9 @@ def next_after_skip(
     try:
         match action.due:
             case ScheduleDue():
-                occurrence = scheduled_occurrence(template, instance, at=skipped, timezone=timezone)
+                occurrence = scheduled_occurrence(
+                    template, instance, at=skipped, previous_rule=template.due_rule, timezone=timezone
+                )
                 # only a pattern with no point left refuses the skip, as `no_deadline` also has no due date
                 if occurrence is None:
                     raise UnwritableTask(past_the_last_year)

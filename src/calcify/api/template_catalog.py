@@ -4,7 +4,7 @@ import asyncio
 from collections.abc import AsyncGenerator, Callable
 from contextlib import asynccontextmanager
 from dataclasses import replace
-from datetime import date
+from datetime import UTC, date, datetime
 
 from fastapi.concurrency import run_in_threadpool
 
@@ -18,11 +18,23 @@ from calcify.subscriber import Changes
 MAX_PENDING_TEMPLATE_CHANGES = 100
 
 
+def _utc_now() -> datetime:
+    return datetime.now(UTC)
+
+
 class TemplateCatalog:
     """The one way the templates are changed, a ``TemplateFeed`` and ``FirstDates``. Use it from one event loop."""
 
-    def __init__(self, database: Database, *, max_pending: int = MAX_PENDING_TEMPLATE_CHANGES):
+    def __init__(
+        self,
+        database: Database,
+        *,
+        now: Callable[[], datetime] = _utc_now,
+        max_pending: int = MAX_PENDING_TEMPLATE_CHANGES,
+    ):
+        """``now`` times each edit. It must be the clock that a new task's ``created`` is read from."""
         self._database = database
+        self._now = now
         self._max_pending = max_pending
         # Held over a change and its telling, and over a read and its subscribing, so that neither splits the other.
         self._lock = asyncio.Lock()
@@ -61,8 +73,10 @@ class TemplateCatalog:
             if before is None:
                 raise NoSuchTemplate(template_id)
             after = change(before)
+            # before it is stored, so that no instance is made from `after` any earlier
+            at = self._now()
             await run_in_threadpool(self._database.replace_template, after)
-            self._tell(TemplateUpdated(before, after))
+            self._tell(TemplateUpdated(before, after, at))
         return after
 
     async def set_first_date(self, template: Template, starts: date) -> Template | None:

@@ -3,7 +3,7 @@
 import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import replace
-from datetime import date, time
+from datetime import UTC, date, datetime, time
 from typing import Any
 
 import pytest
@@ -18,6 +18,7 @@ from tests.support.event_stream import until
 
 BINS = a_template()
 MARKER = a_template('marker')
+EDITED = datetime(2027, 1, 6, 12, tzinfo=UTC)
 
 
 async def told_before_the_marker(
@@ -37,7 +38,7 @@ def test_a_subscriber_gets_the_templates_and_each_change_after_them(attached: Co
     attached.database.add_template(water)
 
     async def test():
-        catalog = TemplateCatalog(attached.database)
+        catalog = TemplateCatalog(attached.database, now=lambda: EDITED)
         feed: TemplateFeed = catalog
         async with feed.subscribe() as subscription:
             await catalog.add(BINS)
@@ -47,12 +48,29 @@ def test_a_subscriber_gets_the_templates_and_each_change_after_them(attached: Co
             assert subscription.templates == (water,)
             assert await told_before_the_marker(catalog, subscription.changes) == [
                 TemplateAdded(BINS),
-                TemplateUpdated(before=BINS, after=renamed),
+                TemplateUpdated(before=BINS, after=renamed, at=EDITED),
                 TemplateDeleted(renamed),
             ]
         assert catalog.subscriber_count == 0
 
     asyncio.run(test())
+
+
+def test_an_edit_is_timed_before_it_is_stored(attached: Context):
+    attached.database.add_template(BINS)
+    stored_when_timed: list[Template | None] = []
+
+    def now() -> datetime:
+        stored_when_timed.append(attached.database.template(BINS.id))
+        return EDITED
+
+    async def test():
+        catalog = TemplateCatalog(attached.database, now=now)
+        _ = await catalog.change(BINS.id, lambda held: replace(held, summary='Bins'))
+
+    asyncio.run(test())
+
+    assert stored_when_timed == [BINS]
 
 
 def test_two_changes_to_one_template_at_once_both_survive(attached: Context, monkeypatch: pytest.MonkeyPatch):

@@ -11,10 +11,12 @@ import httpx2
 import pytest
 from starlette.datastructures import State
 
+from calcify.api import Context
 from calcify.app import app
 from calcify.clock import pinned_clock
 from calcify.config import load_config
 from calcify.db import Database
+from calcify.model.changes import TemplateUpdated
 from calcify.model.config import Config
 from calcify.model.tasks import Task, TaskState
 from calcify.model.templates import NoSchedule, Template
@@ -105,6 +107,26 @@ def test_the_household_is_dated_from_the_pinned_day(loaded: _Loaded):
     }
     done = {task.summary: task.completed.astimezone(TIMEZONE).date() for task in loaded.tasks if task.completed}
     assert done == {'Feed the cat': TODAY, 'Empty the dishwasher': TODAY}
+
+
+@pytest.mark.usefixtures('loaded')
+def test_an_edit_is_timed_by_the_clock_that_times_a_new_task():
+    async def run():
+        async with app.router.lifespan_context(app):
+            context: Context = app.state.context
+            async with context.templates.subscribe() as subscription:
+                chore = subscription.templates[0]
+                _ = await context.templates.change(chore.id, lambda held: held)
+                change = await anext(subscription.changes)
+            created = (await context.writer.create(Task(LIST_ID, 'timed', '', 'timed'))).created
+
+        assert isinstance(change, TemplateUpdated)
+        assert created is not None
+        assert change.at.astimezone(TIMEZONE).date() == TODAY
+        # `CREATED` is whole seconds
+        assert change.at.replace(microsecond=0) <= created
+
+    asyncio.run(run())
 
 
 def test_the_households_chores_are_running_on_demand_or_not_running(loaded: _Loaded):

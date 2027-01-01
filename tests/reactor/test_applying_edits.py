@@ -16,7 +16,9 @@ from calcify.model.tasks import Task, TaskStatus, TaskUid
 from calcify.model.templates import (
     AfterCompletionSchedule,
     CalendarSchedule,
+    DueWindow,
     InstanceChanges,
+    NoDeadline,
     SameDay,
     Template,
     UpdateAction,
@@ -38,7 +40,7 @@ from tests.reactor.helpers import (
     started,
 )
 from tests.state.helpers import CHORES, ERRANDS
-from tests.support.account import warnings
+from tests.support.account import TIMEZONE, warnings
 
 BINS = replace(made_from('bins', create('bins')), apply_edits_to_open_instances=True)
 RENAMED = replace(BINS, summary='New')
@@ -92,7 +94,7 @@ def test_an_edit_rewrites_the_open_instances_without_a_sync():
         pytest.param(TemplateDeleted(RENAMED), id='deleted'),
         pytest.param(TemplateStarted(RENAMED), id='given its first date'),
         pytest.param(
-            TemplateUpdated(BINS, replace(RENAMED, apply_edits_to_open_instances=False)), id='the setting off'
+            TemplateUpdated(BINS, replace(RENAMED, apply_edits_to_open_instances=False), NOON), id='the setting off'
         ),
     ],
 )
@@ -270,7 +272,8 @@ NEXT_FRIDAY = date(2027, 1, 1)
 NEXT_TUESDAY = date(2027, 1, 5)
 """Each from ``NOON``, a Wednesday."""
 OLD_DUE = date(2027, 2, 1)
-NOTED = replace(RENAMED, description='Notes')
+RETITLED = replace(DATED, summary='New')
+NOTED = replace(RETITLED, description='Notes')
 
 
 @asynccontextmanager
@@ -333,7 +336,7 @@ def test_a_try_after_a_lost_answer_writes_nothing_more():
 @pytest.mark.parametrize(
     ('edits', 'expected'),
     [
-        pytest.param((RENAMED, NOTED), ('New', 'Notes', OLD_DUE), id='the title, then the notes'),
+        pytest.param((RETITLED, NOTED), ('New', 'Notes', OLD_DUE), id='the title, then the notes'),
         pytest.param(
             (FRIDAYS, replace(FRIDAYS, summary='New')), ('New', None, NEXT_FRIDAY), id='the schedule, then the title'
         ),
@@ -364,7 +367,7 @@ def test_a_second_edit_merges_with_the_waiting_write(
 
 def test_the_merged_write_has_all_its_tries():
     async def run():
-        async with waiting(RENAMED, before=DATED) as (world, _):
+        async with waiting(RETITLED) as (world, _):
             for _ in range(MAX_TRIES - 1):
                 world.began += COUNT_APART
                 await world.sync()
@@ -494,6 +497,81 @@ def test_after_a_write_is_given_up_the_next_edit_starts_from_the_instance():
             await world.settle()
 
             assert written(world) == ('one', 'Notes', OLD_DUE)
+
+    asyncio.run(run())
+
+
+TENTH = replace(DATED, schedule=CalendarSchedule('FREQ=MONTHLY;BYMONTHDAY=10', date(2035, 1, 1)))
+"""``bins`` on the 10th of each month."""
+
+
+def windowed(days: int) -> Template:
+    return replace(TENTH, due_rule=DueWindow(CalendarDuration(days=days)))
+
+
+@pytest.mark.parametrize(
+    ('before', 'first', 'second', 'answer_lost', 'expected'),
+    [
+        pytest.param(TENTH, windowed(7), None, True, date(2035, 1, 17), id='one edit, its answer lost'),
+        pytest.param(TENTH, windowed(7), windowed(14), False, date(2035, 1, 24), id='two edits'),
+        pytest.param(TENTH, windowed(7), windowed(14), True, date(2035, 1, 24), id='two edits, an answer lost'),
+        pytest.param(
+            TENTH,
+            replace(TENTH, due_rule=NoDeadline()),
+            windowed(7),
+            False,
+            date(2035, 1, 17),
+            id='the deadline taken away, then a window',
+        ),
+    ],
+)
+def test_a_window_is_added_once_however_the_writes_go(
+    before: Template, first: Template, second: Template | None, answer_lost: bool, expected: date
+):
+    async def run():
+        world, store = await real_world(before)
+        async with started(world):
+            _ = await world.add('one', 'bins', due=date(2035, 1, 10))
+            if answer_lost:
+                store.lost_updates = {'one'}
+            else:
+                store.down = {'one'}
+            world.edit(first)
+            await world.settle()
+            assert world.reactor.step_waits
+
+            if second is not None:
+                world.edit(second)
+                await world.settle()
+            store.down.clear()
+            await world.sync()
+            await world.sync()
+
+            assert not world.reactor.step_waits
+            assert world.held('one').due == expected
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize('waits', [windowed(14), TENTH], ids=['on a day with the time', 'on the day that skips it'])
+def test_a_time_the_clocks_skip_on_the_schedule_date_is_not_lost(waits: Template):
+    # a week after the 11th, when the clocks skip 02:30
+    due = datetime(2035, 3, 18, 2, 30, tzinfo=TIMEZONE)
+
+    async def run():
+        world, store = await real_world(windowed(7))
+        async with started(world):
+            _ = await world.add('one', 'bins', due=due)
+            store.down = {'one'}
+            world.edit(waits)
+            await world.settle()
+
+            world.edit(windowed(8))
+            await world.settle()
+            store.down.clear()
+            await world.sync()
+
+            assert world.held('one').due == datetime(2035, 3, 19, 2, 30, tzinfo=TIMEZONE)
 
     asyncio.run(run())
 

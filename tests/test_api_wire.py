@@ -277,7 +277,11 @@ def test_an_empty_snapshot_has_every_key():
     [
         (TemplateAdded(_template()), TemplateUpsertedEvent(wire_template(_template()))),
         (
-            TemplateUpdated(_template(), _template(schedule=AfterCompletionSchedule(CalendarDuration(days=4)))),
+            TemplateUpdated(
+                _template(),
+                _template(schedule=AfterCompletionSchedule(CalendarDuration(days=4))),
+                datetime(2027, 1, 6, tzinfo=UTC_MINUS_5),
+            ),
             TemplateUpsertedEvent(wire_template(_template(schedule=AfterCompletionSchedule(CalendarDuration(days=4))))),
         ),
         (TemplateDeleted(_template()), TemplateRemovedEvent(wire_template(_template()))),

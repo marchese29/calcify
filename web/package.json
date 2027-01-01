@@ -17,6 +17,7 @@
     "test:browser": "playwright test"
   },
   "dependencies": {
+    "@fontsource/inter": "^6.0.3",
     "react": "^19.3.1",
     "react-dom": "^19.3.1"
   },

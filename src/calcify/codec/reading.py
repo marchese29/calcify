@@ -27,6 +27,10 @@ _AS_WRITTEN = {
         'X-CALCIFY-PREV',
         'X-CALCIFY-ASSIGNEE',
         'X-CALCIFY-STATE',
+        'X-CALCIFY-ONE-TIME',
+        'CREATED',
+        'LAST-MODIFIED',
+        'DTSTAMP',
     ),
     'VALARM': ('TRIGGER',),
 }
@@ -212,6 +216,14 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
     def held(value: DueDate | None) -> DueDate | None:
         return None if value is None else in_zoneinfo(value, timezone)
 
+    def stamp(name: str) -> datetime | None:
+        """A time that only says when, so one that can't be read is ``None`` and leaves the task readable."""
+        try:
+            value = held(when(name))
+        except Exception:  # another client's value or parameters can be broken in any way
+            return None
+        return None if value is None else at_midnight(value, timezone)
+
     start = when('DTSTART')
     due = when('DUE')
     duration = read_text(todo, 'DURATION')
@@ -248,6 +260,9 @@ def _read(ics: str, list_id: ListId, etag: ETag, timezone: ZoneInfo) -> Reading:
         assignee=read_text(todo, 'X-CALCIFY-ASSIGNEE') or None,
         state=state,
         blocked_reason=blocked_reason,
+        one_time=read_text(todo, 'X-CALCIFY-ONE-TIME') == 'yes',
+        created=stamp('CREATED'),
+        modified=stamp('LAST-MODIFIED') or stamp('DTSTAMP'),
     )
     return Reading(todo, task, due, start, triggers, vtimezones)
 

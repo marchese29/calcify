@@ -20,9 +20,12 @@ from calcify.model.ports import StoreError, UnwritableTask
 from calcify.model.tasks import Alarm, DueDate, Task
 from calcify.model.templates import (
     AfterCompletionSchedule,
+    AssigneeRule,
     CalendarSchedule,
     FixedAssignee,
+    NoAssignee,
     NoSchedule,
+    RotationAssignee,
     Schedule,
     Template,
 )
@@ -50,6 +53,9 @@ FULL = replace(
 """Sets every field that an instance takes from its template."""
 HOMELESS = replace(BINS, id='homeless', list_id='nowhere')
 """Its own list is gone."""
+
+EARLIER = datetime(2027, 1, 13, tzinfo=UTC)
+LATER = datetime(2027, 1, 14, tzinfo=UTC)
 
 # The clock starts at midnight of Friday 2027-01-15 in the household's timezone.
 TODAY = date(2027, 1, 15)
@@ -135,11 +141,52 @@ def test_an_instance_takes_its_fields_from_the_template(run: Callable[[Test], No
     run(test)
 
 
-def test_starting_a_template_with_a_fixed_rule_gives_nobody(run: Callable[[Test], None]):
-    async def test(calcify: Calcify):
-        stored = await calcify.start(replace(BINS, id='fixed', assignee=FixedAssignee('sam')))
+ROTATION = RotationAssignee(('sam', 'dan'))
 
-        assert stored.assignee is None
+
+@pytest.mark.parametrize('body', [{}, {'assignee': None}], ids=['empty', 'null'])
+@pytest.mark.parametrize(
+    ('rule', 'assignee'),
+    [
+        pytest.param(FixedAssignee('sam'), 'sam', id='fixed'),
+        pytest.param(FixedAssignee('gone'), None, id='fixed, removed'),
+        pytest.param(ROTATION, 'sam', id='the first of a rotation'),
+        pytest.param(RotationAssignee(('gone', 'dan')), 'dan', id='past a removed member'),
+        pytest.param(NoAssignee(), None, id='nobody'),
+    ],
+)
+def test_the_rule_says_who_a_started_instance_goes_to(
+    run: Callable[[Test], None], body: dict[str, Any], rule: AssigneeRule, assignee: str | None
+):
+    async def test(calcify: Calcify):
+        assert (await calcify.start(replace(BINS, assignee=rule), body)).assignee == assignee
+
+    run(test)
+
+
+def test_a_named_assignee_wins_and_the_next_turn_counts_from_it(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        template = replace(BINS, assignee=ROTATION)
+
+        assert (await calcify.start(template, {'assignee': 'dan'})).assignee == 'dan'
+        assert (await calcify.start(template)).assignee == 'sam'
+
+    run(test)
+
+
+def test_deleting_the_newest_instance_gives_its_turn_back(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        template = replace(BINS, assignee=ROTATION)
+        older = Task(CHORES.id, 'older', '', 'Bins', template_id=BINS.id, assignee='sam', created=EARLIER)
+        _ = await calcify.state.create(older)
+        newer = await calcify.state.create(replace(older, uid='newer', assignee='dan', created=LATER))
+
+        response = await calcify.client.delete(
+            f'/api/lists/{CHORES.id}/tasks/{newer.uid}', headers={'If-Match': newer.etag}
+        )
+
+        assert response.status_code == 204, response.text
+        assert (await calcify.start(template)).assignee == 'dan'
 
     run(test)
 

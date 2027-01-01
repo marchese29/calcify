@@ -1,10 +1,10 @@
 """Finished tasks: the chain behind a task, and the tasks finished since a time (design doc 6.5 and 7.3)."""
 
 from collections.abc import Iterable
-from datetime import datetime, timedelta
+from datetime import datetime
 
 from calcify.model.ports import NotFound
-from calcify.model.tasks import UTC_EPOCH, ListId, Task, TaskUid, TemplateId
+from calcify.model.tasks import UTC_EPOCH, ListId, Task, TaskUid, TemplateId, age_rank
 
 
 def finished_since(tasks: Iterable[Task], since: datetime, template_id: TemplateId | None) -> list[Task]:
@@ -24,13 +24,8 @@ def finished_since(tasks: Iterable[Task], since: datetime, template_id: Template
     ]
     # Sorting is stable, so this order stays among those the second sort ties.
     found.sort(key=lambda each: (each[1].uid, each[1].list_id))
-    found.sort(key=lambda each: (each[0], _age_rank(each[1].created)), reverse=True)
+    found.sort(key=lambda each: (each[0], age_rank(each[1].created)), reverse=True)
     return [task for _, task in found]
-
-
-def _age_rank(created: datetime | None) -> tuple[bool, timedelta]:
-    """Greater for a later ``created``, and least without one."""
-    return (False, timedelta()) if created is None else (True, created - UTC_EPOCH)
 
 
 def earlier_instances(tasks: Iterable[Task], list_id: ListId, uid: TaskUid) -> list[Task]:

@@ -12,7 +12,7 @@ from calcify.api.schemas import InstanceCreate, Template, TemplateCreate, Templa
 from calcify.api.template_bodies import KnownIds, UnknownId, new_template, patched_template
 from calcify.api.wire import wire_template, wire_write_result
 from calcify.db import NoSuchTemplate
-from calcify.model.assignment import assign
+from calcify.model.assignment import assign, assignee_in_turn
 from calcify.model.instances import new_instance
 from calcify.model.ports import NotFound
 from calcify.model.schedules import first_due
@@ -71,10 +71,11 @@ async def create_instance(template_id: TemplateId, body: InstanceCreate, context
             uid=str(uuid4()),
             list_id=template.list_id if body.list_id is None else body.list_id,
             due=due,
-            assignee=None,
+            assignee=assignee_in_turn(template, context.reader.tasks(), members, just_finished=None),
             prev_uid=None,
         )
-        task = assign(instance, body.assignee, members)
+        # one that is named wins, whoever's turn it is
+        task = instance if body.assignee is None else assign(instance, body.assignee, members)
         try:
             stored = await context.writer.create(task)
         except NotFound as error:

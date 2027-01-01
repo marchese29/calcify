@@ -6,7 +6,6 @@ from collections.abc import AsyncGenerator, Awaitable, Callable, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime
-from functools import partial
 from typing import Any, Literal, override
 
 import httpx2
@@ -16,7 +15,7 @@ from fastapi.testclient import TestClient
 from calcify.api import Context
 from calcify.api.wire import TaskRemovedEvent, TaskUpsertedEvent, change_event, wire_task
 from calcify.app import app
-from calcify.db import Identity, StoredCheckpoint, StoredDefinitions
+from calcify.db import Identity
 from calcify.model.changes import ListRemoved, SyncCause, TaskAdded, TaskDeleted, TaskUpdated
 from calcify.model.instances import next_after_skip, skip_uid
 from calcify.model.kept_etags import KeptETags
@@ -30,12 +29,12 @@ from calcify.model.templates import (
     ScheduleDue,
     UpdateAction,
 )
-from calcify.reactor import Reactor, TaskActions
 from calcify.state import State
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending
 from tests.support.account import TIMEZONE
 from tests.support.api import a_template, serving_tasks, session_cookie
 from tests.support.clock import Clock
+from tests.support.reactor import reacting
 
 LIMIT = 10
 """Seconds to wait for what should happen at once."""
@@ -162,7 +161,7 @@ class Calcify:
         """What a skip now should make of ``held``, at no ETag."""
         members = self.context.database.members()
         skipped = datetime.fromtimestamp(self.context.clock(), UTC)
-        following = next_after_skip(self.held, BINS, members, skipped=skipped, timezone=TIMEZONE)
+        following = next_after_skip(self.held, BINS, members, (self.held,), skipped=skipped, timezone=TIMEZONE)
         assert following is not None
         return following
 
@@ -252,6 +251,33 @@ def test_the_task_is_cancelled_and_its_next_instance_made(run: Callable[..., Non
     run(test)
 
 
+def test_a_skip_counts_the_turn_from_the_newest_instance(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        # newer than `T`, which has no `created`, and held by `sam`
+        newer = replace(T, uid='newer', assignee='sam', created=datetime(2027, 1, 14, tzinfo=UTC))
+        _ = await calcify.state.create(newer)
+
+        _, made = await calcify.skipped()
+
+        assert made.assignee == 'dan'
+
+    run(test)
+
+
+def test_an_unskip_gives_the_turn_back(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        etag, made = await calcify.skipped()
+        assert made.assignee == 'sam'
+        _ = await calcify.unskipped(etag)
+
+        response = await calcify.client.post(f'/api/templates/{BINS.id}/instances', json={})
+
+        assert response.status_code == 201, response.text
+        assert (await calcify.store.all_held())[response.json()['uid']].assignee == 'sam'
+
+    run(test)
+
+
 def test_a_subscriber_has_the_next_instance_and_then_the_cancelled_task(run: Callable[..., None]):
     async def test(calcify: Calcify):
         async with calcify.state.subscribe() as subscription:
@@ -295,59 +321,6 @@ def test_a_template_that_creates_another_one_does_not_on_a_skip(run: Callable[..
     run(test, replace(T, template_id='plants'))
 
 
-class SavedCheckpoint(StoredCheckpoint):
-    """Tells of each save, the last thing the reactor does for a sync."""
-
-    def __init__(self, context: Context):
-        super().__init__(context.database)
-        self.saved: asyncio.Queue[None] = asyncio.Queue()
-
-    async def save(self, at: datetime):
-        await super().save(at)
-        self.saved.put_nowait(None)
-
-
-@asynccontextmanager
-async def reacting(calcify: Calcify, context: Context) -> AsyncGenerator[Callable[[], Awaitable[None]]]:
-    """Runs a reactor, as calcify does. Gives ``settled``, which syncs and waits until it has handled all up to then."""
-    definitions = StoredDefinitions(context.database)
-    checkpoint = SavedCheckpoint(context)
-    now = partial(datetime.now, UTC)
-    reactor = Reactor(
-        feed=calcify.state,
-        templates=context.templates,
-        reader=calcify.state,
-        definitions=definitions,
-        checkpoint=checkpoint,
-        actions=TaskActions(
-            writer=calcify.state,
-            reader=calcify.state,
-            definitions=definitions,
-            timezone=TIMEZONE,
-            now=now,
-            kept_etags=context.kept_etags,
-        ),
-        now=now,
-    )
-
-    async def settled():
-        while not checkpoint.saved.empty():
-            checkpoint.saved.get_nowait()
-        await calcify.state.sync()
-        # the reactor has handled every change up to the end of that sync
-        await checkpoint.saved.get()
-
-    running = asyncio.create_task(reactor.run())
-    try:
-        async with asyncio.timeout(LIMIT):
-            # the first save: the reactor has subscribed
-            await checkpoint.saved.get()
-            yield settled
-    finally:
-        _ = running.cancel()
-        _ = await asyncio.wait((running,))
-
-
 def test_a_skip_runs_no_action_of_the_template(run: Callable[..., None], context: Context):
     elsewhere = CreateAction('plants', ScheduleDue(), 'errands')
     rewrite = UpdateAction('bins', InstanceChanges(summary='Rewritten'))
@@ -355,7 +328,7 @@ def test_a_skip_runs_no_action_of_the_template(run: Callable[..., None], context
 
     async def test(calcify: Calcify):
         following = await calcify.next_instance()
-        async with reacting(calcify, context) as settled:
+        async with reacting(context, calcify.state) as settled:
             assert (await calcify.skip()).status_code == 200
             await settled()
 
@@ -742,7 +715,7 @@ def test_unskip_reopens_the_task_and_deletes_the_next_instance(
         if not reactor:
             await check(calcify, None)
             return
-        async with reacting(calcify, context) as settled:
+        async with reacting(context, calcify.state) as settled:
             await check(calcify, settled)
 
     run(test, BLOCKED)
@@ -923,7 +896,7 @@ def test_an_instance_only_calcify_changed_is_deleted(
     context.database.replace_template(replace(OTHER, on_completed=(update,)))
 
     async def test(calcify: Calcify):
-        async with reacting(calcify, context):
+        async with reacting(context, calcify.state):
             etag, made = await calcify.skipped()
             async with calcify.state.subscribe() as subscription:
                 await rename(calcify)
@@ -939,7 +912,7 @@ def test_an_instance_only_calcify_changed_is_deleted(
 @pytest.mark.parametrize('kept', ['edited', 'its delete waits'])
 def test_a_follow_up_of_an_earlier_completion_is_left(run: Callable[..., None], context: Context, kept: str):
     async def test(calcify: Calcify):
-        async with reacting(calcify, context) as settled:
+        async with reacting(context, calcify.state) as settled:
             completed = await calcify.client.post(url(action='complete'))
             await settled()
             (follow_up,) = await calcify.store.held(ERRANDS.id)
@@ -1108,7 +1081,7 @@ def test_a_delete_behind_an_update_of_calcifys_own(
             await delete(list_id, uid, if_match=if_match)
 
         monkeypatch.setattr(calcify.state, 'delete', noted)
-        async with reacting(calcify, context):
+        async with reacting(context, calcify.state):
             etag, made = await calcify.skipped()
             plants = calcify.store.put(PLANTS)
             await calcify.state.sync()

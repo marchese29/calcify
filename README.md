@@ -22,9 +22,12 @@ removes the next instance unless somebody changed it or calcify was restarted
 since. Every other path serves the front end, for now a placeholder page. At
 startup calcify loads every task list before it listens, then polls the CalDAV
 server for changes. Completing an instance, in calcify or in another client, runs its
-template's actions. Un-completing it removes the follow-ups nobody has changed,
-except those made before the last restart. An edit of a template reaches its open
-instances, unless the template opts out. The server shows the schema at `/api/docs`.
+template's actions. A chore's instances take turns by its rule, however they
+are made: on completion, on a skip or by starting it. Un-completing an instance
+removes the follow-ups nobody has changed, except those made before the last
+restart. An edit of a template reaches its open instances, unless the template
+opts out.
+The server shows the schema at `/api/docs`.
 
 ## Configure
 

@@ -276,8 +276,13 @@ def test_the_alarm_is_copied_only_with_a_due_date(schedule: Schedule, due: Actio
 @pytest.mark.parametrize('created', ['bins', 'other'], ids=['its own template', 'another template'])
 def test_a_rotation_follows_the_assignee_at_completion(created: TemplateId):
     async def run():
-        rotating = CreateAction(created, ScheduleDue(), None, ROTATION)
-        world, _ = await real_world(made_from('other'), made_from('bins', rotating))
+        # the rule is that of the template the instance is made from, not of the one with the action
+        templates = {
+            'other': made_from('other'),
+            'bins': replace(made_from('bins', create(created)), assignee=FixedAssignee('a')),
+        }
+        templates[created] = replace(templates[created], assignee=ROTATION)
+        world, _ = await real_world(*templates.values())
         async with started(world):
             _ = await world.add('bin', 'bins', assignee='a')
             _ = await world.change('bin', assignee='b')
@@ -291,11 +296,10 @@ def test_a_rotation_follows_the_assignee_at_completion(created: TemplateId):
 
 def test_the_members_are_the_current_ones():
     async def run():
-        world, _ = await real_world(made_from('bins'))
+        world, _ = await real_world(replace(made_from('bins'), assignee=FixedAssignee('a')))
         world.definitions.household = ()
-        fixed = CreateAction('bins', ScheduleDue(), None, FixedAssignee('a'))
 
-        await run_action(world, fixed, Completion(completed_bin(), NOON))
+        await run_action(world, create('bins'), Completion(completed_bin(), NOON))
 
         assert [task.assignee for task in world.state.tasks()] == [None]
 
@@ -463,8 +467,10 @@ def test_log_lines_name_tasks_by_uid_and_hold_none_of_their_text(caplog: pytest.
 
     async def run():
         title, note, tag, member = secrets
-        secret = replace(made_from('other'), summary=title, description=note, categories=(tag,))
-        assigned = CreateAction('other', ScheduleDue(), None, FixedAssignee(member))
+        secret = replace(
+            made_from('other'), summary=title, description=note, categories=(tag,), assignee=FixedAssignee(member)
+        )
+        assigned = create('other')
         world, store = await real_world(secret, made_from('bins', assigned, assigned, create('gone')))
         world.definitions.household = (Member(member, member),)
         store.refusals['other'] = StoreError('down')

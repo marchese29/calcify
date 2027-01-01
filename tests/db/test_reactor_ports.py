@@ -14,7 +14,7 @@ from calcify.db import Database, Identity, StoredCheckpoint, StoredDefinitions
 from calcify.db.schema import open_database
 from calcify.model.ports import Checkpoint, Definitions
 from calcify.model.tasks import Member
-from calcify.model.templates import NoSchedule, Template
+from calcify.model.templates import NoAssignee, NoSchedule, Template
 
 PLANTS = Template(
     id='plants',
@@ -25,6 +25,7 @@ PLANTS = Template(
     alarm=None,
     list_id='chores',
     schedule=NoSchedule(),
+    assignee=NoAssignee(),
     on_completed=(),
     apply_edits_to_open_instances=False,
 )

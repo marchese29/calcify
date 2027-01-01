@@ -39,6 +39,7 @@ TEMPLATE = Template(
     alarm=ALARM,
     list_id='home',
     schedule=NoSchedule(),
+    assignee=NoAssignee(),
     on_completed=(),
     apply_edits_to_open_instances=True,
 )
@@ -101,14 +102,8 @@ WEDNESDAY = datetime(2027, 1, 20, 12, tzinfo=LA)
 DUE = date(2027, 1, 19)
 
 
-def create_of(
-    template_id: str = 'bins',
-    *,
-    due: ActionDue | None = None,
-    list_id: str | None = None,
-    assignee: AssigneeRule | None = None,
-) -> CreateAction:
-    return CreateAction(template_id, due or ScheduleDue(), list_id, assignee or NoAssignee())
+def create_of(template_id: str = 'bins', *, due: ActionDue | None = None, list_id: str | None = None) -> CreateAction:
+    return CreateAction(template_id, due or ScheduleDue(), list_id)
 
 
 def repeating(schedule: Schedule = TUESDAYS, *actions: Action) -> Template:
@@ -220,7 +215,7 @@ def test_the_list_is_the_actions_or_else_the_templates(named: str | None, expect
     ids=['the next turn', 'past a member who is gone', 'a fixed member who is gone', 'nobody'],
 )
 def test_the_assignee_rule_follows_the_skipped_instance(rule: AssigneeRule, previous: str, expected: str | None):
-    template = repeating(TUESDAYS, create_of(assignee=rule))
+    template = replace(repeating(), assignee=rule)
 
     assert after_skip(template, skipped_bin(assignee=previous)).assignee == expected
 

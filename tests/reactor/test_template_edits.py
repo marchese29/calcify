@@ -14,6 +14,7 @@ from calcify.model.tasks import Alarm, DueDate, Task, TaskStatus
 from calcify.model.templates import (
     AfterCompletionSchedule,
     CalendarSchedule,
+    FixedAssignee,
     NoSchedule,
     Schedule,
     Template,
@@ -152,6 +153,7 @@ OFF = replace(BINS, apply_edits_to_open_instances=False)
     ('before', 'after'),
     [
         pytest.param(BINS, replace(BINS, list_id=ERRANDS.id), id='the list'),
+        pytest.param(BINS, replace(BINS, assignee=FixedAssignee('a')), id='the assignee rule'),
         pytest.param(BINS, replace(BINS, on_completed=(UpdateAction('bins', RENAME),)), id='the actions'),
         pytest.param(BINS, OFF, id='the setting turned off'),
         pytest.param(OFF, BINS, id='the setting turned on'),

@@ -53,7 +53,7 @@ BIN_FIRST = '39f43bb4-78c0-5d2b-a208-d9bff3946c23'
 
 def action(name: str) -> CreateAction:
     """An action that the fake tells apart by ``name``."""
-    return CreateAction(name, ScheduleDue(), None, NoAssignee())
+    return CreateAction(name, ScheduleDue(), None)
 
 
 def template(template_id: TemplateId, *actions: str) -> Template:
@@ -66,6 +66,7 @@ def template(template_id: TemplateId, *actions: str) -> Template:
         alarm=None,
         list_id=CHORES.id,
         schedule=NoSchedule(),
+        assignee=NoAssignee(),
         on_completed=tuple(action(name) for name in actions),
         apply_edits_to_open_instances=False,
     )
@@ -320,7 +321,7 @@ async def running(checkpoint: datetime | None = None) -> AsyncGenerator[World]:
 
 
 def create(template_id: TemplateId, *, due: ActionDue | None = None, list_id: str | None = None) -> CreateAction:
-    return CreateAction(template_id, due or ScheduleDue(), list_id, NoAssignee())
+    return CreateAction(template_id, due or ScheduleDue(), list_id)
 
 
 def made_from(template_id: TemplateId, *actions: Action, schedule: Schedule | None = None) -> Template:

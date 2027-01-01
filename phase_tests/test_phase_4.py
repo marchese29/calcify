@@ -111,7 +111,8 @@ async def _phase_4(
                         'summary': 'Bins out',
                         'list_id': 'home',
                         'schedule': {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY;BYDAY=TU', 'starts': '2035-01-02'},
-                        'on_completed': [{'kind': 'create', 'list_id': 'kitchen', 'assignee': rotation}],
+                        'assignee': rotation,
+                        'on_completed': [{'kind': 'create', 'list_id': 'kitchen'}],
                     },
                 )
                 t1, event = await start_instance(a, streams, 'step 1', bins.id, assignee=a_id)

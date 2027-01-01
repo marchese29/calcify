@@ -347,7 +347,6 @@ class CreateAction(Schema):
     due: ActionDue = ScheduleDue()
     list_id: ListId | None = None
     """The list for the new instance. ``None`` means the created template's default list."""
-    assignee: AssigneeRule = NoAssignee()
 
 
 class InstanceChanges(Schema):
@@ -399,6 +398,8 @@ class TemplateCreate(Schema):
     list_id: ListId
     """Default list for the template's instances."""
     schedule: Schedule = NoSchedule()
+    assignee: AssigneeRule = NoAssignee()
+    """Who a new instance goes to."""
     on_completed: list[Action] = []
     """Actions run in order when an instance is completed."""
     settings: TemplateSettings = TemplateSettings()
@@ -412,13 +413,16 @@ class TemplatePatch(Schema):
     """
 
     summary: TemplateSummary = Field(default_factory=str)
-    """The default is never read, nor are those of ``list_id``, ``schedule``, ``on_completed`` and ``settings``."""
+    """The default is never read, nor are those of ``list_id``, ``schedule``, ``assignee``, ``on_completed`` and
+    ``settings``.
+    """
     description: TemplateText | None = None
     priority: Priority | None = None
     categories: list[Category] | None = None
     alarm: TemplateAlarm | None = None
     list_id: ListId = Field(default_factory=str)
     schedule: Schedule = Field(default_factory=NoSchedule)
+    assignee: AssigneeRule = Field(default_factory=NoAssignee)
     on_completed: list[Action] = Field(default_factory=list)
     settings: TemplateSettings = Field(default_factory=TemplateSettings)
 

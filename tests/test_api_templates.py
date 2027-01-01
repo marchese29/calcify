@@ -33,6 +33,7 @@ DEFAULTS: dict[str, Any] = {
     'categories': [],
     'alarm': None,
     'schedule': {'kind': 'none'},
+    'assignee': {'kind': 'nobody'},
     'on_completed': [],
     'settings': {'apply_edits_to_open_instances': True},
 }
@@ -45,28 +46,15 @@ EVERY_FIELD: dict[str, Any] = {
     'alarm': {'before_due': 'PT15M'},
     'list_id': CHORES.id,
     'schedule': {'kind': 'calendar', 'pattern': 'FREQ=DAILY', 'starts': '2027-01-02', 'time': '19:30:00'},
+    'assignee': {'kind': 'rotation', 'members': ['sam', 'dan']},
     'on_completed': [
         {
             'kind': 'create',
             'template_id': EMPTY.id,
             'due': {'kind': 'offset', 'offset': 'PT4H'},
             'list_id': ERRANDS.id,
-            'assignee': {'kind': 'fixed', 'member': 'dan'},
         },
-        {
-            'kind': 'create',
-            'template_id': EMPTY.id,
-            'due': {'kind': 'schedule'},
-            'list_id': None,
-            'assignee': {'kind': 'rotation', 'members': ['sam', 'dan']},
-        },
-        {
-            'kind': 'create',
-            'template_id': EMPTY.id,
-            'due': {'kind': 'schedule'},
-            'list_id': None,
-            'assignee': {'kind': 'nobody'},
-        },
+        {'kind': 'create', 'template_id': EMPTY.id, 'due': {'kind': 'schedule'}, 'list_id': None},
         {
             'kind': 'update',
             'template_id': EMPTY.id,
@@ -221,28 +209,65 @@ def test_an_update_keeps_only_what_it_names(run: Callable[[Test], None], changes
     run(test)
 
 
+RULES = [
+    pytest.param({'kind': 'fixed', 'member': 'dan'}, id='fixed'),
+    pytest.param({'kind': 'rotation', 'members': ['sam', 'dan']}, id='rotation'),
+    pytest.param({'kind': 'nobody'}, id='nobody'),
+]
+
+
+@pytest.mark.parametrize('rule', RULES)
+def test_each_assignee_rule_is_kept_and_replaced(run: Callable[[Test], None], rule: dict[str, Any]):
+    async def test(calcify: Calcify):
+        created = await calcify.create(MINIMAL | {'assignee': rule})
+        other = await calcify.create(MINIMAL | {'assignee': {'kind': 'fixed', 'member': 'sam'}})
+
+        changed = await calcify.change(other['id'], {'assignee': rule})
+
+        assert (created['assignee'], changed['assignee']) == (rule, rule)
+        async with calcify.client.stream('GET', '/api/events') as later:
+            snapshot = await EventStream(later).event()
+            held = {template['id']: template['assignee'] for template in snapshot.data['templates']}
+            assert (held[created['id']], held[other['id']]) == (rule, rule)
+
+    run(test)
+
+
+REFUSED_BODIES = [
+    pytest.param({'assignee': None}, id='null rule'),
+    pytest.param({'assignee': {'kind': 'rotation', 'members': []}}, id='empty rotation'),
+    pytest.param({'assignee': {'kind': 'rotation', 'members': ['dan', 'dan']}}, id='a member twice'),
+    *(
+        pytest.param({'on_completed': [{'kind': 'create', 'assignee': value}]}, id=f'action with {value!r}')
+        for value in (None, 'dan', {'kind': 'nobody'})
+    ),
+]
+
+
+@pytest.mark.parametrize(('method', 'path'), [('POST', '/api/templates'), ('PATCH', f'/api/templates/{EMPTY.id}')])
+@pytest.mark.parametrize('body', REFUSED_BODIES)
+def test_a_refused_assignee_changes_nothing(run: Callable[[Test], None], method: str, path: str, body: dict[str, Any]):
+    async def test(calcify: Calcify):
+        response = await calcify.client.request(method, path, json=MINIMAL | body)
+
+        assert response.status_code == 422
+        await calcify.assert_nothing_happened()
+
+    run(test)
+
+
 UNKNOWN_IDS = [
     pytest.param({'list_id': 'nowhere'}, 'nowhere', id='list'),
     pytest.param({'on_completed': [{'kind': 'create', 'list_id': 'nowhere'}]}, 'nowhere', id='action list'),
     pytest.param({'on_completed': [{'kind': 'create', 'template_id': 'nothing'}]}, 'nothing', id='template'),
-    pytest.param(
-        {'on_completed': [{'kind': 'create', 'assignee': {'kind': 'fixed', 'member': 'nobody'}}]},
-        'nobody',
-        id='fixed member',
-    ),
-    pytest.param(
-        {'on_completed': [{'kind': 'create', 'assignee': {'kind': 'rotation', 'members': ['dan', 'nobody']}}]},
-        'nobody',
-        id='rotation member',
-    ),
+    pytest.param({'assignee': {'kind': 'fixed', 'member': 'nobody'}}, 'nobody', id='fixed member'),
+    pytest.param({'assignee': {'kind': 'rotation', 'members': ['dan', 'nobody']}}, 'nobody', id='rotation member'),
     pytest.param(
         {'on_completed': [{'kind': 'update', 'changes': {'assignee': 'nobody'}}]}, 'nobody', id='update assignee'
     ),
-    pytest.param(
-        {'on_completed': [{'kind': 'create', 'assignee': {'kind': 'fixed', 'member': 'gone'}}]},
-        'gone',
-        id='removed member',
-    ),
+    pytest.param({'assignee': {'kind': 'fixed', 'member': 'gone'}}, 'gone', id='removed member'),
+    pytest.param({'assignee': {'kind': 'rotation', 'members': ['gone', 'dan']}}, 'gone', id='removed, first in turn'),
+    pytest.param({'assignee': {'kind': 'rotation', 'members': ['dan', 'gone']}}, 'gone', id='removed, later in turn'),
 ]
 
 
@@ -323,15 +348,8 @@ CHANGES: dict[str, Any] = {
     'alarm': {'before_due': 'PT30M'},
     'list_id': ERRANDS.id,
     'schedule': {'kind': 'after_completion', 'interval': 'P4D', 'time': '08:00:00'},
-    'on_completed': [
-        {
-            'kind': 'create',
-            'template_id': EMPTY.id,
-            'due': {'kind': 'schedule'},
-            'list_id': None,
-            'assignee': {'kind': 'nobody'},
-        }
-    ],
+    'assignee': {'kind': 'fixed', 'member': 'dan'},
+    'on_completed': [{'kind': 'create', 'template_id': EMPTY.id, 'due': {'kind': 'schedule'}, 'list_id': None}],
     'settings': {'apply_edits_to_open_instances': True},
 }
 """A value for each field of ``TemplatePatch`` that differs from the one in ``EVERY_FIELD``."""
@@ -399,7 +417,8 @@ def test_a_patched_action_that_names_no_other_template_means_this_one(run: Calla
 STALE = replace(
     a_template('stale'),
     list_id='nowhere',
-    on_completed=(CreateAction('deleted', ScheduleDue(), None, FixedAssignee('gone')),),
+    assignee=FixedAssignee('gone'),
+    on_completed=(CreateAction('deleted', ScheduleDue(), None),),
 )
 """Names a list and a template that are gone, and a removed member."""
 

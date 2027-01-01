@@ -18,7 +18,14 @@ from calcify.model.changes import TaskAdded, TemplateAdded
 from calcify.model.duration import CalendarDuration
 from calcify.model.ports import StoreError, UnwritableTask
 from calcify.model.tasks import Alarm, DueDate, Task
-from calcify.model.templates import AfterCompletionSchedule, CalendarSchedule, NoSchedule, Schedule, Template
+from calcify.model.templates import (
+    AfterCompletionSchedule,
+    CalendarSchedule,
+    FixedAssignee,
+    NoSchedule,
+    Schedule,
+    Template,
+)
 from calcify.state import State
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending
 from tests.support.account import TIMEZONE
@@ -124,6 +131,15 @@ def test_an_instance_takes_its_fields_from_the_template(run: Callable[[Test], No
             alarm=ALARM,
             template_id=FULL.id,
         )
+
+    run(test)
+
+
+def test_starting_a_template_with_a_fixed_rule_gives_nobody(run: Callable[[Test], None]):
+    async def test(calcify: Calcify):
+        stored = await calcify.start(replace(BINS, id='fixed', assignee=FixedAssignee('sam')))
+
+        assert stored.assignee is None
 
     run(test)
 

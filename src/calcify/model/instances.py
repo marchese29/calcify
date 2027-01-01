@@ -107,7 +107,7 @@ def instance_after(
         uid=uid,
         list_id=template.list_id if action.list_id is None else action.list_id,
         due=due,
-        assignee=next_assignee(action.assignee, previous.assignee, members),
+        assignee=next_assignee(template.assignee, previous.assignee, members),
         prev_uid=previous.uid,
     )
 

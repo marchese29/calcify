@@ -87,6 +87,7 @@ def wire_template(template: Template) -> schemas.Template:
         alarm=None if template.alarm is None else schemas.Alarm.model_validate(template.alarm, from_attributes=True),
         list_id=template.list_id,
         schedule=_wire_schedule(template.schedule),
+        assignee=_wire_assignee(template.assignee),
         on_completed=[_wire_action(action) for action in template.on_completed],
         settings=schemas.TemplateSettings(apply_edits_to_open_instances=template.apply_edits_to_open_instances),
     )
@@ -106,10 +107,8 @@ def _wire_schedule(schedule: Schedule) -> schemas.Schedule:
 
 def _wire_action(action: Action) -> schemas.Action:
     match action:
-        case CreateAction(template_id, due, list_id, assignee):
-            return schemas.CreateAction(
-                template_id=template_id, due=_wire_due(due), list_id=list_id, assignee=_wire_assignee(assignee)
-            )
+        case CreateAction(template_id, due, list_id):
+            return schemas.CreateAction(template_id=template_id, due=_wire_due(due), list_id=list_id)
         case UpdateAction(template_id, changes):
             return schemas.UpdateAction(template_id=template_id, changes=_wire_changes(changes))
         case _:

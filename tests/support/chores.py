@@ -11,7 +11,7 @@ import httpx2
 from calcify.db import Database, Identity
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import Alarm
-from calcify.model.templates import CreateAction, FixedAssignee, NoAssignee, OffsetDue, ScheduleDue
+from calcify.model.templates import CreateAction, FixedAssignee, OffsetDue, ScheduleDue
 from tests.support.account import put_task
 from tests.support.api import a_template
 from tests.support.caldav_client import etag, lines_by_uid, make_calendar, objects_by_uid, todo_properties
@@ -33,12 +33,17 @@ def add_chores(settings: Settings, dav: httpx2.Client, empty_due: str = 'PT4H') 
     start_list, empty_list = make_calendar(dav, 'chores'), make_calendar(dav, 'kitchen')
     with closing(Database(settings.database)) as database:
         member = database.sign_in(Identity('sub-1', 'Dan')).member.id
-        empty = replace(a_template('empty', 'Empty'), list_id='kitchen', alarm=Alarm(CalendarDuration.parse('PT0S')))
+        empty = replace(
+            a_template('empty', 'Empty'),
+            list_id='kitchen',
+            alarm=Alarm(CalendarDuration.parse('PT0S')),
+            assignee=FixedAssignee(member),
+        )
         start = replace(
             a_template('start', 'Start'),
             on_completed=(
-                CreateAction('start', ScheduleDue(), None, NoAssignee()),
-                CreateAction('empty', OffsetDue(CalendarDuration.parse(empty_due)), None, FixedAssignee(member)),
+                CreateAction('start', ScheduleDue(), None),
+                CreateAction('empty', OffsetDue(CalendarDuration.parse(empty_due)), None),
             ),
         )
         database.add_template(start)

@@ -1,11 +1,15 @@
 """The wireframe boards' sample household, loaded through calcify's own API.
 
 Every date is counted from the server's pinned day, so the cards read as on the boards whenever it is loaded.
+The finished tasks are then completed on the CalDAV server, as another client would: the API stamps a completion
+with the server's clock, and these have the boards' times.
 """
 
+import asyncio
 from collections.abc import Mapping
 from contextlib import closing
-from datetime import date, timedelta
+from dataclasses import replace
+from datetime import date, datetime, time, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -14,6 +18,9 @@ from fastapi.testclient import TestClient
 from calcify.app import app
 from calcify.config import load_config
 from calcify.db import Database, Identity
+from calcify.model.config import Config
+from calcify.model.tasks import TaskStatus, TaskUid
+from calcify.store import open_store
 from tests.support.api import session_cookie
 from tests.support.identity_provider import Person
 
@@ -38,7 +45,17 @@ def load_household(config_path: Path):
     dan, teela = (each.member.id for each in signed_in)
     headers = session_cookie(signed_in[0].token)
     with TestClient(app, base_url=config.public_url, headers=headers) as client:
-        _load(_Household(client, config.pinned_today), dan, teela)
+        finished = _load(_Household(client, config.pinned_today), dan, teela)
+    asyncio.run(_complete(config, config.pinned_today, finished))
+
+
+async def _complete(config: Config, today: date, finished: Mapping[TaskUid, time]):
+    """Complete each of the ``finished`` tasks at its time of ``today``."""
+    async with open_store(config.caldav, config.timezone) as store:
+        for task in (await store.load(LIST_ID)).tasks:
+            if (at := finished.get(task.uid)) is not None:
+                completed = datetime.combine(today, at, config.timezone)
+                _ = await store.update(replace(task, status=TaskStatus.COMPLETED, completed=completed))
 
 
 class _Household:
@@ -89,11 +106,10 @@ class _Household:
         response = self._client.patch(path, json=fields, headers={'If-Match': task['etag']})
         assert response.is_success, f'{path} gave {response.status_code}: {response.text}'
 
-    def done(self, task: dict[str, str]):
-        _ = self._post(f'/api/lists/{LIST_ID}/tasks/{task["uid"]}/complete')
 
+def _load(household: _Household, dan: str, teela: str) -> Mapping[TaskUid, time]:
+    """The household, every task still open. Returns the time of day at which each finished one was done."""
 
-def _load(household: _Household, dan: str, teela: str):
     def monthly(day: int, every: int = 1) -> dict[str, object]:
         return {'kind': 'calendar', 'pattern': f'FREQ=MONTHLY;INTERVAL={every};BYMONTHDAY={day}'}
 
@@ -133,5 +149,6 @@ def _load(household: _Household, dan: str, teela: str):
     _ = household.task('Wash the bedding', 4, teela)
     _ = household.task('Change the water filter', 5, dan)
     _ = household.task('Fix the garden gate', None, teela)
-    household.done(household.task('Feed the cat', 0, teela))
-    household.done(household.task('Empty the dishwasher', 0, dan))
+    cat = household.task('Feed the cat', 0, teela)
+    dishwasher = household.task('Empty the dishwasher', 0, dan)
+    return {cat['uid']: time(8, 5), dishwasher['uid']: time(9, 40)}

@@ -22,6 +22,10 @@
   state change would leave the old `COMMENT` as if another client had written
   it, and it would come back as the reason at the next blocking.
   (decided by triage, 2027-01-01)
+- The docstring of `FULL` in `tests/test_api_tasks.py` says that it sets every
+  field of `TaskPatch` but the state and its reason, and that the task is
+  therefore to do. `TO_DO = FULL` depends on the state being unset, so `FULL`
+  never gains a state. (decided by triage, 2027-01-01)
 
 ## Review-pass rules
 

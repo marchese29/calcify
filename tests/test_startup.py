@@ -41,6 +41,7 @@ from tests.support.calcify_process import (
     failed_start,
     serves,
     sign_in,
+    snapshot,
     snapshot_uids,
     stops,
 )
@@ -156,6 +157,16 @@ def test_the_admin_is_the_one_in_the_config(tmp_path: Path, port: int, settings:
         response = httpx2.get(url, headers=session_cookie(sign_in(settings)), trust_env=False, timeout=LIMIT_SECONDS)
 
     assert response.status_code == status
+
+
+def test_the_snapshot_has_the_timezone_in_the_config(tmp_path: Path, port: int, settings: Settings):
+    config = replace(settings, timezone='Europe/Paris').write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        data = snapshot(settings, sign_in(settings))
+
+    assert data['timezone'] == 'Europe/Paris'
 
 
 def test_the_timezone_is_the_one_in_the_config(tmp_path: Path, settings: Settings, monkeypatch: pytest.MonkeyPatch):

@@ -4,6 +4,7 @@ import os
 import re
 import subprocess
 import sys
+from dataclasses import replace
 from pathlib import Path
 
 import pytest
@@ -11,7 +12,7 @@ from fastapi import Response
 from fastapi.routing import iter_route_contexts
 from fastapi.testclient import TestClient
 
-from calcify.api import Context
+from calcify.api import Context, attach
 from calcify.api.session import set_session_cookie
 from calcify.app import app
 from tests.support.api import operations, session_cookie, sign_in
@@ -103,11 +104,25 @@ def test_the_session_is_checked_before_the_body(attached: Context, headers: dict
     assert response.status_code == 401
 
 
-def test_me_is_the_signed_in_member(signed_in: TestClient):
-    response = signed_in.get('/api/me')
+def test_me_says_that_the_admin_is_the_admin(attached: Context):
+    attach(app, replace(attached, admin='dan'))
+    client = TestClient(app, headers=session_cookie(sign_in(attached)))
+
+    response = client.get('/api/me')
 
     assert response.status_code == 200
-    assert response.json() == {'id': 'dan', 'name': 'Dan'}
+    assert response.json() == {'id': 'dan', 'name': 'Dan', 'admin': True}
+
+
+@pytest.mark.parametrize('admin_id', ['sam', None], ids=['another', 'nobody'])
+def test_me_says_that_anyone_else_is_not_the_admin(attached: Context, admin_id: str | None):
+    attach(app, replace(attached, admin=admin_id))
+    client = TestClient(app, headers=session_cookie(sign_in(attached)))
+
+    response = client.get('/api/me')
+
+    assert response.status_code == 200
+    assert response.json() == {'id': 'dan', 'name': 'Dan', 'admin': False}
 
 
 def test_logout_ends_only_its_own_session(attached: Context):

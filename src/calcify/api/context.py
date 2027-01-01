@@ -59,6 +59,10 @@ async def holds_list(feed: TaskFeed, list_id: ListId) -> bool:
         return any(task_list.id == list_id for task_list in subscription.lists)
 
 
+def is_admin(context: Context, member_id: MemberId) -> bool:
+    return member_id == context.admin
+
+
 def attach(app: FastAPI, context: Context):
     app.state.context = context
 

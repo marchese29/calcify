@@ -102,7 +102,7 @@ def test_a_rename(admin: TestClient, sam: TestClient):
     assert response.status_code == 200
     assert response.json() == {'id': 'sam', 'name': 'Samuel'}
     assert admin.get('/api/members').json()[1] == {'id': 'sam', 'name': 'Samuel'}
-    assert sam.get('/api/me').json() == {'id': 'sam', 'name': 'Samuel'}
+    assert sam.get('/api/me').json() == {'id': 'sam', 'name': 'Samuel', 'admin': False}
 
 
 @pytest.mark.parametrize('member_id', ['sam', 'nobody'])
@@ -141,7 +141,7 @@ def test_a_removed_member_comes_back_by_signing_in(context: Context, admin: Test
 
     back = client_for(sign_in(context, SAM))
 
-    assert back.get('/api/me').json() == {'id': 'sam', 'name': 'Samuel'}
+    assert back.get('/api/me').json() == {'id': 'sam', 'name': 'Samuel', 'admin': False}
     assert admin.get('/api/members').json() == [{'id': 'dan', 'name': 'Dan'}, {'id': 'sam', 'name': 'Samuel'}]
     assert sam.get('/api/me').status_code == 401
 

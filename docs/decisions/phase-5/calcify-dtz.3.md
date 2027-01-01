@@ -26,6 +26,10 @@
   field of `TaskPatch` but the state and its reason, and that the task is
   therefore to do. `TO_DO = FULL` depends on the state being unset, so `FULL`
   never gains a state. (decided by triage, 2027-01-01)
+- The section headers in `src/calcify/api/schemas.py` all have the form
+  `# --- Name ---…`, with a space between the name and the dashes, so that one
+  search finds every section. The `Templates` header keeps that form.
+  (decided by triage, 2027-01-01)
 
 ## Review-pass rules
 

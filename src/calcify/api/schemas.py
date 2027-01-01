@@ -206,6 +206,13 @@ class WriteResult(Schema):
     etag: ETag
 
 
+class SkipResult(WriteResult):
+    """A ``WriteResult`` for the cancelled task, and the instance that follows it."""
+
+    next: Task | None
+    """``None`` if nothing follows it."""
+
+
 # --- Templates ---------------------------------------------------------------------------------------------------
 
 # A template's values end up on tasks calcify creates later, so what the codec could never write is refused here.

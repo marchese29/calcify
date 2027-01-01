@@ -510,13 +510,12 @@ def windowed(days: int) -> Template:
 
 
 @pytest.mark.parametrize(
-    ('before', 'first', 'second', 'answer_lost', 'expected'),
+    ('first', 'second', 'answer_lost', 'expected'),
     [
-        pytest.param(TENTH, windowed(7), None, True, date(2035, 1, 17), id='one edit, its answer lost'),
-        pytest.param(TENTH, windowed(7), windowed(14), False, date(2035, 1, 24), id='two edits'),
-        pytest.param(TENTH, windowed(7), windowed(14), True, date(2035, 1, 24), id='two edits, an answer lost'),
+        pytest.param(windowed(7), None, True, date(2035, 1, 17), id='one edit, its answer lost'),
+        pytest.param(windowed(7), windowed(14), False, date(2035, 1, 24), id='two edits'),
+        pytest.param(windowed(7), windowed(14), True, date(2035, 1, 24), id='two edits, an answer lost'),
         pytest.param(
-            TENTH,
             replace(TENTH, due_rule=NoDeadline()),
             windowed(7),
             False,
@@ -526,10 +525,10 @@ def windowed(days: int) -> Template:
     ],
 )
 def test_a_window_is_added_once_however_the_writes_go(
-    before: Template, first: Template, second: Template | None, answer_lost: bool, expected: date
+    first: Template, second: Template | None, answer_lost: bool, expected: date
 ):
     async def run():
-        world, store = await real_world(before)
+        world, store = await real_world(TENTH)
         async with started(world):
             _ = await world.add('one', 'bins', due=date(2035, 1, 10))
             if answer_lost:
@@ -549,6 +548,39 @@ def test_a_window_is_added_once_however_the_writes_go(
 
             assert not world.reactor.step_waits
             assert world.held('one').due == expected
+
+    asyncio.run(run())
+
+
+def test_a_schedule_edit_leaves_the_waiting_write_of_a_one_time_instance_alone():
+    on_the_20th = CalendarSchedule('FREQ=MONTHLY;BYMONTHDAY=20', date(2035, 1, 1))
+
+    async def run():
+        world, store = await real_world(TENTH)
+        async with started(world):
+            _ = await world.add('one', 'bins', due=date(2035, 1, 10), one_time=True)
+            store.down = {'one'}
+            world.edit(windowed(7))
+            await world.settle()
+            tries = updates(store, 'one')
+
+            world.edit(replace(windowed(7), schedule=on_the_20th))
+            await world.settle()
+            # a write that took its place would have had its first try
+            assert updates(store, 'one') == tries
+            await world.sync()
+            assert updates(store, 'one') == tries + 1
+
+            store.down.clear()
+            await world.sync()
+            assert world.held('one').due == date(2035, 1, 17)
+            assert not world.reactor.step_waits
+
+            # with no write waiting
+            tries = updates(store, 'one')
+            world.edit(windowed(7))
+            await world.settle()
+            assert updates(store, 'one') == tries
 
     asyncio.run(run())
 

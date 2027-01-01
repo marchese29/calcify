@@ -155,7 +155,7 @@ class TaskActions:
         )
 
     async def rewrites(self, edit: TemplateUpdated, waiting: Sequence[Rewrite]) -> Sequence[Write]:
-        """A write for each instance of the edited template that is open now, if the edit reaches them.
+        """A write for each open instance of the edited template that the edit reaches and changes.
 
         It takes the place of those in ``waiting`` for its instance, and writes what they would have too.
         """
@@ -178,8 +178,12 @@ class TaskActions:
                 continue
             earlier = waiting_by_task.get((task.list_id, task.uid), ())
             waited = _waited_occurrence(earlier)
+            again = self._occurrence_again(task, edit, dated, waited)
+            # an edit that changes nothing this instance has leaves a write that waits for it alone
+            if not fields and again is None:
+                continue
             # an edit that gives this instance no date leaves it that of a write that waits
-            occurrence = self._occurrence_again(task, edit, dated, waited) or waited
+            occurrence = again or waited
             merged = fields.union(*(one.fields for one in earlier))
             rewrite = Rewrite(task.list_id, task.uid, after.id, merged, occurrence)
             name = f'the rewrite of task {task.uid!r} after an edit of template {after.id!r}'

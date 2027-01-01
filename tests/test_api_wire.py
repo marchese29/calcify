@@ -47,7 +47,7 @@ from calcify.model.changes import (
     TemplateUpdated,
 )
 from calcify.model.duration import CalendarDuration
-from calcify.model.tasks import Alarm, Member, Task, TaskList, TaskRemovedReason, TaskStatus
+from calcify.model.tasks import Alarm, Member, Task, TaskList, TaskRemovedReason, TaskState, TaskStatus
 from calcify.model.templates import (
     Action,
     AfterCompletionSchedule,
@@ -84,6 +84,7 @@ FULL = Task(
     template_id='bins',
     prev_uid='abc-122',
     assignee='dan',
+    one_time=True,
 )
 
 
@@ -109,6 +110,9 @@ def test_a_task_with_every_field_set_keeps_its_values():
         'template_id': 'bins',
         'prev_uid': 'abc-122',
         'assignee': 'dan',
+        'state': None,
+        'blocked_reason': None,
+        'one_time': True,
     }
 
 
@@ -129,7 +133,26 @@ def test_a_task_with_only_the_required_fields_has_every_field_in_the_json():
         'template_id': None,
         'prev_uid': None,
         'assignee': None,
+        'state': None,
+        'blocked_reason': None,
+        'one_time': False,
     }
+
+
+@pytest.mark.parametrize(
+    ('status', 'shown'),
+    [
+        (TaskStatus.NEEDS_ACTION, ('blocked', 'No bags')),
+        (TaskStatus.COMPLETED, (None, None)),
+        (TaskStatus.CANCELLED, (None, None)),
+    ],
+)
+def test_only_an_open_task_is_sent_with_its_state_and_reason(status: TaskStatus, shown: tuple[str | None, str | None]):
+    task = replace(BARE, status=status, state=TaskState.BLOCKED, blocked_reason='No bags', one_time=True)
+
+    data = _data(TaskUpsertedEvent(wire_task(task)))
+
+    assert (data['state'], data['blocked_reason'], data['one_time']) == (*shown, True)
 
 
 @pytest.mark.parametrize(

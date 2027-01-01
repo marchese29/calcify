@@ -9,11 +9,11 @@ from calcify.model.tasks import Alarm, ListId, MemberId, TemplateId
 from calcify.model.templates import (
     KEEP,
     Action,
+    ActionDue,
     AfterCompletionSchedule,
     AssigneeRule,
     CalendarSchedule,
     CreateAction,
-    DueRule,
     FixedAssignee,
     InstanceChanges,
     NoAssignee,
@@ -135,7 +135,7 @@ def _action(action: schemas.Action, owner: TemplateId, known: KnownIds) -> Actio
             assert_never(action)
 
 
-def _due(due: schemas.DueRule) -> DueRule:
+def _due(due: schemas.ActionDue) -> ActionDue:
     match due:
         case schemas.ScheduleDue():
             return ScheduleDue()

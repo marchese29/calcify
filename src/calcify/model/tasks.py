@@ -72,6 +72,13 @@ class TaskRemovedReason(StrEnum):
     DELETED = 'deleted'
 
 
+class TaskState(StrEnum):
+    """Where an open task stands. No state is simply to do."""
+
+    IN_PROGRESS = 'in-progress'
+    BLOCKED = 'blocked'
+
+
 @dataclass(frozen=True, slots=True)
 class Alarm:
     """A ``VALARM``: when phones notify, relative to the task's due date.
@@ -110,6 +117,12 @@ class Task:
     """``X-CALCIFY-PREV``: the instance whose action created this one."""
     assignee: MemberId | None = None
     """``X-CALCIFY-ASSIGNEE``. ``None`` means unassigned, open to anyone to claim."""
+    state: TaskState | None = None
+    """``X-CALCIFY-STATE`` as held, whatever the status. It counts only while the task is open."""
+    blocked_reason: str | None = None
+    """The first ``COMMENT``, and only while ``state`` is blocked."""
+    one_time: bool = False
+    """``X-CALCIFY-ONE-TIME``: an instance outside its template's chain."""
 
     @property
     def is_open(self) -> bool:

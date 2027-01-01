@@ -96,6 +96,32 @@ def test_a_postpone_body_of_the_wrong_shape_is_rejected(signed_in: TestClient, b
     assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
 
 
+LATER_TEMPLATE_FIELDS = [{'assignee': {'kind': 'nobody'}}, {'due_rule': {'kind': 'same_day'}}]
+
+
+@pytest.mark.parametrize(
+    ('method', 'path', 'body'),
+    [
+        ('PATCH', '/api/lists/home/tasks/abc-123', {'state': 'blocked'}),
+        *(
+            ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home'} | field)
+            for field in LATER_TEMPLATE_FIELDS
+        ),
+        ('POST', '/api/templates', {'summary': 'Bins', 'list_id': 'home', 'change_open_instances': True}),
+        *(('PATCH', '/api/templates/bins', field) for field in LATER_TEMPLATE_FIELDS),
+        ('PATCH', '/api/templates/bins', {'change_open_instances': True}),
+        ('POST', '/api/templates/bins/instances', {'one_time': True}),
+    ],
+)
+def test_a_field_that_does_nothing_yet_is_refused(
+    signed_in: TestClient, method: str, path: str, body: dict[str, object]
+):
+    response = signed_in.request(method, path, json=body, headers={'If-Match': '"etag-1"'})
+
+    assert response.status_code == status.HTTP_422_UNPROCESSABLE_CONTENT
+    assert [error['type'] for error in response.json()['detail']] == ['extra_forbidden']
+
+
 TEMPLATE_BODIES = [schemas.TemplateCreate, schemas.TemplatePatch, schemas.InstanceChanges]
 
 
@@ -171,6 +197,28 @@ def test_null_is_refused_for_a_field_that_cannot_be_cleared(schema: type[schemas
 def test_an_update_cannot_set_a_date(field: str):
     with pytest.raises(ValidationError):
         schemas.InstanceChanges.model_validate({field: '2027-01-02'})
+
+
+@pytest.mark.parametrize(
+    ('due_rule', 'parsed'),
+    [
+        ({'kind': 'same_day'}, schemas.SameDay()),
+        ({'kind': 'window', 'length': 'P7D'}, schemas.DueWindow(length=CalendarDuration(days=7))),
+        ({'kind': 'no_deadline'}, schemas.NoDeadline()),
+    ],
+    ids=['same day', 'window', 'no deadline'],
+)
+def test_a_preview_takes_each_due_rule(due_rule: dict[str, str], parsed: schemas.DueRule):
+    body = {
+        'schedule': {'kind': 'calendar', 'pattern': 'FREQ=DAILY', 'starts': '2027-01-02'},
+        'due_rule': due_rule,
+        'day': '2027-01-02',
+    }
+
+    request = schemas.SchedulePreviewRequest.model_validate(body)
+
+    assert type(request.due_rule) is type(parsed)
+    assert request.due_rule == parsed
 
 
 def test_a_calendar_schedule_needs_a_start():

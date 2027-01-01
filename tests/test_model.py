@@ -6,8 +6,10 @@ import pytest
 from calcify import codec
 from calcify.model.changes import ListAdded, ListRemoved, ListUpdated
 from calcify.model.config import CalDavConfig, Config, OidcConfig
+from calcify.model.duration import CalendarDuration
 from calcify.model.ports import Conflict, NotFound, UnwritableTask, WrongStatus
 from calcify.model.tasks import Task, TaskList, TaskStatus
+from calcify.model.templates import DueWindow, InvalidSchedule
 
 
 @pytest.mark.parametrize(
@@ -18,6 +20,27 @@ def test_task_is_open_only_while_it_needs_action(status: TaskStatus, is_open: bo
     task = Task(list_id='home', uid='abc-123', etag='"etag-1"', summary='Take out the bins', status=status)
 
     assert task.is_open is is_open
+
+
+@pytest.mark.parametrize(
+    'length',
+    [
+        CalendarDuration(),
+        CalendarDuration(days=-1),
+        CalendarDuration(seconds=3600),
+        CalendarDuration(1, 3600),
+        CalendarDuration(days=36526),
+    ],
+    ids=['zero', 'negative', 'hours', 'a day and an hour', 'over a century'],
+)
+def test_a_due_window_is_whole_days_from_one_to_36525(length: CalendarDuration):
+    with pytest.raises(InvalidSchedule):
+        DueWindow(length)
+
+
+@pytest.mark.parametrize('days', [1, 36525], ids=['a day', 'a century'])
+def test_a_due_window_takes_the_ends_of_its_range(days: int):
+    assert DueWindow(CalendarDuration(days=days)).length == CalendarDuration(days=days)
 
 
 def test_a_list_change_holds_its_lists():

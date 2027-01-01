@@ -11,11 +11,11 @@ from calcify.model.ports import UnwritableTask
 from calcify.model.tasks import Alarm, DueDate, Member, Task, TaskStatus
 from calcify.model.templates import (
     Action,
+    ActionDue,
     AfterCompletionSchedule,
     AssigneeRule,
     CalendarSchedule,
     CreateAction,
-    DueRule,
     FixedAssignee,
     InstanceChanges,
     NoAssignee,
@@ -104,7 +104,7 @@ DUE = date(2027, 1, 19)
 def create_of(
     template_id: str = 'bins',
     *,
-    due: DueRule | None = None,
+    due: ActionDue | None = None,
     list_id: str | None = None,
     assignee: AssigneeRule | None = None,
 ) -> CreateAction:
@@ -281,7 +281,7 @@ def test_a_due_date_past_the_last_year_is_unwritable(template: Template, due: da
     ],
     ids=['a day', 'a time', 'none'],
 )
-def test_the_codec_can_write_the_instance_after_a_skip(schedule: Schedule, rule: DueRule):
+def test_the_codec_can_write_the_instance_after_a_skip(schedule: Schedule, rule: ActionDue):
     task = after_skip(repeating(schedule, create_of(due=rule)))
 
     ics = create(task, now=datetime(2027, 1, 1, tzinfo=UTC), timezone=LA)

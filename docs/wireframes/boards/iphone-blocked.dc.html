@@ -1,0 +1,189 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>iPhone, long-press to block</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#111}a:hover{color:#444}
+</style>
+</helmet>
+<div style="width:393px; height:852px; box-sizing:border-box; border:3px solid #111; border-radius:48px; overflow:hidden; position:relative; background:#ececec; font-family:Inter, system-ui, sans-serif; color:#111; display:flex">
+<div style="flex:1; min-width:0; display:flex; flex-direction:column"><div style="height:54px; flex-shrink:0"></div><div style="padding:4px 16px 10px; display:flex; flex-direction:column; gap:10px; border-bottom:1px solid #c4c4c4">
+<div style="display:flex; align-items:center; justify-content:space-between; gap:8px"><h1 style="margin:0; font-size:22px; font-weight:700; color:#111">Chores</h1><button aria-label="Sort and group" style="width:44px; height:44px; border:1px solid #888; border-radius:10px; background:#fff; color:#111; flex-shrink:0; display:flex; align-items:center; justify-content:center; font:inherit; cursor:pointer; box-sizing:border-box"><svg width="20" height="20" viewBox="0 0 20 20" aria-hidden="true"><path d="M3 5h14M5 10h10M8 15h4" stroke="#111" stroke-width="2" stroke-linecap="round" fill="none"></path></svg></button></div><div role="group" aria-label="Whose chores" style="display:flex; border:1px solid #111; border-radius:10px; overflow:hidden; ">
+<button onClick="{{setHouse}}" style="flex:1; height:44px; border:none; font-size:14px; font-weight:600; white-space:nowrap; {{houseStyle}}; font:inherit; cursor:pointer; box-sizing:border-box">Household</button>
+<button onClick="{{setMine}}" style="flex:1; height:44px; border:none; border-left:1px solid #111; font-size:14px; font-weight:600; white-space:nowrap; {{mineStyle}}; font:inherit; cursor:pointer; box-sizing:border-box">Mine</button>
+</div></div><div style="flex:1; min-height:0; overflow:auto; padding:10px 16px 16px; display:flex; flex-direction:column; gap:10px">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+<div style="font-size:12px; font-weight:700; letter-spacing:0.06em; text-transform:uppercase; color:#333; padding:6px 2px 0">{{g.label}} · {{g.count}}</div>
+<div style="display:grid; grid-template-columns:repeat(1, minmax(0, 1fr)); gap:10px">
+<sc-for list="{{g.cards}}" as="c" hint-placeholder-count="2">
+<div style="position:relative; border-radius:12px; overflow:hidden; background:{{c.behind}}">
+<div aria-hidden="true" style="position:absolute; inset:0; display:flex; align-items:center; justify-content:space-between; padding:0 18px; font-size:15px; font-weight:700">
+<sc-if value="{{c.showRight}}" hint-placeholder-val="{{ false }}"><span style="color:#fff">{{c.fwd}}</span></sc-if>
+<span></span>
+<sc-if value="{{c.showLeft}}" hint-placeholder-val="{{ false }}"><span style="color:#111">{{c.bwd}}</span></sc-if>
+</div>
+<div onPointerDown="{{c.down}}" onPointerMove="{{c.move}}" onPointerUp="{{c.up}}" onPointerCancel="{{c.up}}" style="position:relative; background:#fff; {{c.border}}; border-radius:12px; padding:8px 6px 8px 14px; display:flex; align-items:center; gap:10px; min-height:60px; {{c.fade}}; box-sizing:border-box; touch-action:pan-y; user-select:none; transform:translateX({{c.dx}}px)">
+<sc-if value="{{c.isTodo}}" hint-placeholder-val="{{ true }}"><svg width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="To do" style="flex-shrink:0"><circle cx="12" cy="12" r="9" fill="none" stroke="#111" stroke-width="2"></circle></svg></sc-if>
+<sc-if value="{{c.isProg}}" hint-placeholder-val="{{ false }}"><svg width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="In progress" style="flex-shrink:0"><circle cx="12" cy="12" r="9" fill="none" stroke="#111" stroke-width="2"></circle><path d="M12 3 A9 9 0 0 1 12 21 Z" fill="#111"></path></svg></sc-if>
+<sc-if value="{{c.isWait}}" hint-placeholder-val="{{ false }}"><svg width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Blocked" style="flex-shrink:0"><circle cx="12" cy="12" r="9" fill="none" stroke="#111" stroke-width="2" stroke-dasharray="3 3"></circle><rect x="9" y="8" width="2" height="8" fill="#111"></rect><rect x="13" y="8" width="2" height="8" fill="#111"></rect></svg></sc-if>
+<sc-if value="{{c.isDone}}" hint-placeholder-val="{{ false }}"><svg width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Done" style="flex-shrink:0"><circle cx="12" cy="12" r="10" fill="#111"></circle><path d="M7.5 12.5l3 3 6-6.5" stroke="#fff" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if>
+<div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:2px"><button onClick="{{c.select}}" style="all:unset; font-size:16px; font-weight:600; color:#111; line-height:1.3; cursor:pointer">{{c.title}}</button><sc-if value="{{c.hasNote}}" hint-placeholder-val="{{ false }}"><span style="font-size:12px; color:#444; white-space:nowrap; overflow:hidden; text-overflow:ellipsis">{{c.noteText}}</span></sc-if></div>
+<sc-if value="{{c.late}}" hint-placeholder-val="{{ false }}"><span style="flex-shrink:0; background:#111; color:#fff; font-size:12px; font-weight:600; padding:3px 8px; border-radius:999px; white-space:nowrap">{{c.badgeText}}</span></sc-if>
+<sc-if value="{{c.isDone}}" hint-placeholder-val="{{ false }}"><span style="flex-shrink:0; color:#333; font-size:12px; white-space:nowrap">{{c.doneAt}}</span></sc-if>
+<sc-if value="{{c.soon}}" hint-placeholder-val="{{ false }}"><span style="flex-shrink:0; color:#333; font-size:12px; white-space:nowrap">{{c.badgeText}}</span></sc-if>
+<sc-if value="{{c.assigned}}" hint-placeholder-val="{{ true }}"><button onClick="{{c.unclaim}}" aria-label="{{c.avLabel}}" style="all:unset; cursor:pointer; flex-shrink:0; width:44px; height:44px; display:flex; align-items:center; justify-content:center"><span style="width:32px; height:32px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; {{c.avStyle}}">{{c.initial}}</span></button></sc-if>
+<sc-if value="{{c.unassigned}}" hint-placeholder-val="{{ false }}"><button onClick="{{c.claim}}" aria-label="Unassigned. Tap to pick someone" style="all:unset; cursor:pointer; flex-shrink:0; width:44px; height:44px; display:flex; align-items:center; justify-content:center"><span style="width:30px; height:30px; border-radius:50%; border:1.5px dashed #555; background:#fff"></span></button></sc-if>
+</div>
+</div>
+</sc-for>
+</div>
+<sc-if value="{{g.hasMore}}" hint-placeholder-val="{{ false }}"><button onClick="{{g.expand}}" style="height:44px; border:1px dashed #888; border-radius:12px; background:transparent; color:#333; font-size:14px; font:inherit; cursor:pointer; box-sizing:border-box">+{{g.more}} more</button></sc-if>
+</sc-for>
+</div><nav aria-label="Main" style="display:flex; border-top:1px solid #bbb; background:#fff; padding-bottom:24px; flex-shrink:0"><a href="#" aria-label="Dashboard" aria-current="page" style="flex:1; height:56px; display:flex; flex-direction:column; gap:3px; align-items:center; justify-content:center; font-size:10px; color:#111; text-decoration:none; font-weight:700"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#111" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg><span>Dashboard</span></a><a href="#" aria-label="All chores"  style="flex:1; height:56px; display:flex; flex-direction:column; gap:3px; align-items:center; justify-content:center; font-size:10px; color:#111; text-decoration:none; font-weight:400"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#111" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"></path><circle cx="4" cy="6" r="1"></circle><circle cx="4" cy="12" r="1"></circle><circle cx="4" cy="18" r="1"></circle></svg><span>All chores</span></a><a href="#" aria-label="New chore"  style="flex:1; height:56px; display:flex; flex-direction:column; gap:3px; align-items:center; justify-content:center; font-size:10px; color:#111; text-decoration:none; font-weight:400"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#111" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v8M8 12h8"></path></svg><span>New chore</span></a><a href="#" aria-label="Admin"  style="flex:1; height:56px; display:flex; flex-direction:column; gap:3px; align-items:center; justify-content:center; font-size:10px; color:#111; text-decoration:none; font-weight:400"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#111" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"></path><circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle></svg><span>Admin</span></a></nav></div><sc-if value="{{deferOpen}}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute; inset:0; background:rgba(0,0,0,0.4); display:flex; align-items:flex-end; justify-content:center; z-index:5">
+<div role="dialog" aria-label="Postpone chore" style="background:#fff; width:100%; max-width:460px; border-radius:16px 16px 0 0; padding:16px 16px 40px; display:flex; flex-direction:column; gap:8px; box-sizing:border-box">
+<div style="font-size:13px; color:#444">Postpone or skip</div>
+<div style="font-size:18px; font-weight:700; color:#111">{{deferTitle}}</div>
+<div style="display:grid; grid-template-columns:repeat(1, minmax(0, 1fr)); gap:8px">
+<sc-for list="{{deferOpts}}" as="o" hint-placeholder-count="5"><button onClick="{{o.pick}}" style="height:48px; text-align:left; padding:0 14px; border:1px solid #888; border-radius:10px; background:#fff; color:#111; font-size:15px; font:inherit; cursor:pointer; box-sizing:border-box">{{o.label}}</button></sc-for>
+</div>
+<label style="display:flex; align-items:center; gap:10px; min-height:44px; font-size:14px; color:#111"><input type="checkbox" checked="{{shiftOn}}" onChange="{{toggleShift}}" style="width:22px; height:22px; margin:0"> Shift the rest of the schedule too</label>
+<button onClick="{{closeDefer}}" style="height:44px; border:none; background:none; color:#111; font-size:15px; text-decoration:underline; font:inherit; cursor:pointer; box-sizing:border-box">Cancel</button>
+</div></div></sc-if><sc-if value="{{blockOpen}}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute; inset:0; background:rgba(0,0,0,0.4); display:flex; align-items:flex-end; justify-content:center; z-index:6">
+<div role="dialog" aria-label="Blocked" style="background:#fff; width:100%; max-width:460px; border-radius:16px 16px 0 0; padding:16px 16px 40px; display:flex; flex-direction:column; gap:10px; box-sizing:border-box">
+<div style="font-size:13px; color:#444">Blocked</div>
+<div style="font-size:18px; font-weight:700; color:#111">{{blockTitle}}</div>
+<label style="display:flex; flex-direction:column; gap:6px; font-size:14px; color:#111">What does it need?<textarea value="{{blockNote}}" onChange="{{setNote}}" rows="2" placeholder="e.g. filter is on order" style="font:inherit; font-size:15px; padding:10px; border:1px solid #888; border-radius:10px; resize:none"></textarea></label>
+<div style="font-size:14px; color:#111">Or waiting on a chore</div>
+<div style="display:flex; flex-direction:column; gap:6px">
+<sc-for list="{{refOpts}}" as="r" hint-placeholder-count="3"><button onClick="{{r.pick}}" style="height:44px; display:flex; align-items:center; gap:10px; padding:0 12px; border:1px solid #bbb; border-radius:10px; background:#fff; color:#111; font-size:14px; text-align:left; font:inherit; cursor:pointer; box-sizing:border-box"><sc-if value="{{r.on}}" hint-placeholder-val="{{ false }}"><span aria-label="Selected" style="width:16px; height:16px; border-radius:50%; border:5px solid #111; box-sizing:border-box"></span></sc-if><sc-if value="{{r.off}}" hint-placeholder-val="{{ true }}"><span style="width:16px; height:16px; border-radius:50%; border:1.5px solid #555; box-sizing:border-box"></span></sc-if>{{r.title}}</button></sc-for>
+</div>
+<div style="display:flex; gap:8px; margin-top:4px">
+<button onClick="{{saveBlock}}" style="flex:1; height:48px; border:none; border-radius:10px; background:#111; color:#fff; font-size:15px; font-weight:600; font:inherit; cursor:pointer; box-sizing:border-box">Mark blocked</button>
+<sc-if value="{{isBlocked}}" hint-placeholder-val="{{ false }}"><button onClick="{{unblock}}" style="flex:1; height:48px; border:1px solid #111; border-radius:10px; background:#fff; color:#111; font-size:15px; font:inherit; cursor:pointer; box-sizing:border-box">Unblock</button></sc-if>
+</div>
+<button onClick="{{closeBlock}}" style="height:44px; border:none; background:none; color:#111; font-size:15px; text-decoration:underline; font:inherit; cursor:pointer; box-sizing:border-box">Cancel</button>
+</div></div></sc-if><sc-if value="{{pickOpen}}" hint-placeholder-val="{{ false }}">
+<div style="position:absolute; inset:0; background:rgba(0,0,0,0.4); display:flex; align-items:flex-end; justify-content:center; z-index:6">
+<div role="dialog" aria-label="Who's doing it" style="background:#fff; width:100%; max-width:460px; border-radius:16px 16px 0 0; padding:16px 16px 40px; display:flex; flex-direction:column; gap:8px; box-sizing:border-box">
+<div style="font-size:13px; color:#444">Who's doing it?</div>
+<div style="font-size:18px; font-weight:700; color:#111">{{pickTitle}}</div>
+<sc-for list="{{pickOpts}}" as="o" hint-placeholder-count="3"><button onClick="{{o.pick}}" style="height:52px; display:flex; align-items:center; gap:12px; padding:0 14px; border:1px solid #bbb; border-radius:10px; background:#fff; color:#111; font-size:16px; text-align:left; font:inherit; cursor:pointer; box-sizing:border-box"><span style="width:32px; height:32px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; {{o.avStyle}}">{{o.initial}}</span><span style="flex:1">{{o.label}}</span><sc-if value="{{o.on}}" hint-placeholder-val="{{ false }}"><svg width="20" height="20" viewBox="0 0 20 20" role="img" aria-label="Current"><path d="M4 10.5l4 4 8-9" stroke="#111" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if></button></sc-for>
+<sc-if value="{{pickCanUnassign}}" hint-placeholder-val="{{ true }}"><button onClick="{{pickNone}}" style="height:52px; display:flex; align-items:center; gap:12px; padding:0 14px; border:1px solid #bbb; border-radius:10px; background:#fff; color:#111; font-size:16px; text-align:left; font:inherit; cursor:pointer; box-sizing:border-box"><span style="width:30px; height:30px; border-radius:50%; border:1.5px dashed #555; box-sizing:border-box"></span><span style="flex:1">Unassigned</span><sc-if value="{{pickIsNone}}" hint-placeholder-val="{{ false }}"><svg width="20" height="20" viewBox="0 0 20 20" role="img" aria-label="Current"><path d="M4 10.5l4 4 8-9" stroke="#111" stroke-width="2.2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg></sc-if></button></sc-if>
+<div style="font-size:13px; color:#444">{{pickNote}}</div>
+<button onClick="{{closePick}}" style="height:44px; border:none; background:none; color:#111; font-size:15px; text-decoration:underline; font:inherit; cursor:pointer; box-sizing:border-box">Cancel</button>
+</div></div></sc-if><sc-if value="{{hasToast}}" hint-placeholder-val="{{ false }}"><div role="status" style="position:absolute; left:16px; right:16px; bottom:96px; max-width:420px; background:#111; color:#fff; border-radius:12px; padding:6px 6px 6px 14px; display:flex; align-items:center; gap:8px; z-index:4"><span style="flex:1; font-size:14px">{{toastText}}</span><button onClick="{{undo}}" style="height:44px; padding:0 14px; border:1px solid #fff; border-radius:8px; background:transparent; color:#fff; font-weight:600; font:inherit; cursor:pointer; box-sizing:border-box">Undo</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 393, "height": 852}}'>
+class Component extends DCLogic {
+  seed() { return [
+    {id:1,title:'Water the plants',due:-2,who:null,status:'To do'},
+    {id:2,title:'Take out trash and recycling',due:0,who:'Dan',status:'To do'},
+    {id:3,title:'Clean the litter box',due:0,who:'Teela',status:'In progress',rot:true},
+    {id:7,title:'Feed the cat',due:0,who:'Teela',status:'Done',doneAt:'8:05 AM'},
+    {id:8,title:'Empty the dishwasher',due:0,who:'Dan',status:'Done',doneAt:'9:40 AM'},
+    {id:4,title:'Replace HVAC filter',due:1,who:null,status:'Blocked',note:'Filter is on order'},
+    {id:5,title:'Vacuum the living room',due:2,who:'Dan',status:'To do'},
+    {id:6,title:'Wash the bedding',due:4,who:'Teela',status:'To do',rot:true},
+    {id:9,title:'Change the water filter',due:5,who:'Dan',status:'To do'},
+    {id:10,title:'Clean the gutters',due:6,who:null,status:'To do'}
+  ]; }
+  st() {
+    const base = {chores:this.seed(),view:'house',deferring:null,toast:null,shift:false,selected:2,drag:null,blocking:null,blockNote:'',blockRef:null};
+    return Object.assign(base, {"blocking": 5}, this.state || {});
+  }
+  renderVals() {
+    const s = this.st(); const me = 'Dan';
+    const set = (p) => this.setState(Object.assign({}, s, p));
+    const now = () => new Date().toLocaleTimeString([], {hour:'numeric', minute:'2-digit'});
+    const patch = (c, p, extra) => set(Object.assign({drag:null, chores: s.chores.map(x => x.id===c.id ? Object.assign({}, x, p) : x)}, extra || {}));
+    let list = s.chores.slice().sort((a,b) => a.due-b.due);
+    if (s.view==='mine') list = list.filter(c => c.who===me || !c.who);
+    const fwdLabel = (c) => c.status==='Done' ? '' : (!c.who ? 'Take it' : (c.status==='In progress' ? 'Done' : 'Start'));
+    const backLabel = (c) => c.status==='Done' ? 'Not done' : (c.status==='In progress' ? 'Back to to-do' : 'Postpone');
+    const forward = (c) => {
+      if (c.status==='Done') return set({drag:null});
+      if (!c.who) return patch(c, {who: me, status: 'In progress'});
+      if (c.status==='In progress') return patch(c, {status: 'Done', doneAt: now()});
+      patch(c, {status: 'In progress', note: null, ref: null});
+    };
+    const back = (c) => {
+      if (c.status==='Done') return patch(c, {status: 'In progress', doneAt: null});
+      if (c.status==='In progress') return patch(c, {status: 'To do'});
+      set({drag:null, deferring: c.id});
+    };
+    const badge = (d) => d<0 ? (-d)+'d late' : (d===0 ? '' : (d===1 ? 'Tomorrow' : 'In '+d+' days'));
+    const card = (c) => {
+      const dx = s.drag && s.drag.id===c.id ? s.drag.dx : 0;
+      const isDone = c.status==='Done';
+      const maxR = isDone ? 0 : 160;
+      return Object.assign({}, c, {
+        isTodo: c.status==='To do', isProg: c.status==='In progress', isWait: c.status==='Blocked', isDone: isDone, notDone: !isDone, hasNote: c.status==='Blocked' && !!(c.note || c.ref), noteText: c.ref ? 'Needs: '+(s.chores.find(x => x.id===c.ref)||{}).title : (c.note ? 'Needs: '+c.note : ''),
+        unassigned: !c.who, assigned: !!c.who, initial: c.who ? c.who[0] : '',
+        avStyle: c.who===me ? 'background:#111; color:#fff' : 'background:#cfcfcf; color:#111',
+        avLabel: 'Assigned to '+c.who+'. Tap to change',
+        badgeText: badge(c.due), late: c.due<0 && !isDone, soon: c.due>0 && !isDone,
+        fwd: fwdLabel(c), bwd: backLabel(c), dx: dx, showRight: dx>0, showLeft: dx<0,
+        behind: dx>0 ? '#111' : (dx<0 ? '#bdbdbd' : 'transparent'),
+        fade: isDone ? 'opacity:0.45' : '',
+        border: c.id===s.selected && false ? 'border:2px solid #111' : 'border:1px solid #9a9a9a',
+        down: (e) => { try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {} clearTimeout(this._lp); this._lp = setTimeout(() => { this.setState(Object.assign({}, this.st(), {drag:null, blocking:c.id, blockNote: c.note || '', blockRef: c.ref || null})); }, 550); set({drag:{id:c.id, x0:e.clientX, dx:0}}); },
+        move: (e) => { if (s.drag && s.drag.id===c.id && s.drag.x0!==undefined && Math.abs(e.clientX - s.drag.x0) > 6) clearTimeout(this._lp); if (s.drag && s.drag.id===c.id && s.drag.x0!==undefined) set({drag:{id:c.id, x0:s.drag.x0, dx:Math.max(-160, Math.min(maxR, e.clientX - s.drag.x0))}}); },
+        up: () => { clearTimeout(this._lp); if (s.blocking) return; if (dx>80) forward(c); else if (dx<-80) back(c); else set({drag:null}); },
+        claim: () => set({picking: c.id}),
+        unclaim: () => { if (!isDone) set({picking: c.id}); },
+        advance: () => forward(c), retreat: () => back(c),
+        select: () => { if (Math.abs(dx) < 6) set({selected: c.id}); }
+      });
+    };
+    const groups = [['Overdue', c => c.due<0 && c.status!=='Done'], ['Today', c => c.due===0 && c.status!=='Done'], ['Coming up', c => c.due>0 && c.status!=='Done'], ['Done today', c => c.status==='Done']]
+      .map(([label, f]) => { const all = list.filter(f).map(card); const cap = label==='Coming up' && !s.showAll && all.length>3; const cs = cap ? all.slice(0,3) : all; return {label: label, count: all.length, cards: cs, has: all.length>0, hasMore: cap, more: all.length-3, expand: () => set({showAll:true})}; })
+      .filter(g => g.has);
+    const dc = s.chores.find(c => c.id===s.deferring);
+    const pc = s.chores.find(c => c.id===s.picking);
+    const opt = (label, days, skip, noop) => ({label: label, pick: () => {
+      if (noop) return;
+      const chores = s.chores.map(c => c.id===s.deferring ? Object.assign({}, c, {due: skip ? c.due+7 : Math.max(c.due,0)+days}) : c);
+      set({chores: chores, deferring: null, toast: {text: (skip ? 'Skipped: ' : 'Postponed: ')+dc.title, prev: s.chores}});
+    }});
+    const sel = s.chores.find(c => c.id===s.selected);
+    const bc = s.chores.find(c => c.id===s.blocking);
+    const on = 'background:#111; color:#fff', off = 'background:#fff; color:#111';
+    return {
+      groups: groups,
+      houseStyle: s.view==='house' ? on : off, mineStyle: s.view==='mine' ? on : off,
+      setHouse: () => set({view:'house'}), setMine: () => set({view:'mine'}),
+      pickOpen: !!pc, pickTitle: pc ? pc.title : '',
+      pickOpts: !pc ? [] : [['Dan','Me'],['Teela','Teela'],['Sam','Sam']].map(([w,l]) => ({label:l, initial:w[0], on: pc.who===w, off: pc.who!==w, avStyle: w===me ? 'background:#111; color:#fff' : 'background:#cfcfcf; color:#111', pick: () => set({picking:null, chores: s.chores.map(x => x.id===pc.id ? Object.assign({}, x, {who:w}) : x)})})),
+      pickCanUnassign: !!pc && pc.status!=='In progress', pickNone: () => set({picking:null, chores: s.chores.map(x => x.id===pc.id ? Object.assign({}, x, {who:null}) : x)}),
+      pickIsNone: !!pc && !pc.who, pickNote: pc && pc.status==='In progress' ? 'It stays in progress with the new person.' : '',
+      closePick: () => set({picking:null}),
+      deferOpen: !!dc, deferTitle: dc ? dc.title : '',
+      deferOpts: dc ? [opt('Tomorrow',1), opt('In 3 days',3), opt('Next week',7), opt('Pick a date…',0,false,true), opt('Skip this one',0,true)] : [],
+      shiftOn: !!s.shift, toggleShift: () => set({shift: !s.shift}), closeDefer: () => set({deferring:null}),
+      hasToast: !!s.toast, toastText: s.toast ? s.toast.text : '',
+      undo: () => set({chores: s.toast.prev, toast: null}),
+      blockOpen: !!bc, blockTitle: bc ? bc.title : '', isBlocked: !!bc && bc.status==='Blocked', notBlocked: !!bc && bc.status!=='Blocked',
+      blockNote: s.blockNote, setNote: (e) => set({blockNote: e.target.value}),
+      refOpts: bc ? s.chores.filter(x => x.id!==bc.id && x.status!=='Done').slice(0, 4).map(x => ({title: x.title, on: s.blockRef===x.id, off: s.blockRef!==x.id, pick: () => set({blockRef: s.blockRef===x.id ? null : x.id})})) : [],
+      saveBlock: () => set({blocking:null, chores: s.chores.map(x => x.id===s.blocking ? Object.assign({}, x, {status:'Blocked', note: s.blockNote, ref: s.blockRef}) : x)}),
+      unblock: () => set({blocking:null, chores: s.chores.map(x => x.id===s.blocking ? Object.assign({}, x, {status: x.who ? 'In progress' : 'To do', note:null, ref:null}) : x)}),
+      closeBlock: () => set({blocking:null}),
+      hasDetail: !!sel, noDetail: !sel, detail: sel ? card(sel) : {}
+    };
+  }
+}
+</script>
+</body>
+</html>

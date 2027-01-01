@@ -1,0 +1,121 @@
+# Style
+
+The rules every screen is compared with. The wireframe boards in
+`docs/wireframes/boards/` are the starting guidance, not a finished look. Where
+they do not settle a matter of taste, pick something sensible and record it as a
+token. Dan changes tokens at the phase 6 gate.
+
+## Tokens
+
+- Every colour, type size, spacing step, radius and touch size is a named token,
+  defined in one place: CSS custom properties in `web/src/tokens.css` (E6.1
+  creates it).
+- A hard-coded colour or size in a screen or component is a review finding. That
+  includes borders, icon sizes and fixed widths. `0`, percentages, `fr`, `auto`
+  and flex factors are not sizes.
+- The values below are where the tokens start, and shades and sizes that the
+  boards draw nearly alike are merged. Once `tokens.css` exists it holds the
+  current values, and new tokens go there.
+
+## Colour
+
+| Token            | Value             | Use                                                          |
+| ---------------- | ----------------- | ------------------------------------------------------------ |
+| `--ink`          | `#111`            | Text, icons, filled buttons, strong borders, your own avatar |
+| `--ink-muted`    | `#444`            | Secondary text, section labels, the unassigned ring          |
+| `--ink-faint`    | `#777`            | Placeholder text                                             |
+| `--paper`        | `#fff`            | Cards, sheets, nav, forms, detail pages, text on `--ink`     |
+| `--page`         | `#ececec`         | Background behind a list of cards                            |
+| `--panel`        | `#f2f2f2`         | Inset panel inside a form or sheet                           |
+| `--rail`         | `#d4d4d4`         | Side nav on the folded Duo                                   |
+| `--line`         | `#bbb`            | Card and row borders, dividers                               |
+| `--line-control` | `#888`            | Borders of buttons, inputs and dashed "+N more"              |
+| `--fill-person`  | `#d6d6d6`         | Another person's avatar                                      |
+| `--fill-swipe`   | `#bdbdbd`         | Behind a card swiped left                                    |
+| `--scrim`        | `rgba(0,0,0,0.4)` | Behind a sheet                                               |
+| `--opacity-done` | `0.45`            | A done card                                                  |
+
+## Type
+
+Font: Inter, then `system-ui, sans-serif`. Weights: 400, 600 (card titles,
+primary buttons) and 700 (headings, current nav item).
+
+| Token            | Size | Use                                             |
+| ---------------- | ---- | ----------------------------------------------- |
+| `--text-nav`     | 10px | Nav labels                                      |
+| `--text-caption` | 11px | Labels inside a card, such as "Due"             |
+| `--text-small`   | 12px | Section labels, card notes, due pill            |
+| `--text-hint`    | 13px | Sheet eyebrow, hints, avatar initial            |
+| `--text-control` | 14px | Segmented control, toast, history rows          |
+| `--text-body`    | 15px | Body text, buttons, sheet options               |
+| `--text-title`   | 16px | Card titles, top bar title                      |
+| `--text-sheet`   | 18px | Sheet title                                     |
+| `--text-glyph`   | 20px | Stepper signs and small stepper numbers         |
+| `--text-page`    | 22px | Screen title                                    |
+| `--text-detail`  | 26px | Task or chore title on its own page, name field |
+| `--text-number`  | 44px | The large stepper number                        |
+
+Line height: `--leading-heading` 1.2, `--leading-title` 1.3, `--leading-body`
+1.5. Section labels and captions are uppercase by CSS, with `--tracking-label`
+0.06em.
+
+## Spacing
+
+`--space-1` to `--space-11`: 2, 4, 6, 8, 10, 12, 14, 16, 20, 24, 28px.
+
+Screen sides 16px; between cards 10px; between sheet options 8px.
+
+## Radius, borders, shadow
+
+| Token              | Value | Use                                  |
+| ------------------ | ----- | ------------------------------------ |
+| `--radius-small`   | 8px   | Day cells, button inside a toast     |
+| `--radius-control` | 10px  | Buttons, inputs, sheet options       |
+| `--radius-card`    | 12px  | Cards, panels, toast, main action    |
+| `--radius-sheet`   | 16px  | Top corners of a sheet, person tiles |
+| `--radius-pill`    | 999px | Pills, chips, Save                   |
+
+Circles are 50%. `--border` 1px, `--border-ring` 1.5px (avatar and choice
+rings), `--border-strong` 2px (selected, and the name field's underline). No
+shadows, except a `--border` ring in `--ink` around a selected choice.
+
+## Touch and fixed sizes
+
+| Token               | Value | Use                                            |
+| ------------------- | ----- | ---------------------------------------------- |
+| `--tap-min`         | 44px  | Smallest target: icon buttons, links, segments |
+| `--size-button`     | 48px  | Full-width buttons, sheet options              |
+| `--size-row`        | 52px  | Person rows, the task view's main action       |
+| `--size-nav`        | 56px  | Nav items, large stepper buttons               |
+| `--size-card`       | 60px  | Smallest card                                  |
+| `--size-choice`     | 76px  | "Just once" and "Repeats"                      |
+| `--size-tile`       | 96px  | Person tile                                    |
+| `--size-avatar`     | 32px  | Avatar, inside a `--tap-min` target            |
+| `--size-icon`       | 24px  | Nav and task state icons                       |
+| `--size-icon-small` | 20px  | Icons inside a button or row                   |
+| `--size-day`        | 36px  | Height of a day-of-month cell                  |
+| `--width-sheet`     | 460px | Widest a sheet gets                            |
+
+Anything tappable is at least `--tap-min` each way, even when it is drawn
+smaller. The one exception is the day-of-month grid.
+
+## Wording
+
+- Plain, short, and about the household: "What does it need?", "Nobody picked:
+  anyone can take it."
+- Sentence case for titles, buttons and labels.
+- A **chore** comes back; a **task** is one thing to do, from a chore or one-off.
+- Buttons say what happens: "Mark blocked", "Unblock and start", "Do one now",
+  "Skip this one". A sheet closes with "Cancel".
+- The nav is "Dashboard", "All chores", "New", "Admin". Boards that say "New
+  chore" in the nav are out of date.
+- Due labels: "2d late", "Tomorrow", "In 5 days", nothing for today.
+- Dates: "Sun, Jan 3"; "Jan 3" in history and "last done" lines.
+- A card says "Needs: …" when blocked. With no one on it, a task is
+  "Unassigned"; in "Who's doing it?" your own row is "Me".
+
+## Reading the boards
+
+The phone outline, the 54px gap at the top, the 24px under the nav and the
+dashed line across the Duo are the drawing, not the app. Use the device's safe
+areas instead. Names and chores are sample data.

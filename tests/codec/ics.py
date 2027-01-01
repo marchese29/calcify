@@ -13,6 +13,8 @@ from calcify.model.tasks import Alarm, Task
 HOUSEHOLD = ZoneInfo('America/Chicago')
 SAMPLES = Path(__file__).parent / 'samples'
 NOW = datetime(2026, 12, 29, 6, 30, tzinfo=timezone(timedelta(hours=-6)))
+STAMP = '20261229T123000Z'
+"""``NOW`` as a line writes it."""
 
 
 def alarm_before(duration: str) -> Alarm:

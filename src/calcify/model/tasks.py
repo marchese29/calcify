@@ -134,6 +134,15 @@ class Task:
     def is_open(self) -> bool:
         return self.status == TaskStatus.NEEDS_ACTION
 
+    @property
+    def finished_at(self) -> datetime | None:
+        """``completed`` for a completed task that has it, else ``modified``. ``None`` for an open one."""
+        if self.is_open:
+            return None
+        if self.status == TaskStatus.COMPLETED and self.completed is not None:
+            return self.completed
+        return self.modified
+
 
 @dataclass(frozen=True, slots=True)
 class TaskList:

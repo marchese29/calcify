@@ -1,3 +1,4 @@
+from datetime import UTC, datetime
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -20,6 +21,38 @@ def test_task_is_open_only_while_it_needs_action(status: TaskStatus, is_open: bo
     task = Task(list_id='home', uid='abc-123', etag='"etag-1"', summary='Take out the bins', status=status)
 
     assert task.is_open is is_open
+
+
+DONE_AT, MODIFIED = datetime(2027, 1, 3, tzinfo=UTC), datetime(2027, 1, 4, tzinfo=UTC)
+
+
+@pytest.mark.parametrize(
+    ('status', 'completed', 'modified', 'finished_at'),
+    [
+        (TaskStatus.NEEDS_ACTION, None, MODIFIED, None),
+        (TaskStatus.NEEDS_ACTION, DONE_AT, MODIFIED, None),
+        (TaskStatus.COMPLETED, DONE_AT, MODIFIED, DONE_AT),
+        (TaskStatus.COMPLETED, None, MODIFIED, MODIFIED),
+        (TaskStatus.CANCELLED, None, MODIFIED, MODIFIED),
+        (TaskStatus.CANCELLED, DONE_AT, MODIFIED, MODIFIED),
+        (TaskStatus.COMPLETED, None, None, None),
+        (TaskStatus.CANCELLED, DONE_AT, None, None),
+    ],
+)
+def test_when_a_task_finished(
+    status: TaskStatus, completed: datetime | None, modified: datetime | None, finished_at: datetime | None
+):
+    task = Task(
+        list_id='home',
+        uid='abc-123',
+        etag='"etag-1"',
+        summary='Take out the bins',
+        status=status,
+        completed=completed,
+        modified=modified,
+    )
+
+    assert task.finished_at == finished_at
 
 
 @pytest.mark.parametrize(

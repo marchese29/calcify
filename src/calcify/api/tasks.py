@@ -10,7 +10,7 @@ from fastapi import APIRouter, Header, status
 
 from calcify.api import schemas
 from calcify.api.context import AttachedContext, holds_list
-from calcify.api.history import earlier_instances
+from calcify.api.history import earlier_instances, finished_since
 from calcify.api.refusals import answering_refusals
 from calcify.api.schemas import (
     ETag,
@@ -24,7 +24,7 @@ from calcify.api.schemas import (
     WriteResult,
 )
 from calcify.api.skip import skip, unskip
-from calcify.api.wire import wire_skip_result, wire_task, wire_write_result
+from calcify.api.wire import wire_finished_task, wire_skip_result, wire_task, wire_write_result
 from calcify.model.assignment import UnknownMember, assign
 from calcify.model.ports import NotFound, UnwritableTask, WrongStatus
 from calcify.model.schedules import postponed
@@ -177,9 +177,11 @@ async def unskip_task(list_id: ListId, uid: TaskUid, if_match: IfMatch, context:
 
 
 @finished_router.get('/finished')
-async def finished_tasks(since: schemas.Time, template: TemplateId | None = None) -> list[schemas.FinishedTask]:
+async def finished_tasks(
+    since: schemas.Time, context: AttachedContext, template: TemplateId | None = None
+) -> list[schemas.FinishedTask]:
     """The tasks completed or skipped at ``since`` or later, newest first, or only those of ``template``."""
-    raise NotImplementedError
+    return [wire_finished_task(task) for task in finished_since(context.reader.tasks(), since, template)]
 
 
 @router.get('/{uid}/history')

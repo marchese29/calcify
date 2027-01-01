@@ -33,6 +33,7 @@ from phase_tests.calcify_client import (
     parse_snapshot,
     read_events,
     sign_in_member,
+    skip_task,
     start_instance,
     status_of,
     task_lines,
@@ -143,22 +144,10 @@ async def _phase_4(
                 )
 
                 # 4. Skip.
-                answer = await call(a, 'POST', f'/api/lists/kitchen/tasks/{t2.uid}/skip', 200)
-                deadline = deadline_in(EVENT_WITHIN_SECONDS)
-                uid, tag = written(answer, 'kitchen')
-                assert uid == t2.uid and tag != t2.etag, answer.text
-                t3, _ = await next_upserted(
-                    streams,
-                    'step 4: T3',
-                    deadline,
-                    list_id='kitchen',
-                    template_id=bins.id,
-                    prev_uid=t2.uid,
-                    due='2035-01-23',
-                    assignee=a_id,
+                tag, t3 = await skip_task(
+                    a, streams, 'step 4', 'kitchen', t2.uid, template_id=bins.id, due='2035-01-23', assignee=a_id
                 )
-                event = await on_both_by(streams, 'step 4: task.removed for T2', deadline)
-                assert event == task_removed('kitchen', t2.uid, 'skipped'), event
+                assert tag != t2.etag, f'step 4: skip returned {tag}, the ETag T2 had before'
                 t2_url = task_url(dav, lists, 'kitchen', t2.uid)
                 properties = todo_properties(task_lines(dav, lists, 'kitchen', t2.uid))
                 assert status_of(properties) == 'CANCELLED', properties
@@ -177,8 +166,13 @@ async def _phase_4(
                 )
                 answer = await call(a, 'POST', f'/api/lists/home/tasks/{soap}/skip', 200)
                 deadline = deadline_in(EVENT_WITHIN_SECONDS)
-                uid, _ = written(answer, 'home')
-                assert uid == soap, answer.text
+                match parse_json(answer.text):
+                    case {'list_id': 'home', 'uid': str(uid), 'etag': str(), 'next': None, **others} if (
+                        uid == soap and not others
+                    ):
+                        pass
+                    case body:
+                        raise AssertionError(f'step 5: not the result of skipping a one-off task: {body}')
                 event = await on_both_by(streams, 'step 5: task.removed', deadline)
                 assert event == task_removed('home', soap, 'skipped'), event
 

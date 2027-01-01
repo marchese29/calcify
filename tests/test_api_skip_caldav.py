@@ -73,6 +73,7 @@ def test_a_skip_cancels_the_object_and_writes_the_next_instance(
             assert {'STATUS:CANCELLED', 'X-OTHER:kept', *ALARM} <= set(lines)
             ((_, made),) = objects_by_uid(dav, errands).items()
             assert {'X-CALCIFY-PREV:bin', 'X-CALCIFY-TEMPLATE:bins'} <= set(object_lines(dav, made))
+            assert response.json()['next']['etag'] == etag(dav, made)
 
     asyncio.run(run())
 

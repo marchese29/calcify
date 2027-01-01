@@ -22,7 +22,6 @@ from phase_tests.calcify_client import (
     EVENT_WITHIN_SECONDS,
     JSON_ARRAY,
     Event,
-    EventTask,
     Lists,
     Streams,
     assert_upserted,
@@ -45,6 +44,7 @@ from phase_tests.calcify_client import (
     request,
     save_template,
     sign_in_member,
+    skip_task,
     start_instance,
     status_of,
     task_lines,
@@ -131,28 +131,6 @@ async def _one_off(client: httpx2.AsyncClient, streams: Streams, wait: str, **bo
     uid, tag = written(answer, 'home')
     _ = await next_upserted(streams, f'{wait}: the one-off task', deadline, uid=uid, etag=tag, template_id=None)
     return uid, tag
-
-
-async def _skip(
-    client: httpx2.AsyncClient, streams: Streams, wait: str, uid: str, **following: object
-) -> tuple[str, EventTask]:
-    """Skip a task in `home`, and give its new ETag and the instance that follows it, with the `following` fields."""
-    answer = await call(client, 'POST', f'/api/lists/home/tasks/{uid}/skip', 200)
-    deadline = deadline_in(EVENT_WITHIN_SECONDS)
-    match parse_json(answer.text):
-        case {'list_id': 'home', 'uid': str(skipped), 'etag': str(tag), 'next': next_task, **others} if (
-            skipped == uid and not others
-        ):
-            pass
-        case body:
-            raise AssertionError(f'{wait}: not the result of skipping {uid}: {body}')
-    task, event = await next_upserted(
-        streams, f'{wait}: the next instance', deadline, list_id='home', prev_uid=uid, **following
-    )
-    assert next_task == event.data, f'{wait}: next is {next_task}, and the event has {event}'
-    removed = await on_both_by(streams, f'{wait}: task.removed', deadline)
-    assert removed == task_removed('home', uid, 'skipped'), removed
-    return tag, task
 
 
 def _is_html(answer: httpx2.Response) -> bool:
@@ -306,7 +284,7 @@ async def _task_states(setup: _Setup):
             )
             t1, event = await start_instance(a, streams, 'step 5', bins.id)
             assert_upserted(event, due='2035-01-02')
-            skipped_tag, t2 = await _skip(a, streams, 'step 5', t1, template_id=bins.id, due='2035-01-09')
+            skipped_tag, t2 = await skip_task(a, streams, 'step 5', 'home', t1, template_id=bins.id, due='2035-01-09')
 
             # 6. Take the skip back.
             answer = await call(b, 'POST', f'/api/lists/home/tasks/{t1}/unskip', 200, if_match=skipped_tag)
@@ -405,7 +383,7 @@ async def _chore_turns_and_history(setup: _Setup):
 
             # 5. It did not use up B's turn.
             t3, _ = await make_instance(a, streams, 'step 5', bins.id, {}, one_time=False, assignee=b_id)
-            _, t4 = await _skip(a, streams, 'step 5', t3.uid, template_id=bins.id, assignee=a_id)
+            _, t4 = await skip_task(a, streams, 'step 5', 'home', t3.uid, template_id=bins.id, assignee=a_id)
 
             # 6. Finished tasks.
             since = f'since={_query_time(began)}'

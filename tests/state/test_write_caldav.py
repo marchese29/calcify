@@ -11,7 +11,7 @@ import pytest
 
 from calcify.model.changes import TaskAdded, TaskDeleted, TaskUpdated
 from calcify.model.ports import Conflict, NotFound, Subscription, WrongStatus
-from calcify.model.tasks import Task, TaskStatus
+from calcify.model.tasks import Task, TaskState, TaskStatus
 from calcify.state import State, load_state
 from calcify.store import open_store
 from tests.state.helpers import pending, task
@@ -76,6 +76,39 @@ def test_the_server_holds_what_the_subscriber_is_told(caldav_server: CalDavAccou
             assert objects_by_uid(client, chores) == {}
 
     asyncio.run(run())
+
+
+def test_a_blocked_reason_goes_beside_another_clients_comments(
+    caldav_server: CalDavAccount, client: httpx2.Client, chores: str
+):
+    url = f'{chores}a.ics'
+    theirs = ['COMMENT:First of theirs', 'COMMENT:Second of theirs']
+    put_task(client, url, 'a', *theirs)
+    reason = 'No bags, no tags; see C:\\bags'
+
+    def comments() -> list[str]:
+        return [line for line in object_lines(client, url) if line.startswith('COMMENT')]
+
+    def block(held: Task) -> Task:
+        return replace(held, state=TaskState.BLOCKED, blocked_reason=reason)
+
+    def unblock(held: Task) -> Task:
+        return replace(held, state=None, blocked_reason=None)
+
+    async def run():
+        async with _subscribed(caldav_server) as (state, _):
+            blocked = await state.change('chores', 'a', block, if_match=None)
+            assert blocked.blocked_reason == reason
+            async with _subscribed(caldav_server) as (_, fresh):
+                (loaded,) = fresh.open_tasks
+                assert (loaded.state, loaded.blocked_reason) == (TaskState.BLOCKED, reason)
+
+            _ = await state.change('chores', 'a', unblock, if_match=blocked.etag)
+
+    asyncio.run(run())
+
+    assert comments() == theirs
+    assert not [line for line in object_lines(client, url) if line.startswith('X-CALCIFY-STATE')]
 
 
 def test_a_write_that_fails_a_check_is_not_sent(caldav_server: CalDavAccount, client: httpx2.Client, chores: str):

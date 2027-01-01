@@ -5,6 +5,7 @@ own domain objects live in ``calcify.model`` and are converted at the API bounda
 """
 
 import re
+import unicodedata
 from datetime import date, datetime
 from datetime import time as clock_time
 from typing import Annotated, Any, Literal
@@ -68,6 +69,17 @@ type Priority = Annotated[int, Field(ge=0, le=9)]
 Summary = Annotated[str, Field(pattern=r'\S')]
 """A task's title as a request gives it, with something in it besides whitespace. It is stored as sent."""
 # Not a `type` statement, which would publish a reference in place of a string in the JSON schema.
+
+
+def _one_line(text: str) -> str:
+    # Cc is the control characters, Zl and Zp are U+2028 and U+2029.
+    if any(unicodedata.category(char) in ('Cc', 'Zl', 'Zp') for char in text):
+        raise ValueError('holds a line break or another control character')
+    return text
+
+
+type BlockedReason = Annotated[str, Field(pattern=r'\S'), AfterValidator(_one_line)]
+"""Why a task is blocked, as a request gives it: one line, not only whitespace. It is stored as sent."""
 
 
 class Schema(BaseModel):
@@ -166,6 +178,10 @@ class TaskPatch(Schema):
     categories: list[str] | None = None
     alarm: Alarm | None = None
     assignee: MemberId | None = None
+    state: TaskState | None = None
+    """``null`` is to do."""
+    blocked_reason: BlockedReason | None = None
+    """Refused unless the task is blocked once patched. Leaving blocked removes it, named or not."""
 
 
 class PostponeRequest(Schema):
@@ -188,6 +204,13 @@ class WriteResult(Schema):
     list_id: ListId
     uid: TaskUid
     etag: ETag
+
+
+class SkipResult(WriteResult):
+    """A ``WriteResult`` for the cancelled task, and the instance that follows it."""
+
+    next: Task | None
+    """``None`` if nothing follows it."""
 
 
 # --- Templates ---------------------------------------------------------------------------------------------------

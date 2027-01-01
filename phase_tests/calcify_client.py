@@ -412,3 +412,25 @@ async def next_upserted(streams: Streams, wait: str, deadline: float, **fields: 
     event = await on_both_by(streams, wait, deadline)
     assert_upserted(event, **fields)
     return parse_as(EventTask, event.data), event
+
+
+async def skip_task(
+    client: httpx2.AsyncClient, streams: Streams, wait: str, list_id: str, uid: str, **following: object
+) -> tuple[str, EventTask]:
+    """Skip a task, and give its new ETag and the instance that follows it in its list, with the `following` fields."""
+    answer = await call(client, 'POST', f'/api/lists/{list_id}/tasks/{uid}/skip', 200)
+    deadline = deadline_in(EVENT_WITHIN_SECONDS)
+    match parse_json(answer.text):
+        case {'list_id': str(found), 'uid': str(skipped), 'etag': str(tag), 'next': next_task, **others} if (
+            found == list_id and skipped == uid and not others
+        ):
+            pass
+        case body:
+            raise AssertionError(f'{wait}: not the result of skipping {uid}: {body}')
+    task, event = await next_upserted(
+        streams, f'{wait}: the next instance', deadline, list_id=list_id, prev_uid=uid, **following
+    )
+    assert next_task == event.data, f'{wait}: next is {next_task}, and the event has {event}'
+    removed = await on_both_by(streams, f'{wait}: task.removed', deadline)
+    assert removed == task_removed(list_id, uid, 'skipped'), removed
+    return tag, task

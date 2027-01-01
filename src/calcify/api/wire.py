@@ -62,6 +62,16 @@ def wire_write_result(task: Task) -> schemas.WriteResult:
     return schemas.WriteResult(list_id=task.list_id, uid=task.uid, etag=task.etag)
 
 
+def wire_skip_result(skipped: Task, following: Task | None) -> schemas.SkipResult:
+    """What a skip answers for the task it cancelled and the instance that follows it."""
+    return schemas.SkipResult(
+        list_id=skipped.list_id,
+        uid=skipped.uid,
+        etag=skipped.etag,
+        next=None if following is None else wire_task(following),
+    )
+
+
 def wire_template(template: Template) -> schemas.Template:
     return schemas.Template(
         id=template.id,

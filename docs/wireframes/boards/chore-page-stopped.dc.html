@@ -1,0 +1,160 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Chore page, not running</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;600;700&display=swap" rel="stylesheet">
+<style>
+body{margin:0}
+a{color:#111}a:hover{color:#444}
+</style>
+</helmet>
+<div style="width:393px; height:852px; box-sizing:border-box; border:3px solid #111; border-radius:48px; overflow:hidden; position:relative; background:#ececec; font-family:Inter, system-ui, sans-serif; color:#111; display:flex">
+<div style="flex:1; min-width:0; display:flex; flex-direction:column"><div style="height:54px; flex-shrink:0; background:{{topBg}}"></div><sc-if value="{{isList}}" hint-placeholder-val="{{ true }}"><div style="flex:1; min-height:0; display:flex; flex-direction:column">
+<div style="padding:4px 16px 6px; display:flex; align-items:center; gap:8px"><h1 style="margin:0; font-size:24px; flex:1">All chores</h1><span style="font-size:13px; color:#444">{{count}}</span></div>
+<div style="flex:1; overflow:auto; padding:0 16px 16px; display:flex; flex-direction:column; gap:8px">
+<sc-for list="{{groups}}" as="g" hint-placeholder-count="3">
+<h2 style="margin:10px 0 0; font-size:12px; letter-spacing:0.08em; text-transform:uppercase; color:#333">{{g.label}}</h2>
+<div style="display:grid; grid-template-columns:repeat(1, minmax(0, 1fr)); gap:8px"><sc-for list="{{g.rows}}" as="c" hint-placeholder-count="3"><div style="position:relative; flex-shrink:0; border-radius:12px; overflow:hidden; background:{{c.behind}}">
+<div aria-hidden="true" style="position:absolute; inset:0; display:flex; align-items:center; padding:0 18px; font-size:15px; font-weight:700; color:#fff"><sc-if value="{{c.showRight}}" hint-placeholder-val="{{ false }}"><span>{{c.fwd}}</span></sc-if></div>
+<div onPointerDown="{{c.down}}" onPointerMove="{{c.move}}" onPointerUp="{{c.up}}" onPointerCancel="{{c.up}}" style="position:relative; background:#fff; border:1px solid {{c.edge}}; border-radius:12px; padding:8px 12px 8px 14px; display:flex; align-items:center; gap:12px; min-height:60px; box-sizing:border-box; touch-action:pan-y; user-select:none; transform:translateX({{c.dx}}px)">
+<sc-if value="{{c.isRun}}" hint-placeholder-val="{{ true }}"><svg width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Running" style="flex-shrink:0" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"></path><path d="M4 3v5h5"></path><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"></path><path d="M20 21v-5h-5"></path></svg></sc-if>
+<sc-if value="{{c.isAsk}}" hint-placeholder-val="{{ false }}"><svg width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="On demand" style="flex-shrink:0" fill="none" stroke="#111" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="3" fill="#111"></circle></svg></sc-if>
+<sc-if value="{{c.isOff}}" hint-placeholder-val="{{ false }}"><svg width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Not running" style="flex-shrink:0" fill="none" stroke="#111" stroke-width="2"><circle cx="12" cy="12" r="9" stroke-dasharray="3 3"></circle><rect x="9" y="9" width="6" height="6" fill="#111" stroke="none"></rect></svg></sc-if>
+<div style="flex:1; min-width:0; display:flex; flex-direction:column; gap:2px"><button onClick="{{c.open}}" style="all:unset; font-size:16px; font-weight:600; color:#111; line-height:1.3; cursor:pointer">{{c.title}}</button><span style="font-size:13px; color:#444">{{c.fact}}</span></div>
+<div role="img" aria-label="{{c.whoLabel}}" style="flex-shrink:0; display:flex; align-items:center">
+<sc-if value="{{c.isAnyone}}" hint-placeholder-val="{{ false }}"><svg width="32" height="32" viewBox="0 0 32 32" aria-hidden="true" fill="none" stroke="#111" stroke-width="1.8" stroke-linecap="round"><circle cx="12" cy="12" r="4"></circle><path d="M5 25c0-4 3-7 7-7s7 3 7 7"></path><circle cx="22" cy="11" r="3.2"></circle><path d="M21 17.5c3.5 0 6.5 2.5 6.5 6.5"></path></svg></sc-if>
+<sc-for list="{{c.stack}}" as="p" hint-placeholder-count="2"><span style="width:{{p.size}}px; height:{{p.size}}px; margin-left:{{p.ml}}px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:{{p.fs}}px; font-weight:700; box-sizing:border-box; border:2px solid #fff; {{p.style}}">{{p.initial}}</span></sc-for>
+</div>
+</div></div></sc-for></div>
+</sc-for>
+</div></div></sc-if><sc-if value="{{isDetail}}" hint-placeholder-val="{{ false }}"><div style="flex:1; min-height:0; display:flex; flex-direction:column; background:#fff">
+<div style="display:flex; align-items:center; padding:0 12px 4px">
+<sc-if value="{{showBack}}" hint-placeholder-val="{{ true }}"><button onClick="{{back}}" style="height:44px; padding:0 8px; border:none; background:none; color:#111; font-size:15px; display:flex; align-items:center; gap:4px; BTNX"><svg width="18" height="18" viewBox="0 0 18 18" aria-hidden="true"><path d="M11 3L5 9l6 6" stroke="#111" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"></path></svg>All chores</button></sc-if>
+<div style="flex:1"></div>
+<button style="height:44px; padding:0 12px; border:none; background:none; color:#111; font-size:15px; text-decoration:underline; BTNX">Edit</button>
+</div>
+<div style="flex:1; overflow:auto; padding:4px 20px 20px; display:flex; flex-direction:column; gap:16px">
+<div style="display:flex; flex-direction:column; gap:6px">
+<h1 style="margin:0; font-size:26px; line-height:1.2">{{d.title}}</h1>
+<div style="display:flex; align-items:center; gap:8px; font-size:14px; font-weight:600"><sc-if value="{{dk.isRun}}" hint-placeholder-val="{{ true }}"><svg width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Running" style="flex-shrink:0" fill="none" stroke="#111" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 0 0-14.3-4.9L4 8"></path><path d="M4 3v5h5"></path><path d="M4 13a8 8 0 0 0 14.3 4.9L20 16"></path><path d="M20 21v-5h-5"></path></svg></sc-if>
+<sc-if value="{{dk.isAsk}}" hint-placeholder-val="{{ false }}"><svg width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="On demand" style="flex-shrink:0" fill="none" stroke="#111" stroke-width="2"><circle cx="12" cy="12" r="9"></circle><circle cx="12" cy="12" r="3" fill="#111"></circle></svg></sc-if>
+<sc-if value="{{dk.isOff}}" hint-placeholder-val="{{ false }}"><svg width="24" height="24" viewBox="0 0 24 24" role="img" aria-label="Not running" style="flex-shrink:0" fill="none" stroke="#111" stroke-width="2"><circle cx="12" cy="12" r="9" stroke-dasharray="3 3"></circle><rect x="9" y="9" width="6" height="6" fill="#111" stroke="none"></rect></svg></sc-if><span>{{d.stateText}}</span></div>
+</div>
+<p style="margin:0; font-size:15px; line-height:1.5; color:#222">{{d.sentence}}</p>
+<section style="display:flex; flex-direction:column; gap:6px"><h2 style="margin:0; font-size:12px; letter-spacing:0.08em; text-transform:uppercase; color:#333">{{d.whoHead}}</h2>
+<sc-for list="{{d.order}}" as="p" hint-placeholder-count="2"><div style="display:flex; align-items:center; gap:10px; min-height:40px; font-size:15px"><span style="width:16px; color:#444; font-size:13px">{{p.n}}</span><span style="width:28px; height:28px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:12px; font-weight:700; {{p.style}}">{{p.initial}}</span><span style="flex:1">{{p.name}}</span><span style="font-size:12px; font-weight:600">{{p.tag}}</span></div></sc-for>
+<sc-if value="{{d.isAnyone}}" hint-placeholder-val="{{ false }}"><div style="font-size:14px; color:#333">Anyone in the household. Each task waits for someone to take it.</div></sc-if>
+</section>
+<section style="display:flex; flex-direction:column; gap:8px"><h2 style="margin:0; font-size:12px; letter-spacing:0.08em; text-transform:uppercase; color:#333">Open task</h2>
+<sc-if value="{{d.hasTask}}" hint-placeholder-val="{{ true }}"><div style="border:1px solid #bbb; border-radius:12px; padding:8px 12px 8px 14px; display:flex; align-items:center; gap:12px; min-height:60px; box-sizing:border-box"><svg width="24" height="24" viewBox="0 0 24 24" aria-label="To do" role="img" style="flex-shrink:0"><circle cx="12" cy="12" r="9" fill="none" stroke="#111" stroke-width="2"></circle></svg><span style="flex:1; font-size:16px; font-weight:600">{{d.title}}</span><span style="font-size:12px; color:#333">{{d.taskDue}}</span><span aria-label="{{d.avLabel}}" style="flex-shrink:0; width:32px; height:32px; border-radius:50%; display:flex; align-items:center; justify-content:center; font-size:13px; font-weight:700; box-sizing:border-box; {{d.avStyle}}">{{d.initial}}</span></div></sc-if>
+<sc-if value="{{d.noTask}}" hint-placeholder-val="{{ false }}"><div style="border:1px dashed #888; border-radius:12px; padding:14px; font-size:14px; color:#444">None</div></sc-if>
+</section>
+<sc-if value="{{d.isOff}}" hint-placeholder-val="{{ false }}"><div style="display:flex; flex-direction:column; gap:8px">
+<button onClick="{{openStart}}" style="height:48px; border:none; border-radius:10px; background:#111; color:#fff; font-size:15px; font-weight:600; font:inherit; cursor:pointer; box-sizing:border-box">Start the schedule</button>
+<button onClick="{{doOne}}" style="height:48px; border:1px solid #111; border-radius:10px; background:#fff; color:#111; font-size:15px; font:inherit; cursor:pointer; box-sizing:border-box">Do one now</button>
+<span style="font-size:13px; color:#444">Do one now makes a single task. The schedule stays off.</span>
+</div></sc-if>
+<sc-if value="{{d.isAsk}}" hint-placeholder-val="{{ false }}"><button onClick="{{doOne}}" style="height:48px; border:none; border-radius:10px; background:#111; color:#fff; font-size:15px; font-weight:600; font:inherit; cursor:pointer; box-sizing:border-box">Do one now</button></sc-if>
+<section style="display:flex; flex-direction:column"><h2 style="margin:0 0 4px; font-size:12px; letter-spacing:0.08em; text-transform:uppercase; color:#333">History</h2>
+<sc-for list="{{d.history}}" as="h" hint-placeholder-count="3"><div style="display:flex; align-items:center; gap:10px; padding:10px 0; border-bottom:1px solid #ddd; font-size:14px"><span style="width:56px; color:#444">{{h.date}}</span><span style="flex:1">{{h.what}}</span><span style="font-size:12px; color:#444">{{h.note}}</span></div></sc-for>
+</section>
+<button onClick="{{endIt}}" style="align-self:flex-start; height:44px; padding:0; border:none; background:none; color:#111; font-size:15px; text-decoration:underline; font:inherit; cursor:pointer; box-sizing:border-box">{{d.endText}}</button>
+</div></div></sc-if><nav aria-label="Main" style="display:flex; border-top:1px solid #bbb; background:#fff; padding-bottom:24px; flex-shrink:0"><a href="#" aria-label="Dashboard"  style="flex:1; height:56px; display:flex; flex-direction:column; gap:3px; align-items:center; justify-content:center; font-size:10px; color:#111; text-decoration:none; font-weight:400"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#111" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="3" width="7" height="7" rx="1.5"></rect><rect x="14" y="3" width="7" height="7" rx="1.5"></rect><rect x="3" y="14" width="7" height="7" rx="1.5"></rect><rect x="14" y="14" width="7" height="7" rx="1.5"></rect></svg><span>Dashboard</span></a><a href="#" aria-label="All chores" aria-current="page" style="flex:1; height:56px; display:flex; flex-direction:column; gap:3px; align-items:center; justify-content:center; font-size:10px; color:#111; text-decoration:none; font-weight:700"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#111" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M8 6h13M8 12h13M8 18h13"></path><circle cx="4" cy="6" r="1"></circle><circle cx="4" cy="12" r="1"></circle><circle cx="4" cy="18" r="1"></circle></svg><span>All chores</span></a><a href="#" aria-label="New chore"  style="flex:1; height:56px; display:flex; flex-direction:column; gap:3px; align-items:center; justify-content:center; font-size:10px; color:#111; text-decoration:none; font-weight:400"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#111" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 8v8M8 12h8"></path></svg><span>New chore</span></a><a href="#" aria-label="Admin"  style="flex:1; height:56px; display:flex; flex-direction:column; gap:3px; align-items:center; justify-content:center; font-size:10px; color:#111; text-decoration:none; font-weight:400"><svg width="24" height="24" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="#111" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M4 6h10M18 6h2M4 12h4M12 12h8M4 18h12M20 18h0"></path><circle cx="16" cy="6" r="2"></circle><circle cx="10" cy="12" r="2"></circle><circle cx="18" cy="18" r="2"></circle></svg><span>Admin</span></a></nav></div><sc-if value="{{startOpen}}" hint-placeholder-val="{{ false }}"><div style="position:absolute; inset:0; background:rgba(0,0,0,0.4); display:flex; align-items:flex-end; justify-content:center; z-index:6">
+<div role="dialog" aria-label="Start the schedule" style="background:#fff; width:100%; max-width:460px; border-radius:16px 16px 0 0; padding:16px 16px 40px; display:flex; flex-direction:column; gap:8px; box-sizing:border-box">
+<div style="font-size:18px; font-weight:700">When does it start?</div>
+<sc-for list="{{startOpts}}" as="o" hint-placeholder-count="3"><button onClick="{{o.go}}" style="height:48px; text-align:left; padding:0 14px; border-radius:10px; font-size:15px; {{o.style}}; font:inherit; cursor:pointer; box-sizing:border-box">{{o.label}}</button></sc-for>
+<button onClick="{{startNow}}" style="height:48px; border:none; border-radius:10px; background:#111; color:#fff; font-size:15px; font-weight:600; margin-top:4px; font:inherit; cursor:pointer; box-sizing:border-box">Start</button>
+<button onClick="{{closeStart}}" style="height:44px; border:none; background:none; color:#111; font-size:15px; text-decoration:underline; font:inherit; cursor:pointer; box-sizing:border-box">Cancel</button>
+</div></div></sc-if><sc-if value="{{hasToast}}" hint-placeholder-val="{{ false }}"><div role="status" style="position:absolute; left:16px; right:16px; bottom:104px; max-width:420px; background:#111; color:#fff; border-radius:12px; padding:6px 6px 6px 14px; display:flex; align-items:center; gap:8px; z-index:4"><span style="flex:1; font-size:14px">{{toast}}</span><button onClick="{{undo}}" style="height:44px; padding:0 14px; border:1px solid #fff; border-radius:8px; background:transparent; color:#fff; font-weight:600; font:inherit; cursor:pointer; box-sizing:border-box">Undo</button></div></sc-if>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview": {"width": 393, "height": 852}}'>
+class Component extends DCLogic {
+  st() {
+    const base = {screen:'list', open:1, drag:null, startOpen:false, startPick:'next', toast:null, prev:null, split:false,
+      chores: [
+        {id:1, title:'Water the plants', kind:'run', next:'due Fri, Jan 15', who:['D','T'], sentence:'Repeats on the 15th, or the weekday before. Due the same day.', taskDue:'Fri, Jan 15', history:[['Dec 15','Teela','on time'],['Nov 14','Dan','1 day late'],['Oct 15','Teela','skipped']]},
+        {id:2, title:'Take out trash and recycling', kind:'run', next:'due today', who:['D'], sentence:'Repeats every Tuesday. Due the same day.', taskDue:'Today', history:[['Dec 22','Dan','on time'],['Dec 15','Dan','on time']]},
+        {id:3, title:'Clean the litter box', kind:'run', next:'due tomorrow', who:['T','D'], sentence:'Repeats 2 days after it\'s done. Due the same day.', taskDue:'Tomorrow', history:[['Dec 29','Dan','on time'],['Dec 27','Teela','on time']]},
+        {id:4, title:'Replace HVAC filter', kind:'run', next:'due Sun, Jan 10', who:[], sentence:'Repeats every 3 months on the 10th. Due a week after it shows up.', taskDue:'Sun, Jan 10', history:[['Oct 9','Dan','on time']]},
+        {id:5, title:'Deep clean the fridge', kind:'ask', next:'last done Nov 2', who:['T','D','S'], sentence:'Only when someone asks. Due 3 days after it starts.', taskDue:'', history:[['Nov 2','Teela','on time'],['Jul 19','Dan','on time']]},
+        {id:6, title:'Descale the kettle', kind:'ask', next:'never done', who:[], sentence:'Only when someone asks. Due the same day.', taskDue:'', history:[]},
+        {id:7, title:'Clean the gutters', kind:'off', next:'stopped Dec 1', who:['D'], sentence:'Repeats every 6 months on the 1st. Due 2 weeks after it shows up.', taskDue:'', history:[['Oct 3','Dan','one-off'],['Jun 4','Dan','2 days late']]},
+        {id:8, title:'Winterize the sprinklers', kind:'off', next:'never started', who:[], sentence:'Repeats once a year on Nov 1. Due 2 weeks after it shows up.', taskDue:'', history:[]}
+      ]};
+    return Object.assign(base, {"screen": "detail", "open": 7}, this.state || {});
+  }
+  renderVals() {
+    const s = this.st();
+    const set = (p) => this.setState(Object.assign({}, s, p));
+    const NAMES = {D:'Dan', T:'Teela', S:'Sam'};
+    const pStyle = (k) => k==='D' ? 'background:#111; color:#fff' : k==='T' ? 'background:#d6d6d6; color:#111' : 'background:#fff; color:#111; border:1.5px solid #111';
+    const av = (c, taskWho) => {
+      const w = c.who;
+      const stack = w.map((k,i) => ({initial:k, size: i===0 ? 32 : 26, fs: i===0 ? 13 : 11, ml: i===0 ? 0 : -8, style: pStyle(k) + (i===0 ? '' : '; opacity:0.85')}));
+      const whoLabel = !w.length ? 'Anyone can take it' : w.length===1 ? 'Always ' + NAMES[w[0]] : 'Taking turns: ' + w.map(k => NAMES[k]).join(', then ') + '. ' + NAMES[w[0]] + ' is up next';
+      const tw = taskWho !== undefined ? taskWho : (w[0] || '');
+      return {stack: stack.slice(0,3), isAnyone: !w.length, whoLabel,
+        whoHead: w.length>1 ? 'Taking turns' : 'Done by',
+        order: w.map((k,i) => ({n: w.length>1 ? (i+1) : '', initial:k, name:NAMES[k], style:pStyle(k), tag: w.length>1 && i===0 ? (c.kind==='run' ? 'has this one' : 'up next') : ''})),
+        initial: tw, avLabel: tw ? 'Assigned to ' + NAMES[tw] : 'Not taken yet', avStyle: tw ? pStyle(tw) : 'border:1.5px dashed #555; background:#fff'};
+    };
+    const doOne = (c) => {
+      const prev = s.chores;
+      const chores = s.chores.map(x => x.id!==c.id ? x : Object.assign({}, x, {hadTask:true, next: 'open, due ' + (x.kind==='ask' ? 'Sun, Jan 3' : 'Mon, Jan 11') + (x.kind==='off' ? ' (one-off)' : '')}));
+      this.setState(Object.assign({}, s, {chores, drag:null, prev, toast: c.kind==='off' ? 'Made one task. The schedule stays off.' : 'Made a task for ' + c.title + '.'}));
+      clearTimeout(this._t); this._t = setTimeout(() => this.setState(Object.assign({}, this.st(), {toast:null})), 4000);
+    };
+    const canSwipe = (c) => c.kind!=='run' && !c.hadTask;
+    const row = (c) => {
+      const dx = s.drag && s.drag.id===c.id ? s.drag.dx : 0;
+      return Object.assign({
+        title:c.title, fact:c.next, isRun:c.kind==='run', isAsk:c.kind==='ask', isOff:c.kind==='off',
+        dx, showRight: dx>0, behind: dx>0 ? '#111' : 'transparent', fwd: 'Do one now',
+        edge: s.split && s.open===c.id ? '#111; box-shadow:0 0 0 1px #111' : '#bbb',
+        down: (e) => { if (!canSwipe(c)) return; try { e.currentTarget.setPointerCapture(e.pointerId); } catch (err) {} set({drag:{id:c.id, x0:e.clientX, dx:0}}); },
+        move: (e) => { if (s.drag && s.drag.id===c.id && s.drag.x0!==undefined) set({drag:{id:c.id, x0:s.drag.x0, dx:Math.max(0, Math.min(200, e.clientX - s.drag.x0))}}); },
+        up: () => { if (dx>80) doOne(c); else if (s.drag) set({drag:null}); },
+        open: () => { if (Math.abs(dx) < 6) set({screen:'detail', open:c.id}); }
+      }, av(c));
+    };
+    const groups = [['run','Running'],['ask','On demand'],['off','Not running']].map(([k,label]) => {
+      const rows = s.chores.filter(c => c.kind===k).map(row);
+      return {label: label + ' · ' + rows.length, rows};
+    });
+    const c = s.chores.find(x => x.id===s.open) || s.chores[0];
+    const hasTask = c.kind==='run' || !!c.hadTask;
+    const d = Object.assign({
+      title:c.title, isRun:c.kind==='run', isAsk:c.kind==='ask' && !c.hadTask, isOff:c.kind==='off' && !c.hadTask,
+      stateText: c.kind==='run' ? 'Running' : c.kind==='ask' ? 'On demand' : 'Not running',
+      sentence:c.sentence, hasTask, noTask:!hasTask, taskDue: c.hadTask ? c.next.replace('open, due ', '') : c.taskDue,
+      history: c.history.length ? c.history.map(h => ({date:h[0], what:h[1], note:h[2]})) : [{date:'', what:'Nothing yet', note:''}],
+      endText: c.kind==='run' ? 'Stop this chore' : 'Delete this chore'
+    }, av(c));
+    // the "off" kind keeps isOff on the icon even after a one-off
+    if (c.kind==='off') { d.isOff = !c.hadTask; }
+    const dIcon = {isRun:c.kind==='run', isAsk:c.kind==='ask', isOff:c.kind==='off'};
+    const startLabels = [['next','Next date: Mon, Jun 1'],['after','The one after: Tue, Dec 1'],['pick','Pick a date…']];
+    return {
+      topBg: (s.split || s.screen==='list') ? '#ececec' : '#fff', count: s.chores.length + ' chores', groups, d: Object.assign(d, {iconRun:dIcon.isRun}),
+      dk: dIcon,
+      showBack: !s.split, back: () => set({screen:'list'}),
+      isList: s.split || s.screen==='list', isDetail: s.split || s.screen==='detail',
+      doOne: () => doOne(c), endIt: () => {},
+      startOpen: s.startOpen, openStart: () => set({startOpen:true}), closeStart: () => set({startOpen:false}),
+      startOpts: startLabels.map(([k,l]) => ({label:l, go: () => set({startPick:k}), style: s.startPick===k ? 'border:2px solid #111; background:#fff; color:#111; font-weight:600' : 'border:1px solid #888; background:#fff; color:#111'})),
+      startNow: () => { const chores = s.chores.map(x => x.id!==c.id ? x : Object.assign({}, x, {kind:'run', next:'due Jun 15', taskDue:'Mon, Jun 15'})); this.setState(Object.assign({}, s, {chores, startOpen:false, prev:s.chores, toast:'Started. First task shows up Mon, Jun 1.'})); },
+      hasToast: !!s.toast, toast: s.toast || '', undo: () => set({chores: s.prev || s.chores, toast:null})
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -44,6 +44,16 @@ class CalendarText:
     """The VTODO's end."""
 
 
+@dataclass(frozen=True, slots=True)
+class FirstLine:
+    """An edit of the first line of a property that can have several. The others stay."""
+
+    line: str | None
+    """``None`` means no line, which only makes sense with ``replaces``."""
+    replaces: bool
+    """Whether the first old line goes. Otherwise ``line`` goes before it."""
+
+
 @dataclass(slots=True)
 class _Todo:
     properties: dict[str, list[int]]
@@ -132,14 +142,16 @@ def edit(
     properties: Mapping[str, str | None],
     vtimezones: Mapping[str, Sequence[str]],
     *,
+    first_lines: Mapping[str, FirstLine],
     alarms: Mapping[int, str | None],
     new_alarm: Sequence[str],
 ) -> str:
     """``text`` with each property in ``properties`` left with that one line, or none, and ``vtimezones`` added.
 
-    A property's line keeps the place of its first old one. ``alarms`` does the same to the ``TRIGGER`` of the VALARM
-    at each index, ``None`` removing the whole VALARM. ``new_alarm`` goes at the VTODO's end. Each of ``vtimezones``
-    replaces the one there is for its TZID. They and ``new_alarm`` are lines that are already folded.
+    A property's line keeps the place of its first old one. ``first_lines`` edits only the first line of each of its
+    properties. ``alarms`` does what ``properties`` does to the ``TRIGGER`` of the VALARM at each index, ``None``
+    removing the whole VALARM. ``new_alarm`` goes at the VTODO's end. Each of ``vtimezones`` replaces the one there is
+    for its TZID. They and ``new_alarm`` are lines that are already folded.
     """
     lines: list[str | None] = list(text.lines)
 
@@ -158,6 +170,17 @@ def edit(
             replace_at(positions, line)
         else:
             added.append(fold(line))
+    for name, first in first_lines.items():
+        line = None if first.line is None else fold(first.line)
+        positions = text.properties.get(name, ())
+        if not positions:
+            if line is not None:
+                added.append(line)
+        elif first.replaces:
+            lines[positions[0]] = line
+        elif line is not None:
+            # both lines in the old one's slot, so that no position moves
+            lines[positions[0]] = f'{line}\r\n{text.lines[positions[0]]}'
     for index, trigger in alarms.items():
         alarm = text.alarms[index]
         if trigger is None:

@@ -12,6 +12,7 @@ import pytest
 
 from calcify.api.template_catalog import MAX_PENDING_TEMPLATE_CHANGES
 from calcify.model.changes import TemplateChange, TemplateUpdated
+from calcify.model.kept_etags import KeptETags
 from calcify.model.ports import StoreError, Subscription, TemplateSubscription
 from calcify.model.tasks import ListId, Member, Task, TaskStatus, TaskUid, TemplateId
 from calcify.model.templates import (
@@ -214,6 +215,8 @@ class World:
         self.templates = FakeTemplates()
         self.checkpoint = FakeCheckpoint(checkpoint)
         self.actions = FakeActions()
+        self.kept_etags = KeptETags()
+        """What ``task_actions`` is given."""
         self.now = NOON
         """The reactor's clock."""
         self.began = BEGAN
@@ -424,6 +427,7 @@ def task_actions(world: World, timezone: ZoneInfo = TIMEZONE) -> TaskActions:
         definitions=world.definitions,
         timezone=timezone,
         now=lambda: world.now,
+        kept_etags=world.kept_etags,
     )
 
 

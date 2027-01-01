@@ -13,11 +13,12 @@ import pytest
 from fastapi.testclient import TestClient
 
 from calcify.api import Context
-from calcify.api.wire import TaskRemovedEvent, TaskUpsertedEvent, change_event
+from calcify.api.wire import TaskRemovedEvent, TaskUpsertedEvent, change_event, wire_task
 from calcify.app import app
 from calcify.db import Identity, StoredCheckpoint, StoredDefinitions
 from calcify.model.changes import ListRemoved, SyncCause, TaskAdded, TaskUpdated
 from calcify.model.instances import next_after_skip
+from calcify.model.kept_etags import KeptETags
 from calcify.model.ports import Conflict, StoreError, UnwritableTask
 from calcify.model.tasks import ListId, Task, TaskRemovedReason, TaskStatus
 from calcify.model.templates import (
@@ -48,6 +49,10 @@ T = Task(CHORES.id, 't', '', 'Bins this week', due=date(2027, 1, 19), template_i
 
 def url(list_id: ListId = CHORES.id, uid: str = T.uid) -> str:
     return f'/api/lists/{list_id}/tasks/{uid}/skip'
+
+
+def as_sent(task: Task) -> object:
+    return wire_task(task).model_dump(mode='json')
 
 
 class SkipStore(WatchedStore):
@@ -103,6 +108,7 @@ class Calcify:
 
             assert response.status_code == 200, response.text
             (stored,) = await self.store.held(CHORES.id)
+            assert response.json()['next'] is None
             assert stored == replace(self.held, status=TaskStatus.CANCELLED, etag=stored.etag)
             assert await self.store.held(ERRANDS.id) == ()
             assert self.store.writes == ['update']
@@ -167,9 +173,9 @@ def test_the_task_is_cancelled_and_its_next_instance_made(run: Callable[..., Non
 
         assert response.status_code == 200
         (stored,) = await calcify.store.held(CHORES.id)
-        assert response.json() == {'list_id': CHORES.id, 'uid': T.uid, 'etag': stored.etag}
         assert stored == replace(calcify.held, status=TaskStatus.CANCELLED, etag=stored.etag)
         (made,) = await calcify.store.held(ERRANDS.id)
+        assert response.json() == {'list_id': CHORES.id, 'uid': T.uid, 'etag': stored.etag, 'next': as_sent(made)}
         assert made == replace(following, etag=made.etag)
         assert (made.due, made.assignee, made.prev_uid) == (date(2027, 1, 26), 'sam', T.uid)
 
@@ -179,7 +185,7 @@ def test_the_task_is_cancelled_and_its_next_instance_made(run: Callable[..., Non
 def test_a_subscriber_has_the_next_instance_and_then_the_cancelled_task(run: Callable[..., None]):
     async def test(calcify: Calcify):
         async with calcify.state.subscribe() as subscription:
-            _ = await calcify.skip()
+            response = await calcify.skip()
 
             (stored,) = await calcify.store.held(CHORES.id)
             (made,) = await calcify.store.held(ERRANDS.id)
@@ -187,6 +193,7 @@ def test_a_subscriber_has_the_next_instance_and_then_the_cancelled_task(run: Cal
             assert changes == [TaskAdded(made), TaskUpdated(calcify.held, stored)]
             added, removed = (change_event(change) for change in changes)
             assert isinstance(added, TaskUpsertedEvent)
+            assert response.json()['next'] == added.data.model_dump(mode='json')
             assert isinstance(removed, TaskRemovedEvent)
             assert removed.data.reason == TaskRemovedReason.SKIPPED
             assert calcify.store.writes == ['create', 'update']
@@ -246,7 +253,12 @@ def test_a_skip_runs_no_action_of_the_template(run: Callable[..., None], context
             definitions=definitions,
             checkpoint=checkpoint,
             actions=TaskActions(
-                writer=calcify.state, reader=calcify.state, definitions=definitions, timezone=TIMEZONE, now=now
+                writer=calcify.state,
+                reader=calcify.state,
+                definitions=definitions,
+                timezone=TIMEZONE,
+                now=now,
+                kept_etags=KeptETags(),
             ),
             now=now,
         )
@@ -357,6 +369,7 @@ def test_a_cancel_refused_three_times_keeps_the_next_instance(run: Callable[...,
         again = await calcify.skip()
 
         assert again.status_code == 200
+        assert again.json()['next'] == as_sent(made)
         assert await calcify.store.held(ERRANDS.id) == (made,)
         assert calcify.store.writes == ['create', 'update', 'update', 'update', 'update']
 
@@ -398,6 +411,7 @@ def test_a_conflict_for_an_instance_the_server_has_is_done(
         response = await calcify.skip()
 
         assert response.status_code == 200, response.text
+        assert response.json()['next'] == as_sent(theirs)
         assert calcify.store.lookups == lookups + 1
         assert calcify.state.last_pass is not None and calcify.state.last_pass.cause == SyncCause.REFUSED_WRITE
         held = (*await calcify.store.held(CHORES.id), *await calcify.store.held(ERRANDS.id))
@@ -474,8 +488,10 @@ def test_a_skip_repeated_after_a_stop_between_its_writes_finishes(
         made = store.put(replace(made, **between))
 
         async with serving(context, store, held) as calcify:
-            assert (await calcify.skip()).status_code == 200
+            response = await calcify.skip()
 
+        assert response.status_code == 200
+        assert response.json()['next'] == as_sent(made)
         assert await store.held(ERRANDS.id) == (made,)
         (stored,) = await store.held(CHORES.id)
         assert stored.status == TaskStatus.CANCELLED

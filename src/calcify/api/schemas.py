@@ -14,7 +14,7 @@ from pydantic import AfterValidator, AwareDatetime, BaseModel, BeforeValidator, 
 from pydantic import PlainSerializer, PlainValidator, SerializerFunctionWrapHandler, WithJsonSchema
 
 from calcify.model.changes import SyncCause
-from calcify.model.duration import CalendarDuration
+from calcify.model.duration import CalendarDuration, Months, parse_interval
 from calcify.model.tasks import ETag, ListId, MemberId, TaskRemovedReason, TaskState, TaskStatus, TaskUid, TemplateId
 
 
@@ -32,6 +32,16 @@ def _duration(value: object) -> CalendarDuration:
             raise ValueError('not an ISO 8601 duration string')
 
 
+def _interval(value: object) -> CalendarDuration | Months:
+    match value:
+        case CalendarDuration() | Months():  # from a model object
+            return value
+        case str():
+            return parse_interval(value)
+        case _:
+            raise ValueError('not an ISO 8601 duration string')
+
+
 type Time = Annotated[AwareDatetime, AfterValidator(_whole_seconds)]
 """A time with its timezone. A fraction of a second is dropped."""
 
@@ -45,6 +55,14 @@ type Duration = Annotated[
     WithJsonSchema({'type': 'string', 'format': 'duration'}),
 ]
 """An ISO 8601 duration string such as ``P1DT2H``: the days are calendar days and the time is exact."""
+
+type Interval = Annotated[
+    CalendarDuration | Months,
+    PlainValidator(_interval),
+    PlainSerializer(str),
+    WithJsonSchema({'type': 'string', 'format': 'duration'}),
+]
+"""A ``Duration``, or whole calendar months on their own, such as ``P3M``."""
 
 _HH_MM = re.compile(r'([01]\d|2[0-3]):[0-5]\d(:[0-5]\d)?', re.ASCII)
 
@@ -255,7 +273,7 @@ class AfterCompletionSchedule(Schema):
     """Due a fixed duration after the previous instance was completed, e.g. water plants 4 days after last done."""
 
     kind: Literal['after_completion'] = 'after_completion'
-    interval: Duration
+    interval: Interval
     time: TimeOfDay | None = None
 
 

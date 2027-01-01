@@ -250,6 +250,20 @@ def test_a_schedule_takes_a_time_of_day(value: str, parsed: clock_time):
     assert schedule.time == parsed
 
 
+@pytest.mark.parametrize(
+    ('schema', 'body'),
+    [
+        (schemas.Alarm, {'before_due': 'P1M'}),
+        (schemas.OffsetDue, {'offset': 'P1M'}),
+        (schemas.DueWindow, {'length': 'P1M'}),
+    ],
+    ids=['alarm', 'offset', 'due window'],
+)
+def test_only_an_interval_takes_months(schema: type[schemas.Schema], body: dict[str, str]):
+    with pytest.raises(ValidationError):
+        schema.model_validate(body)
+
+
 @pytest.mark.parametrize('value', ['09:00Z', '09:00:00+01:00', '09:00:00.5', '09', '24:00', 3600])
 def test_another_schedule_time_is_refused(value: object):
     with pytest.raises(ValidationError):

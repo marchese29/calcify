@@ -5,7 +5,7 @@ from datetime import UTC, date, datetime, timedelta
 from datetime import time as TimeOfDay
 from zoneinfo import ZoneInfo
 
-from calcify.model.duration import CalendarDuration
+from calcify.model.duration import CalendarDuration, Months
 from calcify.model.pattern import first_point
 from calcify.model.ports import UnwritableTask, WrongStatus
 from calcify.model.tasks import UTC_EPOCH, DueDate, Task, at_midnight, start_refusal
@@ -30,8 +30,11 @@ def next_due(
             point = first_point(schedule.pattern, schedule.starts, latest, inclusive=False)
             return None if point is None else _at(point, schedule.time, timezone)
         case AfterCompletionSchedule():
-            due = offset_due(schedule.interval, completed=completed, timezone=timezone)
-            # only whole days take a time of day, and they give a day
+            if isinstance(schedule.interval, Months):
+                due = schedule.interval.after(_day(completed, timezone))
+            else:
+                due = offset_due(schedule.interval, completed=completed, timezone=timezone)
+            # only months and whole days take a time of day, and they give a day
             return due if schedule.time is None else _at(due, schedule.time, timezone)
         case NoSchedule():
             return None

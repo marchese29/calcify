@@ -47,7 +47,7 @@ from calcify.model.changes import (
     TemplateDeleted,
     TemplateUpdated,
 )
-from calcify.model.duration import CalendarDuration
+from calcify.model.duration import CalendarDuration, Months
 from calcify.model.tasks import Alarm, Member, Task, TaskList, TaskRemovedReason, TaskState, TaskStatus
 from calcify.model.templates import (
     Action,
@@ -361,8 +361,9 @@ def test_a_template_event_holds_the_whole_template(
             AfterCompletionSchedule(CalendarDuration(days=4)),
             {'kind': 'after_completion', 'interval': 'P4D', 'time': None},
         ),
+        (AfterCompletionSchedule(Months(3)), {'kind': 'after_completion', 'interval': 'P3M', 'time': None}),
     ],
-    ids=['none', 'after completion'],
+    ids=['none', 'after completion', 'in months'],
 )
 def test_a_schedule_goes_on_the_wire_with_its_kind(schedule: Schedule, shown: dict[str, object]):
     assert _data(TemplateUpsertedEvent(wire_template(_template(schedule=schedule))))['schedule'] == shown

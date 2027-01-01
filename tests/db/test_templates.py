@@ -13,7 +13,7 @@ import pytest
 
 from calcify.db import Database, NoSuchTemplate
 from calcify.db.schema import MIGRATIONS, open_database
-from calcify.model.duration import CalendarDuration
+from calcify.model.duration import CalendarDuration, Months
 from calcify.model.tasks import Alarm, Member
 from calcify.model.templates import (
     AfterCompletionSchedule,
@@ -91,9 +91,18 @@ def _reopened(path: Path, template: Template) -> Template | None:
         replace(BARE, schedule=CalendarSchedule('FREQ=DAILY', date(2026, 1, 6))),
         replace(BARE, schedule=AfterCompletionSchedule(CalendarDuration(4), time(8))),
         replace(BARE, schedule=AfterCompletionSchedule(CalendarDuration(seconds=3600))),
+        replace(BARE, schedule=AfterCompletionSchedule(Months(3), time(8))),
         replace(BARE, assignee=FixedAssignee('dan')),
     ],
-    ids=['every-field', 'optional-fields-empty', 'calendar', 'after-completion-at-a-time', 'after-completion', 'fixed'],
+    ids=[
+        'every-field',
+        'optional-fields-empty',
+        'calendar',
+        'after-completion-at-a-time',
+        'after-completion',
+        'after-completion-in-months',
+        'fixed',
+    ],
 )
 def test_a_template_reads_back_equal_after_reopening(path: Path, template: Template):
     assert _reopened(path, template) == template
@@ -207,9 +216,17 @@ def test_a_row_in_the_stored_format_reads_as_its_template(database: Database, pa
             {'kind': 'after_completion', 'interval': 'P3D', 'time': None},
             AfterCompletionSchedule(CalendarDuration(3)),
         ),
+        (
+            {'kind': 'after_completion', 'interval': 'PT4H', 'time': None},
+            AfterCompletionSchedule(CalendarDuration(seconds=4 * 3600)),
+        ),
+        (
+            {'kind': 'after_completion', 'interval': 'P3M', 'time': None},
+            AfterCompletionSchedule(Months(3)),
+        ),
         ({'kind': 'none'}, NoSchedule()),
     ],
-    ids=['after-completion-at-a-time', 'after-completion', 'none'],
+    ids=['after-completion-at-a-time', 'after-completion', 'in-hours', 'in-months', 'none'],
 )
 def test_each_other_stored_schedule_reads_as_itself(
     database: Database, path: Path, stored: dict[str, str | None], schedule: Schedule

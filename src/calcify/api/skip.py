@@ -1,4 +1,7 @@
-"""Skipping a task: make the next instance of its template, then cancel it (design doc 5.7 and 6.4)."""
+"""Skipping a task and taking that back (design doc 5.7 and 6.4).
+
+A skip makes the next instance of the task's template, then cancels the task.
+"""
 
 import logging
 from dataclasses import dataclass, replace
@@ -8,9 +11,10 @@ from fastapi.concurrency import run_in_threadpool
 
 from calcify.api.context import Context, holds_list
 from calcify.api.template_bodies import UnknownId
-from calcify.model.instances import next_after_skip
-from calcify.model.ports import Conflict, NotFound, StoreError, TaskWriter, WrongStatus
-from calcify.model.tasks import ListId, Task, TaskStatus, TaskUid
+from calcify.model.instances import next_after_skip, skip_uid
+from calcify.model.ports import Conflict, NotFound, StoreError, WrongStatus
+from calcify.model.tasks import ETag, ListId, Task, TaskStatus, TaskUid
+from calcify.model.templates import Template
 
 _log = logging.getLogger(__name__)
 
@@ -29,21 +33,38 @@ async def skip(context: Context, list_id: ListId, uid: TaskUid) -> tuple[Task, T
 
     Returns the cancelled task, and the instance that follows it as it was held before the cancel.
     """
+    async with context.skipping:
+        wanted = await _next_instance(context, _open(_held(context, list_id, uid)))
+        following = None if wanted is None else await _ensure_exists(context, wanted)
+        try:
+            cancelled = await context.writer.change(list_id, uid, _cancelled, if_match=None)
+        except NotFound, WrongStatus:
+            # another client finished or deleted the task first
+            if following is not None and following.created:
+                await _delete_created(context, following.task)
+            raise
+    return cancelled, None if following is None else following.task
+
+
+async def unskip(context: Context, list_id: ListId, uid: TaskUid, *, if_match: ETag) -> Task:
+    """Reopen a cancelled task, then delete the instance its skip made, unless somebody has changed that since.
+
+    Returns the reopened task. The instance stays if the task's template is gone.
+    """
+    async with context.skipping:
+        # Looked up before the reopening, so that a database fault changes nothing.
+        template = await _template_of(context, _held(context, list_id, uid))
+        reopened = await context.writer.change(list_id, uid, _uncancelled, if_match=if_match)
+        if template is not None:
+            await _delete_following(context, reopened)
+    return reopened
+
+
+def _held(context: Context, list_id: ListId, uid: TaskUid) -> Task:
     held = next((task for task in context.reader.tasks() if (task.list_id, task.uid) == (list_id, uid)), None)
     if held is None:
         raise NotFound(f'there is no task {uid!r} in list {list_id!r}')
-    wanted = await _next_instance(context, _open(held))
-    following = None if wanted is None else await _ensure_exists(context, wanted)
-    try:
-        # No `await` between the create's return and this call: a second skip that finds the instance held must queue
-        # for the task's list behind this one, or it could cancel first and this one would delete the instance.
-        cancelled = await context.writer.change(list_id, uid, _cancelled, if_match=None)
-    except NotFound, WrongStatus:
-        # another client finished or deleted the task first
-        if following is not None and following.created:
-            await _delete_created(context.writer, following.task)
-        raise
-    return cancelled, None if following is None else following.task
+    return held
 
 
 def _open(task: Task) -> Task:
@@ -57,11 +78,23 @@ def _cancelled(task: Task) -> Task:
     return replace(_open(task), status=TaskStatus.CANCELLED)
 
 
-async def _next_instance(context: Context, task: Task) -> Task | None:
-    """The instance to make when ``task`` is skipped now, if any."""
+def _uncancelled(task: Task) -> Task:
+    """``task`` open again. ``WrongStatus`` unless it is cancelled."""
+    if task.status != TaskStatus.CANCELLED:
+        raise WrongStatus(f'task {task.uid!r} is not cancelled')
+    # another client may have left a `COMPLETED` on it
+    return replace(task, status=TaskStatus.NEEDS_ACTION, completed=None)
+
+
+async def _template_of(context: Context, task: Task) -> Template | None:
     if task.template_id is None:
         return None
-    template = await run_in_threadpool(context.database.template, task.template_id)
+    return await run_in_threadpool(context.database.template, task.template_id)
+
+
+async def _next_instance(context: Context, task: Task) -> Task | None:
+    """The instance to make when ``task`` is skipped now, if any."""
+    template = await _template_of(context, task)
     if template is None:
         return None
     members = await run_in_threadpool(context.database.members)
@@ -78,7 +111,10 @@ async def _ensure_exists(context: Context, following: Task) -> _Following:
     if (found := held()) is not None:
         return _Following(found, created=False)
     try:
-        return _Following(await context.writer.create(following), created=True)
+        created = await context.writer.create(following)
+        # No `await` since the create, so no write of calcify's own can come first and fail to move the ETag on.
+        context.kept_etags.keep(created)
+        return _Following(created, created=True)
     except NotFound as error:
         # The list is not part of the path here, so it is an id that names nothing.
         raise UnknownId(str(error)) from error
@@ -92,11 +128,36 @@ async def _ensure_exists(context: Context, following: Task) -> _Following:
         raise StoreError(f'could not confirm that the next instance {following.uid!r} exists') from error
 
 
-async def _delete_created(writer: TaskWriter, created: Task):
+async def _delete_created(context: Context, created: Task):
     """Delete the instance this skip created. If that fails it stays, and the answer to the skip is the same."""
     try:
-        await writer.delete(created.list_id, created.uid, if_match=created.etag)
+        await context.writer.delete(created.list_id, created.uid, if_match=created.etag)
     except (Conflict, NotFound, WrongStatus) as error:
         _log.info('left the next instance %r, which somebody else has now: %s', created.uid, error)
     except StoreError as error:
         _log.warning('could not delete the next instance %r: %s', created.uid, error)
+    else:
+        context.kept_etags.forget(created)
+
+
+async def _delete_following(context: Context, skipped: Task):
+    """Delete the instance that the skip of ``skipped`` made, if it is untouched. If that fails it stays."""
+    uid = skip_uid(skipped.uid)
+    refused: ETag | None = None
+    while True:
+        tasks = context.reader.tasks()
+        following = next((task for task in tasks if (task.uid, task.prev_uid) == (uid, skipped.uid)), None)
+        # A write of calcify's own may have won the race for the list, so a refusal is tried again at a newer ETag.
+        if following is None or following.etag == refused or not context.kept_etags.is_untouched(following):
+            _log.info('left the next instance %r, which is gone or was changed', uid)
+            return
+        try:
+            await context.writer.delete(following.list_id, uid, if_match=following.etag)
+        except Conflict, NotFound:
+            refused = following.etag
+        except StoreError as error:
+            _log.warning('could not delete the next instance %r: %s', uid, error)
+            return
+        else:
+            context.kept_etags.forget(following)
+            return

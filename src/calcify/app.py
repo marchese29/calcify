@@ -135,6 +135,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 membership = Membership(database)
                 templates = TemplateCatalog(database)
                 push = push_source(config.caldav)
+                kept_etags = KeptETags()
                 context = Context(
                     database,
                     config.public_url,
@@ -146,6 +147,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                     membership,
                     templates,
                     config.timezone,
+                    kept_etags,
                     config.admin,
                     push=push,
                     stopping=stopping,
@@ -153,7 +155,6 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                 attach(app, context)
                 definitions = StoredDefinitions(database)
                 now = partial(datetime.now, UTC)
-                kept_etags = KeptETags()
                 reactor = Reactor(
                     feed=state,
                     templates=templates,

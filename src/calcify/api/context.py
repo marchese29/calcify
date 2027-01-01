@@ -13,6 +13,7 @@ from calcify.api.membership import Membership
 from calcify.api.template_catalog import TemplateCatalog
 from calcify.db import Database
 from calcify.model.config import OidcConfig
+from calcify.model.kept_etags import KeptETags
 from calcify.model.ports import PushStream, SyncRecord, TaskFeed, TaskReader, TaskWriter
 from calcify.model.tasks import ListId, MemberId
 
@@ -37,6 +38,8 @@ class Context:
     """Changes the templates of ``database``."""
     timezone: ZoneInfo
     """The household's, which says what day it is."""
+    kept_etags: KeptETags
+    """Shared with the reactor, so that its writes don't count as a touch of the instance a skip made."""
     admin: MemberId | None = None
     """The member who may manage members. ``None`` means nobody."""
     push: PushStream | None = None
@@ -47,6 +50,8 @@ class Context:
     """Set once calcify has been told to stop, which ends the event streams."""
     clock: Callable[[], float] = time.time
     """The current time in seconds since the epoch."""
+    skipping: asyncio.Lock = field(default_factory=asyncio.Lock)
+    """Held by a skip or an unskip from its first read to its last write."""
 
 
 async def holds_list(feed: TaskFeed, list_id: ListId) -> bool:

@@ -129,8 +129,12 @@ def skipped_bin(due: DueDate | None = DUE, *, uid: str = 'bin', assignee: str | 
     )
 
 
-def after_skip(template: Template, instance: Task | None = None, skipped: datetime = WEDNESDAY) -> Task:
-    task = next_after_skip(instance or skipped_bin(), template, MEMBERS, skipped=skipped, timezone=LA)
+def after_skip(
+    template: Template, instance: Task | None = None, skipped: datetime = WEDNESDAY, others: tuple[Task, ...] = ()
+) -> Task:
+    """The instance after a skip of ``instance``, when the copy holds it and ``others``."""
+    instance = instance or skipped_bin()
+    task = next_after_skip(instance, template, MEMBERS, (instance, *others), skipped=skipped, timezone=LA)
     assert task is not None
     return task
 
@@ -220,6 +224,13 @@ def test_the_assignee_rule_follows_the_skipped_instance(rule: AssigneeRule, prev
     assert after_skip(template, skipped_bin(assignee=previous)).assignee == expected
 
 
+def test_the_turn_follows_the_newest_instance_not_the_skipped_one():
+    template = replace(repeating(), assignee=RotationAssignee(('a', 'b', 'c')))
+    newer = replace(skipped_bin(uid='newer', assignee='b'), created=WEDNESDAY)
+
+    assert after_skip(template, skipped_bin(assignee='a'), others=(newer,)).assignee == 'c'
+
+
 @pytest.mark.parametrize(
     'actions',
     [(), (create_of('other'),), (UpdateAction('bins', InstanceChanges()),)],
@@ -228,7 +239,7 @@ def test_the_assignee_rule_follows_the_skipped_instance(rule: AssigneeRule, prev
 def test_a_template_that_does_not_create_itself_has_no_next_instance(actions: tuple[Action, ...]):
     template = replace(TEMPLATE, schedule=TUESDAYS, on_completed=actions)
 
-    assert next_after_skip(skipped_bin(), template, MEMBERS, skipped=WEDNESDAY, timezone=LA) is None
+    assert next_after_skip(skipped_bin(), template, MEMBERS, (), skipped=WEDNESDAY, timezone=LA) is None
 
 
 def test_the_first_create_of_the_template_itself_is_used():

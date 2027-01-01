@@ -161,7 +161,7 @@ class Calcify:
         """What a skip now should make of ``held``, at no ETag."""
         members = self.context.database.members()
         skipped = datetime.fromtimestamp(self.context.clock(), UTC)
-        following = next_after_skip(self.held, BINS, members, skipped=skipped, timezone=TIMEZONE)
+        following = next_after_skip(self.held, BINS, members, (self.held,), skipped=skipped, timezone=TIMEZONE)
         assert following is not None
         return following
 
@@ -247,6 +247,33 @@ def test_the_task_is_cancelled_and_its_next_instance_made(run: Callable[..., Non
         assert response.json() == {'list_id': CHORES.id, 'uid': T.uid, 'etag': stored.etag, 'next': as_sent(made)}
         assert made == replace(following, etag=made.etag)
         assert (made.due, made.assignee, made.prev_uid) == (date(2027, 1, 26), 'sam', T.uid)
+
+    run(test)
+
+
+def test_a_skip_counts_the_turn_from_the_newest_instance(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        # newer than `T`, which has no `created`, and held by `sam`
+        newer = replace(T, uid='newer', assignee='sam', created=datetime(2027, 1, 14, tzinfo=UTC))
+        _ = await calcify.state.create(newer)
+
+        _, made = await calcify.skipped()
+
+        assert made.assignee == 'dan'
+
+    run(test)
+
+
+def test_an_unskip_gives_the_turn_back(run: Callable[..., None]):
+    async def test(calcify: Calcify):
+        etag, made = await calcify.skipped()
+        assert made.assignee == 'sam'
+        _ = await calcify.unskipped(etag)
+
+        response = await calcify.client.post(f'/api/templates/{BINS.id}/instances', json={})
+
+        assert response.status_code == 201, response.text
+        assert (await calcify.store.all_held())[response.json()['uid']].assignee == 'sam'
 
     run(test)
 

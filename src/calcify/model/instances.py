@@ -6,7 +6,7 @@ from datetime import datetime
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo
 
-from calcify.model.assignment import next_assignee
+from calcify.model.assignment import assignee_in_turn
 from calcify.model.ports import UnwritableTask
 from calcify.model.schedules import next_due, offset_due
 from calcify.model.tasks import Alarm, DueDate, ListId, Member, MemberId, Task, TaskUid
@@ -88,6 +88,7 @@ def instance_after(
     action: CreateAction,
     template: Template,
     members: Collection[Member],
+    tasks: Collection[Task],
     *,
     uid: TaskUid,
     at: datetime,
@@ -95,7 +96,8 @@ def instance_after(
 ) -> Task:
     """The instance of ``template``, the one ``action`` creates, that follows ``previous`` at ``at``. Not yet written.
 
-    Raises ``OverflowError`` as ``next_due`` and ``offset_due`` do.
+    ``tasks`` is the local copy, which says whose turn it is. Raises ``OverflowError`` as ``next_due`` and
+    ``offset_due`` do.
     """
     match action.due:
         case ScheduleDue():
@@ -107,7 +109,7 @@ def instance_after(
         uid=uid,
         list_id=template.list_id if action.list_id is None else action.list_id,
         due=due,
-        assignee=next_assignee(template.assignee, previous.assignee, members),
+        assignee=assignee_in_turn(template, tasks, members, just_finished=previous),
         prev_uid=previous.uid,
     )
 
@@ -118,7 +120,13 @@ def skip_uid(skipped: TaskUid) -> TaskUid:
 
 
 def next_after_skip(
-    instance: Task, template: Template, members: Collection[Member], *, skipped: datetime, timezone: ZoneInfo
+    instance: Task,
+    template: Template,
+    members: Collection[Member],
+    tasks: Collection[Task],
+    *,
+    skipped: datetime,
+    timezone: ZoneInfo,
 ) -> Task | None:
     """The instance that follows ``instance``, one of ``template``, when it is skipped at ``skipped``.
 
@@ -137,7 +145,7 @@ def next_after_skip(
     uid = skip_uid(instance.uid)
     past_the_last_year = f'the instance after task {instance.uid!r} would be due past the year 9999'
     try:
-        task = instance_after(instance, action, template, members, uid=uid, at=skipped, timezone=timezone)
+        task = instance_after(instance, action, template, members, tasks, uid=uid, at=skipped, timezone=timezone)
     except OverflowError as error:
         raise UnwritableTask(past_the_last_year) from error
     # a calendar schedule gives no due date only when it has no point left

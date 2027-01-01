@@ -274,7 +274,7 @@ def test_the_alarm_is_copied_only_with_a_due_date(schedule: Schedule, due: Actio
 
 
 @pytest.mark.parametrize('created', ['bins', 'other'], ids=['its own template', 'another template'])
-def test_a_rotation_follows_the_assignee_at_completion(created: TemplateId):
+def test_a_rotation_counts_from_the_newest_instance_as_it_is_held(created: TemplateId):
     async def run():
         # the rule is that of the template the instance is made from, not of the one with the action
         templates = {
@@ -285,11 +285,76 @@ def test_a_rotation_follows_the_assignee_at_completion(created: TemplateId):
         world, _ = await real_world(*templates.values())
         async with started(world):
             _ = await world.add('bin', 'bins', assignee='a')
-            _ = await world.change('bin', assignee='b')
+            newest = 'bin' if created == 'bins' else 'last'
+            if newest != 'bin':
+                _ = await world.add(newest, created, assignee='a')
+            _ = await world.change(newest, assignee='b')
             _ = await world.complete('bin')
             await world.settle()
 
             assert follow_ups(world)[created].assignee == 'c'
+
+    asyncio.run(run())
+
+
+def test_completing_an_older_instance_gives_the_turn_after_the_newest():
+    async def run():
+        world, _ = await real_world(replace(made_from('bins', create('bins')), assignee=ROTATION))
+        async with started(world):
+            _ = await world.add('bin', 'bins', assignee='a', created=EARLIER)
+            _ = await world.add('newer', 'bins', assignee='b', created=NOON)
+            _ = await world.complete('bin')
+            await world.settle()
+
+            assert follow_ups(world)['bins'].assignee == 'c'
+
+    asyncio.run(run())
+
+
+def test_completing_again_after_an_un_completion_gives_the_same_turn():
+    async def run():
+        world, _ = await real_world(replace(made_from('bins', create('bins')), assignee=ROTATION))
+        async with started(world):
+            await complete_bin(world, assignee='a')
+            assert follow_ups(world)['bins'].assignee == 'b'
+            _ = await world.reopen('bin')
+            await world.settle()
+            assert follow_ups(world) == {}
+
+            _ = await world.complete('bin')
+            await world.settle()
+
+            assert follow_ups(world)['bins'].assignee == 'b'
+
+    asyncio.run(run())
+
+
+def test_a_retried_create_reads_the_newest_instance_again():
+    async def run():
+        world, store = await real_world(replace(made_from('bins', create('bins')), assignee=ROTATION))
+        async with started(world):
+            _ = await world.add('bin', 'bins', assignee='a')
+            store.refusals['bins'] = StoreError('down')
+            _ = await world.complete('bin')
+            await world.settle()
+            _ = await world.change('bin', assignee='b')
+            store.refusals.clear()
+
+            await world.sync()
+
+            assert follow_ups(world)['bins'].assignee == 'c'
+
+    asyncio.run(run())
+
+
+def test_two_creates_of_one_completion_take_two_turns():
+    async def run():
+        twice = made_from('bins', create('bins'), create('bins'))
+        world, _ = await real_world(replace(twice, assignee=ROTATION))
+        async with started(world):
+            await complete_bin(world, assignee='a')
+
+            assert [task.assignee for task in world.state.tasks() if task.is_open] == ['b', 'c']
 
     asyncio.run(run())
 

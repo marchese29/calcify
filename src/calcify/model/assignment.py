@@ -4,7 +4,8 @@ from collections.abc import Collection
 from dataclasses import replace
 
 from calcify.model.tasks import Member, MemberId, Task
-from calcify.model.templates import AssigneeRule, FixedAssignee, NoAssignee, RotationAssignee
+from calcify.model.templates import AssigneeRule, FixedAssignee, NoAssignee, RotationAssignee, Template
+from calcify.model.turns import newest_instance
 
 
 class UnknownMember(ValueError):
@@ -19,6 +20,14 @@ def assign(task: Task, assignee: MemberId | None, members: Collection[Member]) -
     if assignee is not None and all(member.id != assignee for member in members):
         raise UnknownMember(f'not a current member: {assignee!r}')
     return replace(task, assignee=assignee)
+
+
+def assignee_in_turn(
+    template: Template, tasks: Collection[Task], members: Collection[Member], *, just_finished: Task | None
+) -> MemberId | None:
+    """Who a new instance of ``template`` goes to, by its rule and who has its newest instance in ``tasks``."""
+    newest = newest_instance(tasks, template.id, just_finished=just_finished)
+    return next_assignee(template.assignee, None if newest is None else newest.assignee, members)
 
 
 def next_assignee(rule: AssigneeRule, previous: MemberId | None, members: Collection[Member]) -> MemberId | None:

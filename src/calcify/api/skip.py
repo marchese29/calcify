@@ -99,7 +99,8 @@ async def _next_instance(context: Context, task: Task) -> Task | None:
         return None
     members = await run_in_threadpool(context.database.members)
     skipped = datetime.fromtimestamp(int(context.clock()), UTC)
-    return next_after_skip(task, template, members, skipped=skipped, timezone=context.timezone)
+    tasks = context.reader.tasks()
+    return next_after_skip(task, template, members, tasks, skipped=skipped, timezone=context.timezone)
 
 
 async def _ensure_exists(context: Context, following: Task) -> _Following:

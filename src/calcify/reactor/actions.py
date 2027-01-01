@@ -178,7 +178,14 @@ class TaskActions:
             raise NotFound(f'there is no template {action.template_id!r}')
         members = await self._definitions.members()
         task = instance_after(
-            completion.instance, action, template, members, uid=uid, at=completion.at, timezone=self._timezone
+            completion.instance,
+            action,
+            template,
+            members,
+            self._reader.tasks(),
+            uid=uid,
+            at=completion.at,
+            timezone=self._timezone,
         )
         try:
             await self._follow_ups.create(task, completion)

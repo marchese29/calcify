@@ -1,7 +1,7 @@
 """Tasks, task lists and members."""
 
 from dataclasses import dataclass, field
-from datetime import UTC, date, datetime, time
+from datetime import UTC, date, datetime, time, timedelta
 from enum import StrEnum
 from zoneinfo import ZoneInfo
 
@@ -43,6 +43,11 @@ UTC_EPOCH = datetime(1970, 1, 1, tzinfo=UTC)
 def at_midnight(value: DueDate, timezone: ZoneInfo) -> datetime:
     """``value`` as a time, a day meaning its midnight in ``timezone``."""
     return value if isinstance(value, datetime) else datetime.combine(value, time(), timezone)
+
+
+def age_rank(created: datetime | None) -> tuple[bool, timedelta]:
+    """Greater for a later ``created``, and least without one."""
+    return (False, timedelta()) if created is None else (True, created - UTC_EPOCH)
 
 
 def start_refusal(start: DueDate, due: DueDate, timezone: ZoneInfo) -> str | None:

@@ -1,33 +1,34 @@
 # Phase 5 report: server features for the web client
 
-Date: 2027-01-01. Phase epic: `calcify-dtz`. Main at `0535de2` when the gate ran.
+Date: 2027-01-01. Phase epic: `calcify-dtz`. Main at `6259f89` when the gate ran.
 
 **This is a partial report. The gate does not pass.**
 
-It replaces the partial report of the earlier run (main at `ed00e39`).
+It replaces the partial report of the second run (main at `0535de2`).
 
 ## Summary
 
-- 26 of the phase's 29 stories are merged, in 26 pull requests (#89 to #91,
-  #93, #95, #96, #98 to #101, #103, #104, #106 to #116, #119 to #121). Seven of
-  them merged in this run: 2.3, 2.4 and 6.1 to 6.3.
-- The earlier escalation is settled. Dan chose to correct the plan's wording
-  for `calcify-dtz.2.3` (`f084fb8`), and the story merged as #115.
-  `calcify-dtz.2.4` merged after it as #116. E5.2 is done.
-- E5.6, editing a live chore, now has its epic plan (`88d514d`) and six
-  stories. Three are merged. The other three are not:
-  - `calcify-dtz.6.4` is escalated. Its pull request (#122) conflicts with its
-    base in `tests/test_pinned_day.py`, so GitHub ran no checks on it.
-  - `calcify-dtz.6.5` (#123) is reviewed and its checks pass, but it stacks on
-    6.4.
-  - `calcify-dtz.6.6` did not start. It stacks on 6.5.
+- 27 of the phase's 29 stories are merged, in 27 pull requests (#89 to #91,
+  #93, #95, #96, #98 to #101, #103, #104, #106 to #116, #119 to #122). One of
+  them merged in this run: 6.4.
+- The escalation of `calcify-dtz.6.4` is settled. Main was merged into its
+  branch, the pull request was pointed at main, the checks ran, and it merged
+  as #122.
+- The last two stories of E5.6 are written and reviewed, and neither is
+  merged:
+  - `calcify-dtz.6.5` (#123) is escalated. Its pull request conflicts with
+    its base in `docs/decisions/phase-5/calcify-dtz.6.md`, so GitHub ran no
+    checks on its head.
+  - `calcify-dtz.6.6` (#124) is approved and its four checks pass, but it
+    stacks on 6.5.
 - The phase test on main: 4 of 5 tests pass. `test_editing_a_live_chore`
   fails, and it is the work of 6.6.
 - The Stalwart check was skipped, since the gate does not pass.
-- Triage deferred 2 findings in the whole phase, both in the earlier run. One
+- Triage deferred 2 findings in the whole phase, both in the first run. One
   is closed as done and the other is open. This run's tidy changed nothing.
-- Reviewers noted 3 design gaps. Triage settled two as rework and accepted the
-  third as it is.
+- Reviewers noted 5 design gaps. Triage settled four as rework and accepted
+  one as it is. The rework for the fifth, found in 6.5, is on its branch and
+  not on main.
 - `calcify-dtz.1` to `calcify-dtz.5` are closed. `calcify-dtz.6` and
   `calcify-dtz` stay open.
 
@@ -67,10 +68,18 @@ action or another client set is kept. An open task's new due date is worked
 out once for each edit, and a second edit that arrives while the first write
 still waits merges with it.
 
-Not built: a new due rule, schedule or assignee rule does not yet reach open
-tasks by the phase's rules (6.4 and 6.5, written and not merged), and an edit
-can not yet say whether it reaches open tasks at all: `PATCH
-/api/templates/{id}` refuses `change_open_instances` (6.6, not started).
+New in this run: an edit of the due rule or the schedule reaches open tasks
+by the phase's rules. An edit of the due rule alone keeps a task's schedule
+date and applies the new rule to it. A changed schedule, a former "no
+deadline" or a missing due date is worked out afresh. A one-time task follows
+the due rule but not a schedule edit, and never sets the chore's first date.
+Each edit carries the time it was saved, so a task made since the edit does
+not get the window twice.
+
+Not built on main: a new assignee rule does not yet reach open tasks (6.5,
+written and not merged), and an edit can not yet say whether it reaches open
+tasks at all: `PATCH /api/templates/{id}` refuses `change_open_instances`
+(6.6, written and not merged).
 
 | Unit | What it added | Stories (PR, review) |
 |---|---|---|
@@ -80,10 +89,10 @@ can not yet say whether it reaches open tasks at all: `PATCH
 | E5.3 Task states (`calcify-dtz.3`) | State and blocked reason in the codec and the API; the next instance returned from a skip; written ETags kept for the API; unskip | 3.1 (#95), 3.2 (#98), 3.3 (#99), 3.5 (#101), approved without final review; 3.4 (#100), approved |
 | E5.4 Chores own their turns and history (`calcify-dtz.4`) | The one-time mark and a task's times; finished tasks by time and by template; the assignee rule on the template; rotation from the newest instance; "Do one now" | 4.1 (#103), 4.2 (#104), approved without final review; 4.3 (#106), 4.4 (#107), 4.5 (#108), approved |
 | E5.5 Deadlines and schedules (`calcify-dtz.5`) | Postpone keeps the time; short-month fall-back; months after completion; the due rule; the weekend rule; the first date | 5.1 (#109), 5.2 (#110), 5.5 (#113), approved without final review; 5.3 (#111), 5.4 (#112), 5.6 (#114), approved |
-| E5.6 Editing a live chore (`calcify-dtz.6`) | The schedule preview; an edit writes only the fields it changed; one due date for each edit | 6.1 (#119), 6.2 (#120), approved without final review; 6.3 (#121), approved. 6.4 (#122) escalated. 6.5 (#123) approved, not merged. 6.6 not started |
+| E5.6 Editing a live chore (`calcify-dtz.6`) | The schedule preview; an edit writes only the fields it changed; one due date for each edit; a new due rule or schedule carried to open instances | 6.1 (#119), 6.2 (#120), 6.4 (#122), approved without final review; 6.3 (#121), approved. 6.5 (#123) approved without final review, escalated. 6.6 (#124) approved, not merged |
 
 "Approved without final review" is the review result the workflow recorded for
-15 of the 26 merged stories.
+16 of the 27 merged stories, and for 6.5.
 
 The front-end foundation stories (`calcify-c9e`, #92, #94, #97, #102, #105,
 #117) and its follow-up `calcify-3yb` (#118) merged during the same hours.
@@ -110,7 +119,8 @@ src/calcify/
     pattern.py           the pattern of a calendar schedule: the short-month fall-back, the weekend rule, START_YEARS
     duration.py          lengths of time in calendar terms, now with months
     instances.py         a new instance from its template; the follow-up of a skip; which copied fields an edit changed
-    turns.py             new: which instance of a template is the newest, the one a rotation counts from
+    changes.py           what changed in the templates; an edit now carries the time it was saved
+    turns.py             new: the order of a template's instances, and the newest, the one a rotation counts from
     first_dates.py       new: saving the first date a calendar schedule gains
     kept_etags.py        new: whether anybody has touched an instance since calcify made it
     config.py            the config as the model sees it, with only_lists
@@ -123,7 +133,7 @@ src/calcify/
   state/, sources/       unchanged
   reactor/
     happened.py          what happened to a task; a one-time task runs no action
-    actions.py           what actions and a template edit write: the changed fields, one due date for each edit, merged waiting writes
+    actions.py           what actions and a template edit write: the changed fields, the due date table of an edit, merged waiting writes
     steps.py             the failure rule for task writes; a waiting rewrite names its fields and the writes it replaces
     follow_ups.py        the instance that follows another
   db/
@@ -134,6 +144,7 @@ src/calcify/
     schemas.py           request and response shapes, with the phase's new ones
     wire.py              the model on the wire; the snapshot has the timezone
     template_bodies.py   template request bodies as model objects; shared with the schedule preview
+    template_catalog.py  the stored templates and their changes; times each edit by the clock a new task's created comes from
     tasks.py             task mutations, now with start, block and unblock, and unskip
     skip.py              skip, which returns the next instance, and taking a skip back
     history.py           the chain behind a task, and now the tasks finished since a time
@@ -160,8 +171,8 @@ stories directly under the phase epic. Every item below is marked "decided by
 triage" in its file, with the date 2026-12-31 or 2027-01-01. The two deferred
 items are under [Deferred findings](#deferred-findings).
 
-The decisions for 6.4 and 6.5 are on their branches and not on main. They are
-not listed here.
+The decisions for 6.5 are on its branch and not on main. They are listed
+apart, at the end of this section. 6.6 recorded none.
 
 ### Stories directly under the phase epic (`calcify-dtz.md`)
 
@@ -244,31 +255,53 @@ not listed here.
 - `rewrites` resolves the waiting rewrites of the edited template once, and a new write takes the place of every one that belongs to its instance: `Write.replaces` names all of them. A test has a UID in two lists. (decided by triage)
 - `test_a_second_edit_merges_after_the_instance_moved_list` counts the tries of the pass after the second edit. (decided by triage)
 - A test has a write fail after an edit saved a first date, and shows that later tries change neither the first date nor the due date. (decided by triage)
+- From 6.4: an edit saves a first date only when at least one open ordinary instance has its schedule date worked out afresh (phase plan 1.7). An edit of only the due rule whose open instances all keep their schedule date leaves `starts` `null` and tells no `TemplateStarted`. (decided by triage)
+- From 6.4: one named step in `src/calcify/reactor/actions.py`, `_kept_occurrence`, answers which occurrence an open instance keeps through an edit, if any. The date calculation and the first date rule both ask it, so the rows of the table in epic plan 2.4 are in one place. (decided by triage)
+- From 6.4: "changes nothing an instance has" (epic plan 2.3) is judged for each instance, not for the edit as a whole. `rewrites` builds no write for an open instance when the edit changed none of the five copied fields and gives that instance no occurrence, and a write that waits for it stays as it is, with its step and its failed tries. See [Design gaps](#design-gaps-reviewers-noted). (decided by triage)
+- From 6.4: a parametrized test's table holds only what differs between its cases. (decided by triage)
 - Rule: a test that claims two edits merge into one waiting write tells one waiting write from two. (decided by triage)
 - Rule: a test of `preview` compares the whole list of pairs. (decided by triage)
 - Rule: a comment in a test names what it is about and does not lean on the comment of the test before it. (decided by triage)
+
+### Not on main: the decisions of 6.5
+
+These are in `docs/decisions/phase-5/calcify-dtz.6.md` on the branch of
+`calcify-dtz.6.5` (head `12525e1`), and the branch of 6.6 carries them too.
+They bind nothing on main until #123 merges.
+
+- Accepted: S5 adds the field `reassigns` to `Rewrite` in `src/calcify/reactor/steps.py`, a file outside its list. A waiting write has to say that it gives the instance an assignee, so that a later edit that merges with it carries that on. (decided by triage)
+- The tests that an order of instances without `CREATED` follows `X-CALCIFY-PREV` use UIDs that sort against the links. (decided by triage)
+- The lost-answer case of `test_a_retried_write_gives_the_same_turn` compares the server's copy of the instance before and after the retry, ETag included. (decided by triage)
+- `TaskActions._rewrite` reads the members only for a rewrite that reassigns. (decided by triage)
+- `dealt_assignee` in `src/calcify/model/assignment.py` deals one turn for each UID, not for each list and UID. See [Design gaps](#design-gaps-reviewers-noted). (decided by triage)
+- Rule: a test that an order follows `X-CALCIFY-PREV` links gives the instances UIDs that sort the other way. (decided by triage)
 
 ## Escalations
 
 | Story | Reason | Bead | State |
 |---|---|---|---|
 | `calcify-dtz.2.3` | Approach or behavior change. Criterion 6 asked for `timezone` as a required field of `Snapshot` in the OpenAPI schema, but no event shape has ever been in that schema | `calcify-dtz.2.3`, closed | Settled. Dan chose to correct the plan's wording (`f084fb8`, `docs/plans/phase-5/calcify-dtz.2.md`, S3 criterion 6). Merged as #115 |
-| `calcify-dtz.6.4` | CI check failed: no checks ran on #122, so it is neither green nor red. The pull request conflicts with its base in `tests/test_pinned_day.py` (`mergeable=CONFLICTING`), and GitHub runs no pull request workflow on a conflicting pull request. Its base is still the branch of 6.3, which is merged | `calcify-dtz.6.4`, in progress, label `human`; the full note is on the bead | Open |
+| `calcify-dtz.6.4` | CI check failed: no checks ran on #122. The pull request conflicted with its base in `tests/test_pinned_day.py`, and GitHub runs no pull request workflow on a conflicting pull request | `calcify-dtz.6.4`, closed. It still has the label `human` | Settled. Main was merged into the branch (`22179f3`), #122 was pointed at main, and it merged at `6259f89` |
+| `calcify-dtz.6.5` | CI check failed: no checks have run on the head of #123, `12525e1`, so it is neither green nor red. The pull request conflicts with its base (`mergeable=CONFLICTING`) in `docs/decisions/phase-5/calcify-dtz.6.md`. Its base is still the branch of 6.4, which is merged | `calcify-dtz.6.5`, in progress, label `human`; the full note is on the bead | Open |
 
-On `calcify-dtz.6.4`: the review approved the story after one cycle. The
-conflict is not with the story's own work. `tests/test_pinned_day.py` came to
-main from the front-end foundation (#117 and #118) while the stack was being
-built. The bead's note gives the next step: merge main into the story branch,
-resolve `tests/test_pinned_day.py`, point #122 at main, push, and wait for the
-checks. Nothing was changed on the branch. Head is `b369081`, in the worktree
-`.worktrees/calcify-dtz.6.4`.
+On `calcify-dtz.6.5`: the review approved the story after one cycle. The
+conflict is not with the story's code. Both 6.4 and 6.5 added lines at the
+same place in the decisions file, and 6.4 gained two more after 6.5 branched
+from it. `src/calcify/reactor/actions.py` and both `tests/reactor` files
+merge cleanly, by the trial merge noted on the bead. The only checks on the
+branch are for the older commit `c8c3b73`, all passing. They do not cover
+`5327149`, "Deal one turn to an instance held in two lists", the rework for
+the design gap below. The bead's note gives the next step: bring the branch up
+to date without a force push, resolve the decisions file, point #123 at main,
+push, and wait for the checks. Nothing was changed on the branch. It is in the
+worktree `.worktrees/calcify-dtz.6.5`.
 
 What the escalation holds up:
 
-- `calcify-dtz.6.5` (#123), approved, with all four checks green against the
-  branch of 6.4. Head `c8c3b73`, in `.worktrees/calcify-dtz.6.5`. In progress.
-- `calcify-dtz.6.6`, open and not started. It is the story that makes the last
-  phase test pass.
+- `calcify-dtz.6.6` (#124), approved after no rework cycle, with all four
+  checks green (lint, test, stalwart, browser) against the branch of 6.5.
+  Head `1860077`, in `.worktrees/calcify-dtz.6.6`. In progress. It is the
+  story that makes the last phase test pass.
 
 ## Design gaps reviewers noted
 
@@ -276,31 +309,34 @@ What the escalation holds up:
 |---|---|---|
 | `calcify-dtz.1.2` | A due window had no upper limit, unlike the interval beside it (plan 1.1) | Rework agreed by triage, in `calcify-dtz.1.md`. On main `DueWindow` in `src/calcify/model/templates.py` refuses more than 36525 days. No bead |
 | `calcify-dtz.5.1` | A task held at an unreadable time could no longer be postponed to a day, and the message blamed the day | Rework agreed by triage, in `calcify-dtz.5.md`. The day is taken as it is, with no time of day, as before the story, and `postponed` raises `UnwritableTask` only for the day or time asked for. No bead |
-| `calcify-dtz.6.1` | The schedule preview refuses a day in range when the pattern's first date falls after 2199 (`src/calcify/model/schedules.py:132`; `tests/test_api_schedules.py:54-55`) | Accepted by triage, in `calcify-dtz.6.md`. A Start of such a template on that day is refused the same way, and the preview shows what a Start would give. The test has the case as "no first date to give". No bead |
+| `calcify-dtz.6.1` | The schedule preview refuses a day in range when the pattern's first date falls after 2199 (`src/calcify/model/schedules.py`; `tests/test_api_schedules.py`) | Accepted by triage, in `calcify-dtz.6.md`. A Start of such a template on that day is refused the same way, and the preview shows what a Start would give. The test has the case as "no first date to give". No bead |
+| `calcify-dtz.6.4` | A schedule edit replaces a one-time instance's waiting write with an identical one (`rewrites` and `_occurrence_again` in `src/calcify/reactor/actions.py`; `_apply` in `src/calcify/reactor/reactor.py`; epic plan 2.3 and 2.4) | Rework agreed by triage, in `calcify-dtz.6.md`, and on main (`36b9b1c`). `rewrites` builds no write for an instance the edit changes nothing on, and a write that waits for it stays as it is, with its failed tries. A test in `tests/reactor/test_applying_edits.py` tells this by the tries of the waiting write. No bead |
+| `calcify-dtz.6.5` | An instance held in two lists during a move takes two turns of the rotation (`dealt_assignee` in `src/calcify/model/assignment.py`; epic plan 2.5, which is silent on it; the S3 decision on `Write.replaces`) | Rework agreed by triage, on the branch of 6.5 only (`5327149`, decision in `12525e1`): one turn for each UID, so both copies get the same member. Not on main, and no checks have run on it. No bead |
 
 ## Deferred findings
 
 Found by `bd list --label phase:5`, by `discovered-from` links into
-`calcify-dtz` and its children, and by reading the open beads created from
-2026-12-31 on. This run found no new one: the Deferred section of
-`calcify-dtz.6.md` is empty, and so is that of `calcify-dtz.2.md`. The tidy
-changed nothing in this run. The changes below are those of the earlier run.
+`calcify-dtz` and its children, and by reading the beads created from
+2026-12-30 on. This run found no new one: no bead was created since the second
+run, and the Deferred section of `calcify-dtz.6.md` is empty on main and on
+the branches of 6.5 and 6.6. The tidy changed nothing in this run. The changes
+below are those of the first run.
 
 | Bead | Found in | Finding | What the tidy changed |
 |---|---|---|---|
-| `calcify-yno` | `calcify-dtz.4.2` | The rule for ordering by `created` was `_age_rank`, private to `api/history.py`, and S4 needed it in the model | Closed as done by `calcify-dtz.4.4` in the earlier run (`5cfe8ee`): `age_rank` is in `src/calcify/model/tasks.py`, and both `api/history.py` and `model/turns.py` use it. Left alone in this run |
+| `calcify-yno` | `calcify-dtz.4.2` | The rule for ordering by `created` was `_age_rank`, private to `api/history.py`, and S4 needed it in the model | Closed as done by `calcify-dtz.4.4` in the first run (`5cfe8ee`): `age_rank` is in `src/calcify/model/tasks.py`, and both `api/history.py` and `model/turns.py` use it. Left alone in this run |
 | `calcify-j3t` | `calcify-dtz.5.2` | `test_the_search_for_points_is_bounded` in `tests/test_pattern.py` proves the bound with a wall clock | Left alone, open, P3. No later story did it: the `perf_counter() - began < 2` assertion is still on main, at line 172. Label and link were already there |
 
 The four bugs found by the front-end gap analysis before the phase, each
 attached to the epic that was to fix it. All four were labelled and closed in
-the earlier run, and were left alone in this one:
+the first run, and were left alone in this one:
 
 | Bead | Epic | Bug | What the tidy changed |
 |---|---|---|---|
-| `calcify-g9w` | `calcify-dtz.2` | A failed sign-in shows raw JSON | Earlier run: label added, closed as done by `calcify-dtz.2.2` (the callback in `src/calcify/api/auth.py` redirects to `/sign-in-failed.html`) |
-| `calcify-ec8` | `calcify-dtz.4` | An extra task for a stopped chore restarts its schedule | Earlier run: label added, closed as done by `calcify-dtz.4.5` (`one_time` in `src/calcify/api/templates.py`; `src/calcify/reactor/happened.py` runs no action for a one-time task) |
-| `calcify-bfd` | `calcify-dtz.5` | Postponing a task with a time of day drops the time | Earlier run: label added, closed as done by `calcify-dtz.5.1` (`postponed` in `src/calcify/model/schedules.py`) |
-| `calcify-1pp` | `calcify-dtz.5` | A chore on the 29th to 31st skips short months | Earlier run: label added, closed as done by `calcify-dtz.5.2` (`_points` in `src/calcify/model/pattern.py`) |
+| `calcify-g9w` | `calcify-dtz.2` | A failed sign-in shows raw JSON | First run: label added, closed as done by `calcify-dtz.2.2` (the callback in `src/calcify/api/auth.py` redirects to `/sign-in-failed.html`) |
+| `calcify-ec8` | `calcify-dtz.4` | An extra task for a stopped chore restarts its schedule | First run: label added, closed as done by `calcify-dtz.4.5` (`one_time` in `src/calcify/api/templates.py`; `src/calcify/reactor/happened.py` runs no action for a one-time task) |
+| `calcify-bfd` | `calcify-dtz.5` | Postponing a task with a time of day drops the time | First run: label added, closed as done by `calcify-dtz.5.1` (`postponed` in `src/calcify/model/schedules.py`) |
+| `calcify-1pp` | `calcify-dtz.5` | A chore on the 29th to 31st skips short months | First run: label added, closed as done by `calcify-dtz.5.2` (`_points` in `src/calcify/model/pattern.py`) |
 
 None of the four has a `discovered-from` link. They came from the gap analysis
 and not from a story, and neither their text nor a decisions file names a
@@ -316,11 +352,11 @@ alone:
 
 ## Phase test
 
-On main at `0535de2`, after `git pull` and `uv sync --locked`, on Radicale:
+On main at `6259f89`, after `git pull` and `uv sync --locked`, on Radicale:
 
 ```
 uv run pytest phase_tests/test_phase_5.py --runxfail
-1 failed, 4 passed in 10.98s
+1 failed, 4 passed in 11.07s
 ```
 
 | Test | Result | Why |
@@ -337,22 +373,23 @@ without `--runxfail`. The other four markers are gone.
 ## Stalwart run
 
 Not run. The gate skips the Stalwart check when it does not pass. CI ran both
-the Radicale and the Stalwart jobs on each of the merged pull requests.
+the Radicale and the Stalwart jobs on each of the merged pull requests, and on
+#124 against the branch of 6.5.
 
 ## Beads at the gate
 
 Closed, since every story under them is closed: `calcify-dtz.1`,
-`calcify-dtz.3`, `calcify-dtz.4` and `calcify-dtz.5` in the earlier run, and
-`calcify-dtz.2` in this one.
+`calcify-dtz.3`, `calcify-dtz.4` and `calcify-dtz.5` in the first run, and
+`calcify-dtz.2` in the second. This run closed none.
 
-Left open: `calcify-dtz.6` (6.4 and 6.5 in progress, 6.6 open) and
-`calcify-dtz` itself, which Dan closes when he says go.
+Left open: `calcify-dtz.6` (6.5 and 6.6 in progress) and `calcify-dtz`
+itself, which Dan closes when he says go.
 
 ## To finish the phase
 
-1. Bring #122 up to date: merge main into the branch of 6.4, resolve
-   `tests/test_pinned_day.py`, point the pull request at main, and let the
-   checks run.
-2. Run the phase workflow again. It picks up the worktrees of 6.4 and 6.5,
-   then runs 6.6.
+1. Bring #123 up to date: merge main into the branch of 6.5, resolve
+   `docs/decisions/phase-5/calcify-dtz.6.md` by keeping both sets of lines,
+   point the pull request at main, and let the checks run.
+2. Run the phase workflow again. It picks up the worktrees of 6.5 and 6.6.
+   #124 will need the same once 6.5 is merged.
 3. Run this gate again, with the Stalwart check.

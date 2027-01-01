@@ -1,18 +1,22 @@
-"""The history route, over a local copy of an in-memory store."""
+"""The routes for history and finished tasks, over a local copy of an in-memory store."""
 
 import asyncio
 from collections.abc import Callable
 from dataclasses import replace
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
+from itertools import permutations
+from urllib.parse import urlencode
+from zoneinfo import ZoneInfo
 
 import httpx2
 import pytest
 from fastapi.testclient import TestClient
 
 from calcify.api import Context
+from calcify.api.history import finished_since
 from calcify.api.wire import wire_task
 from calcify.app import app
-from calcify.model.tasks import ListId, Task, TaskList, TaskStatus, TaskUid
+from calcify.model.tasks import ListId, Task, TaskList, TaskState, TaskStatus, TaskUid
 from tests.state.helpers import CHORES, ERRANDS, WatchedStore, pending, task
 from tests.support.api import every_field_task, serving_tasks, session_cookie
 from tests.support.task_store import InMemoryTaskStore
@@ -255,3 +259,134 @@ def test_a_history_with_a_dead_session_is_refused(attached: Context, dead_token:
     response = TestClient(app).get(url('unknown'), headers=session_cookie(dead_token))
 
     assert response.status_code == 401
+
+
+NOON = datetime(2027, 1, 5, 12, tzinfo=UTC)
+A_SECOND = timedelta(seconds=1)
+
+
+def done(
+    uid: TaskUid, at: datetime | None = NOON, list_id: ListId = CHORES.id, created: datetime | None = None
+) -> Task:
+    return replace(task(uid, list_id, COMPLETED), completed=at, created=created)
+
+
+def finished_url(**query: str) -> str:
+    return f'/api/tasks/finished?{urlencode({"since": NOON.isoformat(), **query})}'
+
+
+def test_tasks_of_one_time_go_by_creation_then_uid_and_list_whatever_order_they_are_in():
+    newest_first = [
+        done('z', NOON + A_SECOND),
+        done('d', created=NOON),
+        done('a', created=NOON - A_SECOND),
+        done('b'),
+        done('b', list_id=ERRANDS.id),
+        done('c'),
+    ]
+
+    for held in permutations(newest_first):
+        assert finished_since(held, NOON, None) == newest_first
+
+
+def test_the_two_passes_of_a_repeated_hour_are_told_apart():
+    first = datetime(2026, 11, 1, 1, 30, tzinfo=ZoneInfo('America/Los_Angeles'))
+    second = first.replace(fold=1)
+    # `a` would come first were the two taken for the same time
+    earlier, later = done('a', first), done('b', second)
+
+    for held in permutations([earlier, later]):
+        assert finished_since(held, first, None) == [later, earlier]
+    assert finished_since([earlier, later], second.replace(minute=15), None) == [later]
+
+
+def test_every_finished_task_is_given_whole_newest_first_with_when_it_finished(
+    store: InMemoryTaskStore, get: Callable[[str], httpx2.Response]
+):
+    full = replace(
+        every_field_task(CHORES.id, 'full', ''),
+        status=COMPLETED,
+        completed=NOON + 3 * A_SECOND,
+        template_id='bins',
+        one_time=True,
+    )
+    skipped = replace(
+        task('skipped', ERRANDS.id, CANCELLED),
+        modified=NOON + 2 * A_SECOND,
+        state=TaskState.BLOCKED,
+        blocked_reason='No bags',
+    )
+    untimed = replace(task('untimed', GARDEN.id, COMPLETED), modified=NOON + A_SECOND)
+    held = hold(
+        store,
+        untimed,
+        full,
+        skipped,
+        replace(task('open'), completed=NOON, modified=NOON),
+        replace(task('no-time', status=CANCELLED), completed=NOON),
+    )
+
+    response = get(finished_url())
+
+    assert response.status_code == 200
+    assert response.json() == [
+        {**wire_task(each).model_dump(mode='json'), 'finished_at': at}
+        for each, at in [
+            (held[1], '2027-01-05T12:00:03Z'),
+            (held[2], '2027-01-05T12:00:02Z'),
+            (held[0], '2027-01-05T12:00:01Z'),
+        ]
+    ]
+    assert (response.json()[1]['state'], response.json()[1]['blocked_reason']) == (None, None)
+
+
+@pytest.mark.parametrize('since', ['2027-01-05T12:00:00Z', '2027-01-05T04:00:00-08:00'], ids=['utc', 'offset'])
+def test_since_is_an_instant_and_is_itself_included(
+    store: InMemoryTaskStore, get: Callable[[str], httpx2.Response], since: str
+):
+    _ = hold(store, done('at'), done('before', NOON - A_SECOND))
+
+    response = get(finished_url(since=since))
+
+    assert [each['uid'] for each in response.json()] == ['at']
+
+
+@pytest.mark.parametrize(('template', 'listed'), [('deleted', ['of-it']), ('unknown', [])])
+def test_a_template_keeps_the_tasks_that_carry_its_id(
+    store: InMemoryTaskStore, get: Callable[[str], httpx2.Response], template: str, listed: list[TaskUid]
+):
+    _ = hold(store, replace(done('of-it'), template_id='deleted'), replace(done('other'), template_id='bins'))
+    _ = hold(store, done('one-off'))
+
+    response = get(finished_url(template=template))
+
+    assert response.status_code == 200
+    assert [each['uid'] for each in response.json()] == listed
+
+
+@pytest.mark.parametrize(
+    'query',
+    ['', 'since=', 'since=yesterday', 'since=2027-01-05', 'since=2027-01-05T12:00:00'],
+    ids=['left out', 'empty', 'no time', 'a day', 'no offset'],
+)
+def test_finished_tasks_need_a_usable_since(get: Callable[[str], httpx2.Response], query: str):
+    assert get(f'/api/tasks/finished?{query}').status_code == 422
+
+
+def test_finished_tasks_are_read_from_the_copy_alone(attached: Context):
+    async def main():
+        store = WatchedStore()
+        _ = hold(store, done('t'))
+        async with serving_tasks(attached, store) as (client, state):
+            async with state.subscribe() as subscription:
+                store.reachable = False
+                loads, lookups = list(store.loads), store.lookups
+
+                response = await client.get(finished_url())
+
+                assert response.status_code == 200
+                assert [each['uid'] for each in response.json()] == ['t']
+                assert (store.writes, store.calls, store.loads, store.lookups) == ([], [], loads, lookups)
+                assert await pending(subscription) == []
+
+    asyncio.run(main())

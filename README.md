@@ -13,8 +13,10 @@ session. Sign-in through OpenID Connect, `GET /api/me`, `POST /auth/logout`, the
 `PATCH` and `DELETE /api/lists/{list}/tasks/{uid}`, `POST .../complete`,
 `POST .../reopen` and `POST .../postpone` on a task, `POST /api/templates`, `PATCH` and
 `DELETE /api/templates/{id}`, starting a template with
-`POST /api/templates/{id}/instances`, skipping a task and reading its history, and
-`GET /api/status`, which says how syncing is going, are implemented. A task can
+`POST /api/templates/{id}/instances`, skipping a task and reading its history,
+`GET /api/tasks/finished`, which lists the tasks completed or skipped since a
+given time, and `GET /api/status`, which says how syncing is going, are
+implemented. A task can
 be started, blocked and unblocked with `PATCH`. A skip can be taken back, which
 removes the next instance unless somebody changed it or calcify was restarted
 since. Every other path serves the front end, for now a placeholder page. At

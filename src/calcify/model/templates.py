@@ -25,8 +25,8 @@ class CalendarSchedule:
 
     pattern: str
     """The value of an RRULE, such as ``FREQ=WEEKLY;BYDAY=TU``."""
-    starts: date
-    """The first day the pattern may fall on."""
+    starts: date | None
+    """The first day the pattern may fall on. ``None`` until the chore is first made, which sets it."""
     time: TimeOfDay | None = None
     weekend: WeekendRule = WeekendRule.KEEP
     """Moves a point that falls on a weekend, which can be to a day before ``starts``."""

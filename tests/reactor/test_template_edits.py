@@ -554,6 +554,132 @@ def test_a_try_a_day_later_counts_from_the_later_day():
     asyncio.run(run())
 
 
+FOURTH_SATURDAY = CalendarSchedule('FREQ=WEEKLY;INTERVAL=4;BYDAY=SA', None)
+WITHOUT_A_FIRST_DATE = replace(BINS, schedule=FOURTH_SATURDAY)
+
+
+def dated(starts: date) -> Template:
+    return replace(BINS, schedule=replace(FOURTH_SATURDAY, starts=starts))
+
+
+@pytest.mark.parametrize(
+    ('added', 'starts', 'follower_due', 'by_hand_due'),
+    [
+        pytest.param(
+            ('follower', 'by-hand'), date(2027, 1, 9), date(2027, 1, 9), date(2027, 1, 9), id='follower first'
+        ),
+        pytest.param(
+            ('by-hand', 'follower'), date(2027, 1, 2), date(2027, 1, 30), date(2027, 1, 2), id='by hand first'
+        ),
+    ],
+)
+def test_a_schedule_edit_without_a_first_date_sets_one_for_all(
+    added: tuple[str, str], starts: date, follower_due: date, by_hand_due: date
+):
+    async def run():
+        world, _ = await bins_world()
+        _ = await world.state.create(predecessor())
+        for uid in added:
+            _ = await add_instance(world, uid, prev_uid='before' if uid == 'follower' else None)
+
+        await edit(world, BINS, WITHOUT_A_FIRST_DATE)
+
+        assert world.definitions.started == [dated(starts)]
+        assert (world.held('follower').due, world.held('by-hand').due) == (follower_due, by_hand_due)
+
+    asyncio.run(run())
+
+
+def test_a_one_time_instance_sets_no_first_date():
+    async def run():
+        world, _ = await bins_world()
+        world.now = datetime(2035, 1, 2, 12, tzinfo=UTC)
+        _ = await add_instance(world, one_time=True)
+
+        await edit(world, BINS, WITHOUT_A_FIRST_DATE)
+
+        assert world.held('one').due == date(2035, 1, 6)
+        assert world.definitions.started == []
+        assert world.definitions.templates['bins'] == WITHOUT_A_FIRST_DATE
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    'added', [('ordinary', 'once'), ('once', 'ordinary')], ids=['ordinary first', 'one-time first']
+)
+def test_an_ordinary_instance_sets_the_first_date_before_a_one_time_one_is_written(added: tuple[str, str]):
+    async def run():
+        world, _ = await bins_world()
+        world.now = datetime(2035, 1, 2, 12, tzinfo=UTC)
+        completed = datetime(2034, 12, 20, 20, tzinfo=UTC)
+        _ = await world.state.create(predecessor(template_id='bins', due=date(2034, 12, 20), completed=completed))
+        for uid in added:
+            prev_uid = 'before' if uid == 'ordinary' else None
+            _ = await add_instance(world, uid, prev_uid=prev_uid, one_time=uid == 'once')
+
+        await edit(world, BINS, WITHOUT_A_FIRST_DATE)
+
+        assert world.definitions.started == [dated(date(2034, 12, 23))]
+        assert (world.held('ordinary').due, world.held('once').due) == (date(2034, 12, 23), date(2035, 1, 20))
+
+    asyncio.run(run())
+
+
+def test_a_one_time_instance_that_names_a_predecessor_sets_no_first_date():
+    async def run():
+        world, _ = await bins_world()
+        _ = await world.state.create(predecessor())
+        _ = await add_instance(world, one_time=True, prev_uid='before')
+
+        await edit(world, BINS, WITHOUT_A_FIRST_DATE)
+
+        assert world.held('one').due == date(2027, 1, 9)
+        assert world.definitions.started == []
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(
+    ('setting', 'theirs'),
+    [
+        pytest.param(False, {}, id='the setting turned off'),
+        pytest.param(True, {'status': TaskStatus.COMPLETED, 'completed': NOON}, id='completed'),
+        pytest.param(True, {'template_id': None}, id='off the template'),
+        pytest.param(True, {'one_time': True}, id='made one-time'),
+    ],
+)
+def test_a_try_that_no_longer_applies_sets_no_first_date(setting: bool, theirs: dict[str, object]):
+    async def run():
+        world, store = await bins_world()
+        held = await add_instance(world)
+        writes = rewrites(world, BINS, WITHOUT_A_FIRST_DATE)
+        world.definitions.add(replace(WITHOUT_A_FIRST_DATE, apply_edits_to_open_instances=setting))
+        _ = store.put(replace(held, **theirs))
+        await world.state.sync()
+
+        await call(writes)
+
+        assert world.definitions.started == []
+
+    asyncio.run(run())
+
+
+def test_a_template_deleted_as_a_rewrite_saves_the_date_raises_not_found():
+    async def run():
+        world, store = await bins_world()
+        _ = await add_instance(world)
+        writes = rewrites(world, BINS, WITHOUT_A_FIRST_DATE)
+        world.definitions.before_first_date = lambda: world.definitions.templates.clear()
+
+        with pytest.raises(NotFound):
+            await call(writes)
+
+        assert store.updates == []
+
+    asyncio.run(run())
+
+
 def test_a_write_is_named_by_ids_only():
     async def run():
         world, _ = await bins_world()

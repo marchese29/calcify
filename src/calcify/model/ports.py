@@ -3,7 +3,7 @@
 from collections.abc import AsyncIterator, Callable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import date, datetime
 from typing import Protocol
 
 from calcify.model.changes import Change, SyncFinished, TemplateChange
@@ -169,6 +169,17 @@ class TemplateFeed(Protocol):
     """Implemented by calcify.api. Used by its event stream and by the reactor."""
 
     def subscribe(self) -> AbstractAsyncContextManager[TemplateSubscription]: ...
+
+
+class FirstDates(Protocol):
+    """Implemented by calcify.api. Used by its routes and by the reactor."""
+
+    async def set_first_date(self, template: Template, starts: date) -> Template | None:
+        """Give ``template``, a calendar one without a first date, that date, if its stored schedule is still the same.
+
+        Returns the template as it then is, whether or not this call set the date, and ``None`` if it is gone.
+        """
+        ...
 
 
 class Definitions(Protocol):

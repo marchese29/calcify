@@ -13,9 +13,10 @@ from calcify.api.template_bodies import KnownIds, UnknownId, new_template, patch
 from calcify.api.wire import wire_template, wire_write_result
 from calcify.db import NoSuchTemplate
 from calcify.model.assignment import assign, assignee_in_turn
+from calcify.model.first_dates import first_date_gained
 from calcify.model.instances import new_instance
 from calcify.model.ports import NotFound
-from calcify.model.schedules import due_of, first_occurrence, one_time_occurrence
+from calcify.model.schedules import due_of, first_occurrence, one_time_occurrence, started
 
 router = APIRouter(prefix='/templates', tags=['templates'])
 
@@ -63,11 +64,13 @@ async def create_instance(template_id: TemplateId, body: InstanceCreate, context
             raise NoSuchTemplate(template_id)
         members = await run_in_threadpool(context.database.members)
         one_time = bool(body.one_time)
+        today = datetime.fromtimestamp(context.clock(), context.timezone).date()
+        # "Do one now" gives the chore no first date
+        schedule = template.schedule if one_time else started(template.schedule, today)
         due = body.due
         if due is None:
-            today = datetime.fromtimestamp(context.clock(), context.timezone).date()
             occurrence = one_time_occurrence if one_time else first_occurrence
-            due = due_of(occurrence(template.schedule, template.due_rule, today=today, timezone=context.timezone))
+            due = due_of(occurrence(schedule, template.due_rule, today=today, timezone=context.timezone))
         instance = new_instance(
             template,
             uid=str(uuid4()),
@@ -84,4 +87,7 @@ async def create_instance(template_id: TemplateId, body: InstanceCreate, context
         except NotFound as error:
             # The list is not part of the path here, so it is an id that names nothing.
             raise UnknownId(str(error)) from error
+        # after the write, so that a Start that fails leaves the date unset
+        if (starts := first_date_gained(template.schedule, schedule)) is not None:
+            _ = await context.templates.set_first_date(template, starts)
         return wire_write_result(stored)

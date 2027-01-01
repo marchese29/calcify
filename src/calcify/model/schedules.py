@@ -6,7 +6,7 @@ from datetime import time as TimeOfDay
 from zoneinfo import ZoneInfo
 
 from calcify.model.duration import CalendarDuration, Months
-from calcify.model.pattern import first_point
+from calcify.model.pattern import WeekendRule, first_allowed, first_point
 from calcify.model.ports import UnwritableTask, WrongStatus
 from calcify.model.tasks import UTC_EPOCH, DueDate, Task, at_midnight, start_refusal
 from calcify.model.templates import (
@@ -14,6 +14,7 @@ from calcify.model.templates import (
     CalendarSchedule,
     DueRule,
     DueWindow,
+    InvalidSchedule,
     NoDeadline,
     NoSchedule,
     SameDay,
@@ -35,6 +36,27 @@ def due_of(occurrence: Occurrence | None) -> DueDate | None:
     return None if occurrence is None else occurrence.due
 
 
+def started(schedule: Schedule, today: date) -> Schedule:
+    """``schedule``, a calendar without a first date given the one that a start ``today`` gives it.
+
+    Raises ``UnwritableTask`` if the pattern can't be used from that date.
+    """
+    match schedule:
+        case CalendarSchedule():
+            return _dated(schedule, today, schedule.weekend)[0]
+        case AfterCompletionSchedule() | NoSchedule():
+            return schedule
+
+
+def followed(schedule: Schedule, day: date) -> Schedule:
+    """As ``started``, for an instance that follows one finished on ``day``."""
+    match schedule:
+        case CalendarSchedule():
+            return _dated(schedule, day, WeekendRule.KEEP)[0]
+        case AfterCompletionSchedule() | NoSchedule():
+            return schedule
+
+
 def next_occurrence(
     schedule: Schedule, rule: DueRule, *, finished: datetime, previous_due: DueDate | None, timezone: ZoneInfo
 ) -> Occurrence | None:
@@ -42,17 +64,20 @@ def next_occurrence(
 
     ``previous_due`` is the finished instance's due date if it is an instance of the same template, else ``None``.
 
+    A calendar without a first date counts from the one ``followed`` gives it for the day finished.
+
     ``None`` if a calendar pattern has no point left before the year 10000. Raises ``OverflowError`` if a date can't
-    be expressed before then.
+    be expressed before then, and ``UnwritableTask`` as ``followed`` does.
     """
     match schedule:
         case CalendarSchedule():
             # after the previous schedule date too, so that doing a chore early does not repeat it
             latest = _day(finished, timezone)
+            _, starts = _dated(schedule, latest, WeekendRule.KEEP)
             previous = None if previous_due is None else _schedule_date(previous_due, rule, timezone)
             if previous is not None:
                 latest = max(latest, previous)
-            point = first_point(schedule.pattern, schedule.starts, latest, weekend=schedule.weekend, inclusive=False)
+            point = first_point(schedule.pattern, starts, latest, weekend=schedule.weekend, inclusive=False)
             return None if point is None else _occurrence(point, schedule.time, rule, timezone)
         case AfterCompletionSchedule():
             if isinstance(schedule.interval, Months):
@@ -70,11 +95,14 @@ def next_occurrence(
 def first_occurrence(schedule: Schedule, rule: DueRule, *, today: date, timezone: ZoneInfo) -> Occurrence | None:
     """The occurrence of an instance with no predecessor.
 
-    ``None`` and ``OverflowError`` as for ``next_occurrence``.
+    A calendar without a first date counts from the one ``started`` gives it.
+
+    ``None`` and ``OverflowError`` as for ``next_occurrence``, and ``UnwritableTask`` as for ``started``.
     """
     match schedule:
         case CalendarSchedule():
-            point = first_point(schedule.pattern, schedule.starts, today, weekend=schedule.weekend, inclusive=True)
+            _, starts = _dated(schedule, today, schedule.weekend)
+            point = first_point(schedule.pattern, starts, today, weekend=schedule.weekend, inclusive=True)
             return None if point is None else _occurrence(point, schedule.time, rule, timezone)
         case AfterCompletionSchedule() | NoSchedule():
             return one_time_occurrence(schedule, rule, today=today, timezone=timezone)
@@ -161,6 +189,22 @@ def _days_later(moment: DueDate, days: int, timezone: ZoneInfo) -> DueDate:
     if not isinstance(moment, datetime):
         return moment + timedelta(days=days)
     return CalendarDuration(days=days).after(moment.astimezone(timezone)).astimezone(moment.tzinfo)
+
+
+def _dated(schedule: CalendarSchedule, day: date, weekend: WeekendRule) -> tuple[CalendarSchedule, date]:
+    """``schedule`` with a first date, and that date.
+
+    One without takes the first day from ``day`` on that its pattern allows and ``weekend`` does not move to before.
+    """
+    if schedule.starts is not None:
+        return schedule, schedule.starts
+    starts = first_allowed(schedule.pattern, day, weekend=weekend)
+    if starts is None:
+        raise UnwritableTask(f'the pattern has no date from {day} on: {schedule.pattern!r}')
+    try:
+        return replace(schedule, starts=starts), starts
+    except InvalidSchedule as error:
+        raise UnwritableTask(str(error)) from error
 
 
 def _window(rule: DueRule) -> int | None:

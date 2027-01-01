@@ -6,13 +6,16 @@ A skip makes the next instance of the task's template, then cancels the task.
 import logging
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
+from functools import partial
 
 from fastapi.concurrency import run_in_threadpool
 
 from calcify.api.context import Context, holds_list
 from calcify.api.template_bodies import UnknownId
-from calcify.model.instances import next_after_skip, skip_uid
+from calcify.model.first_dates import saved_first_date
+from calcify.model.instances import action_after_skip, next_after_skip, skip_uid
 from calcify.model.ports import Conflict, NotFound, StoreError, WrongStatus
+from calcify.model.schedules import followed
 from calcify.model.tasks import ETag, ListId, Task, TaskStatus, TaskUid
 from calcify.model.templates import Template
 
@@ -97,9 +100,17 @@ async def _next_instance(context: Context, task: Task) -> Task | None:
     template = await _template_of(context, task)
     if template is None:
         return None
-    members = await run_in_threadpool(context.database.members)
     skipped = datetime.fromtimestamp(int(context.clock()), UTC)
+    uid = skip_uid(task.uid)
+    # saved before the instance is made, and only if this skip is to make one
+    if action_after_skip(task, template) is not None and all(held.uid != uid for held in context.reader.tasks()):
+        day = skipped.astimezone(context.timezone).date()
+        template = await saved_first_date(template, partial(followed, day=day), context.templates)
+        if template is None:
+            return None
+    members = await run_in_threadpool(context.database.members)
     tasks = context.reader.tasks()
+    # it asks `action_after_skip` again, as the template that came back from the save can have had its actions edited
     return next_after_skip(task, template, members, tasks, skipped=skipped, timezone=context.timezone)
 
 

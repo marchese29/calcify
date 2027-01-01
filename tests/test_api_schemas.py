@@ -234,9 +234,8 @@ def test_a_preview_takes_each_due_rule(due_rule: dict[str, str], parsed: schemas
     assert request.due_rule == parsed
 
 
-def test_a_calendar_schedule_needs_a_start():
-    with pytest.raises(ValidationError):
-        schemas.CalendarSchedule.model_validate({'pattern': 'FREQ=DAILY'})
+def test_a_calendar_schedule_needs_no_start():
+    assert schemas.CalendarSchedule.model_validate({'pattern': 'FREQ=DAILY'}).starts is None
 
 
 @pytest.mark.parametrize(

@@ -166,6 +166,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
                         writer=state,
                         reader=state,
                         definitions=definitions,
+                        first_dates=templates,
                         timezone=config.timezone,
                         now=now,
                         kept_etags=kept_etags,

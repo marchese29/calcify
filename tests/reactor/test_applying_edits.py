@@ -8,7 +8,7 @@ from datetime import date
 import pytest
 
 from calcify.api.template_catalog import MAX_PENDING_TEMPLATE_CHANGES
-from calcify.model.changes import TemplateAdded, TemplateChange, TemplateDeleted, TemplateUpdated
+from calcify.model.changes import TemplateAdded, TemplateChange, TemplateDeleted, TemplateStarted, TemplateUpdated
 from calcify.model.duration import CalendarDuration
 from calcify.model.tasks import TaskStatus, TaskUid
 from calcify.model.templates import AfterCompletionSchedule, InstanceChanges, SameDay, UpdateAction
@@ -81,6 +81,7 @@ def test_an_edit_rewrites_the_open_instances_without_a_sync():
     [
         pytest.param(TemplateAdded(RENAMED), id='added'),
         pytest.param(TemplateDeleted(RENAMED), id='deleted'),
+        pytest.param(TemplateStarted(RENAMED), id='given its first date'),
         pytest.param(
             TemplateUpdated(BINS, replace(RENAMED, apply_edits_to_open_instances=False)), id='the setting off'
         ),

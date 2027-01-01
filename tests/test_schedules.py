@@ -12,10 +12,12 @@ from calcify.model.schedules import (
     Occurrence,
     due_of,
     first_occurrence,
+    followed,
     next_occurrence,
     offset_due,
     one_time_occurrence,
     postponed,
+    started,
 )
 from calcify.model.tasks import Alarm, DueDate, Task, TaskStatus
 from calcify.model.templates import (
@@ -414,6 +416,143 @@ def test_a_previous_due_date_with_no_day_for_the_household_overflows():
         next_occurrence(
             TENTH, A_WEEK, finished=noon(2035, 1, 5), previous_due=previous, timezone=ZoneInfo('Asia/Tokyo')
         )
+
+
+def undated(pattern: str, weekend: WeekendRule = WeekendRule.KEEP) -> CalendarSchedule:
+    return CalendarSchedule(pattern, None, weekend=weekend)
+
+
+FOURTH_SATURDAY = undated('FREQ=WEEKLY;INTERVAL=4;BYDAY=SA', WeekendRule.AFTER)
+
+
+@pytest.mark.parametrize(
+    ('schedule', 'today', 'first', 'starts', 'following'),
+    [
+        (FOURTH_SATURDAY, date(2035, 1, 2), date(2035, 1, 8), date(2035, 1, 6), '2035-02-05'),
+        (FOURTH_SATURDAY, date(2035, 1, 16), date(2035, 1, 22), date(2035, 1, 20), '2035-02-19'),
+        (
+            undated('FREQ=MONTHLY;INTERVAL=3;BYMONTHDAY=1', WeekendRule.BEFORE),
+            date(2035, 8, 15),
+            date(2035, 8, 31),
+            date(2035, 9, 1),
+            '2035-11-30',
+        ),
+        (
+            undated('FREQ=MONTHLY', WeekendRule.AFTER),
+            date(2035, 9, 15),
+            date(2035, 9, 17),
+            date(2035, 9, 15),
+            '2035-10-15',
+        ),
+        (
+            undated('FREQ=DAILY', WeekendRule.BEFORE),
+            date(2035, 1, 6),
+            date(2035, 1, 8),
+            date(2035, 1, 8),
+            '2035-01-09',
+        ),
+        (
+            undated('FREQ=MONTHLY;BYMONTHDAY=31'),
+            date(2035, 2, 10),
+            date(2035, 2, 28),
+            date(2035, 2, 28),
+            '2035-03-31',
+        ),
+        (
+            undated('FREQ=MONTHLY', WeekendRule.BEFORE),
+            date(2035, 9, 15),
+            date(2035, 9, 17),
+            date(2035, 9, 17),
+            '2035-10-17',
+        ),
+        (
+            undated('FREQ=YEARLY', WeekendRule.BEFORE),
+            date(2035, 9, 15),
+            date(2035, 9, 17),
+            date(2035, 9, 17),
+            '2036-09-17',
+        ),
+        (
+            undated('FREQ=WEEKLY;INTERVAL=4', WeekendRule.BEFORE),
+            date(2035, 9, 15),
+            date(2035, 9, 17),
+            date(2035, 9, 17),
+            '2035-10-15',
+        ),
+        (
+            undated('FREQ=MONTHLY', WeekendRule.BEFORE),
+            date(2035, 3, 31),
+            date(2035, 4, 2),
+            date(2035, 4, 2),
+            '2035-05-02',
+        ),
+    ],
+    ids=[
+        'every fourth saturday',
+        'every fourth saturday, later',
+        'a quarter, moved before the first date',
+        'the day of the month it is started on',
+        'a weekend that would move to before today',
+        'a short month',
+        'a month, started on a weekend with before',
+        'a year, started on a weekend with before',
+        'every fourth week, started on a weekend with before',
+        'a month, started on the last day of March with before',
+    ],
+)
+def test_a_start_gives_the_first_date(
+    schedule: CalendarSchedule, today: date, first: date, starts: date, following: str
+):
+    dated = replace(schedule, starts=starts)
+    occurrence = first_occurrence(schedule, SameDay(), today=today, timezone=LA)
+    finished = datetime.combine(first, time(12), LA)
+    after = next_occurrence(dated, SameDay(), finished=finished, previous_due=first, timezone=LA)
+
+    assert started(schedule, today) == dated
+    assert dates(occurrence) == (first.isoformat(), first.isoformat())
+    assert dates(after) == (following, following)
+
+
+def test_a_follow_up_gives_the_first_date_from_the_households_day():
+    schedule = undated('FREQ=WEEKLY;INTERVAL=4')
+    # 20:00 on Monday the 1st for the household
+    finished = datetime(2035, 1, 2, 4, tzinfo=UTC)
+
+    following = next_occurrence(schedule, SameDay(), finished=finished, previous_due=None, timezone=LA)
+
+    assert followed(schedule, date(2035, 1, 1)) == replace(schedule, starts=date(2035, 1, 1))
+    assert dates(following) == ('2035-01-29', '2035-01-29')
+
+
+def test_the_points_after_a_first_date_from_a_follow_up():
+    dated = followed(FOURTH_SATURDAY, date(2035, 1, 2))
+
+    first = next_occurrence(FOURTH_SATURDAY, SameDay(), finished=noon(2035, 1, 2), previous_due=None, timezone=LA)
+    # postponed to the 15th, and done that day
+    second = next_occurrence(dated, SameDay(), finished=noon(2035, 1, 15), previous_due=date(2035, 1, 15), timezone=LA)
+    third = next_occurrence(dated, SameDay(), finished=noon(2035, 2, 5), previous_due=date(2035, 2, 5), timezone=LA)
+
+    assert dated == replace(FOURTH_SATURDAY, starts=date(2035, 1, 6))
+    assert [dates(first)[0], dates(second)[0], dates(third)[0]] == ['2035-01-08', '2035-02-05', '2035-03-05']
+
+
+@pytest.mark.parametrize(
+    'schedule',
+    [TUESDAYS, AfterCompletionSchedule(CalendarDuration(days=1)), NoSchedule()],
+    ids=['with a first date', 'after completion', 'none'],
+)
+def test_a_schedule_that_takes_no_first_date_is_left_as_it_is(schedule: Schedule):
+    assert started(schedule, date(2035, 1, 1)) == schedule
+    assert followed(schedule, date(2035, 1, 1)) == schedule
+
+
+@pytest.mark.parametrize(
+    'day', [date(2200, 1, 1), date(9999, 12, 31)], ids=['past the supported years', 'no date left']
+)
+def test_a_first_date_that_cannot_be_used_is_unwritable(day: date):
+    # the 31st of December 9999 is a Friday
+    with pytest.raises(UnwritableTask):
+        followed(undated('FREQ=WEEKLY;BYDAY=TU'), day)
 
 
 @pytest.mark.parametrize(

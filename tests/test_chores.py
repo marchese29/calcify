@@ -12,13 +12,14 @@ import httpx2
 import pytest
 
 from calcify.db import Database
-from calcify.model.templates import CreateAction, ScheduleDue
-from tests.support.account import put_task
+from calcify.model.templates import CalendarSchedule, CreateAction, SameDay, ScheduleDue
+from tests.support.account import TIMEZONE, put_task
 from tests.support.api import a_template, session_cookie
 from tests.support.caldav_client import (
     complete_object,
     delete_object,
     lines_by_uid,
+    make_calendar,
     object_lines,
     objects_by_uid,
     reopen_object,
@@ -244,6 +245,62 @@ def test_doing_a_stopped_chore_once_leaves_it_stopped(
 
         assert set(lines_by_uid(dav, chores.start_list)) == {once}
         assert followers(chores.empty_list, once) == []
+
+
+def test_a_chore_without_a_first_date_gets_one_when_another_chore_makes_it(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    chores = make_calendar(dav, 'chores')
+    every_four_weeks = replace(
+        a_template('b', 'B'),
+        schedule=CalendarSchedule('FREQ=WEEKLY;INTERVAL=4', None),
+        due_rule=SameDay(),
+        on_completed=(CreateAction('b', ScheduleDue(), None),),
+    )
+    with closing(Database(settings.database)) as database:
+        database.add_template(replace(a_template('a', 'A'), on_completed=(CreateAction('b', ScheduleDue(), None),)))
+        database.add_template(every_four_weeks)
+    config = settings.write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        token = sign_in(settings)
+        url = f'{settings.public_url}/api/templates/a/instances'
+        headers = session_cookie(token)
+        response = httpx2.post(url, json={}, headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+        assert response.status_code == 201
+
+        def made_of_b() -> dict[str, str]:
+            """The URL of each open instance of B, by UID."""
+            held = lines_by_uid(dav, chores)
+            urls = objects_by_uid(dav, chores)
+            return {
+                uid: urls[uid]
+                for uid, lines in held.items()
+                if 'X-CALCIFY-TEMPLATE:b' in lines and 'STATUS:COMPLETED' not in lines
+            }
+
+        def shown() -> tuple[str | None, dict[str, str]]:
+            """B's first date, and the due date of each open task of B, as a new stream shows them."""
+            data = snapshot(settings, token)
+            [template] = [template for template in data['templates'] if template['id'] == 'b']
+            dues = {task['uid']: task['due'] for task in data['tasks'] if task['template_id'] == 'b'}
+            return template['schedule']['starts'], dues
+
+        first = objects_by_uid(dav, chores)[response.json()['uid']]
+        complete_object(dav, first)
+        eventually(lambda: len(made_of_b()) == 1)
+        starts = moment(object_lines(dav, first), 'COMPLETED').astimezone(TIMEZONE).date()
+        [(uid, instance)] = made_of_b().items()
+        eventually(lambda: uid in shown()[1])
+        assert shown() == (starts.isoformat(), {uid: (starts + timedelta(weeks=4)).isoformat()})
+
+        complete_object(dav, instance)
+        eventually(lambda: made_of_b().keys() - {uid} != set())
+        [following] = made_of_b()
+        eventually(lambda: following in shown()[1])
+        assert shown() == (starts.isoformat(), {following: (starts + timedelta(weeks=8)).isoformat()})
 
 
 def add_instance_that_takes_edits(settings: Settings, dav: httpx2.Client, chores: Chores) -> str:

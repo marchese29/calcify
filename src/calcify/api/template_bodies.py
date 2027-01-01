@@ -70,8 +70,8 @@ def new_template(template_id: TemplateId, body: schemas.TemplateCreate, known: K
         categories=tuple(body.categories),
         alarm=_alarm(body.alarm),
         list_id=known.check_list(body.list_id),
-        schedule=_schedule(body.schedule),
-        due_rule=_due_rule(body.due_rule),
+        schedule=to_schedule(body.schedule),
+        due_rule=to_due_rule(body.due_rule),
         assignee=_assignee(body.assignee, known),
         on_completed=tuple(_action(action, template_id, known) for action in body.on_completed),
         apply_edits_to_open_instances=body.settings.apply_edits_to_open_instances,
@@ -93,8 +93,8 @@ def patched_template(template: Template, patch: schemas.TemplatePatch, known: Kn
         categories=tuple(patch.categories or ()) if 'categories' in named else template.categories,
         alarm=_alarm(patch.alarm) if 'alarm' in named else template.alarm,
         list_id=known.check_list(patch.list_id) if 'list_id' in named else template.list_id,
-        schedule=_schedule(patch.schedule) if 'schedule' in named else template.schedule,
-        due_rule=_due_rule(patch.due_rule) if 'due_rule' in named else template.due_rule,
+        schedule=to_schedule(patch.schedule) if 'schedule' in named else template.schedule,
+        due_rule=to_due_rule(patch.due_rule) if 'due_rule' in named else template.due_rule,
         assignee=_assignee(patch.assignee, known) if 'assignee' in named else template.assignee,
         on_completed=(
             tuple(_action(action, template.id, known) for action in patch.on_completed)
@@ -114,7 +114,8 @@ def _alarm(alarm: schemas.Alarm | None) -> Alarm | None:
     return None if alarm is None else Alarm(alarm.before_due)
 
 
-def _schedule(schedule: schemas.Schedule) -> Schedule:
+def to_schedule(schedule: schemas.Schedule) -> Schedule:
+    """Raises ``InvalidSchedule``."""
     match schedule:
         case schemas.CalendarSchedule():
             return CalendarSchedule(schedule.pattern, schedule.starts, schedule.time, schedule.weekend)
@@ -126,7 +127,8 @@ def _schedule(schedule: schemas.Schedule) -> Schedule:
             assert_never(schedule)
 
 
-def _due_rule(rule: schemas.DueRule) -> DueRule:
+def to_due_rule(rule: schemas.DueRule) -> DueRule:
+    """Raises ``InvalidSchedule``."""
     match rule:
         case schemas.SameDay():
             return SameDay()

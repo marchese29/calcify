@@ -17,6 +17,7 @@ from calcify.api import Context, Membership, TemplateCatalog, attach
 from calcify.api import router as api_router
 from calcify.config import ConfigError, load_config
 from calcify.db import Database, StoredCheckpoint, StoredDefinitions
+from calcify.frontend import serve_front_end
 from calcify.model.config import CalDavConfig
 from calcify.reactor import Reactor, TaskActions
 from calcify.sources import ChangeSource, JmapPush, Polling, open_jmap_stream
@@ -187,8 +188,4 @@ app = FastAPI(
     swagger_ui_oauth2_redirect_url=None,
 )
 app.include_router(api_router)
-
-
-@app.get('/')
-def root() -> dict[str, str]:
-    return {'message': 'Hello, world'}
+serve_front_end(app, Path(__file__).parent / 'web')

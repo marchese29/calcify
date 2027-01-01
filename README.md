@@ -14,7 +14,8 @@ session. Sign-in through OpenID Connect, `GET /api/me`, `POST /auth/logout`, the
 `POST .../reopen` and `POST .../postpone` on a task, `POST /api/templates`, `PATCH` and
 `DELETE /api/templates/{id}`, starting a template with
 `POST /api/templates/{id}/instances`, skipping a task and reading its history, and
-`GET /api/status`, which says how syncing is going, are implemented. At startup
+`GET /api/status`, which says how syncing is going, are implemented. Every other
+path serves the front end, for now a placeholder page. At startup
 calcify loads every task list before it listens, then polls the CalDAV server for
 changes. Completing an instance, in calcify or in another client, runs its
 template's actions. Un-completing it removes the follow-ups nobody has changed,
@@ -70,7 +71,7 @@ uv sync                                                # install deps into .venv
 export CALCIFY_CONFIG=/path/to/calcify.toml            # needed by both servers below
 uv run uvicorn calcify.app:app --reload                # dev server with reload, :8000
 uv run calcify                                         # plain server, :8000
-curl localhost:8000/                                   # {"message":"Hello, world"}
+curl localhost:8000/                                   # the front end's page
 uv run pytest                                          # tests
 uv run pytest phase_tests                              # phase tests
 uv run ruff check && uv run ruff format --check        # lint

@@ -16,7 +16,7 @@ from calcify.api.session import set_session_cookie
 from calcify.app import app
 from tests.support.api import operations, session_cookie, sign_in
 
-OPEN = {('GET', '/'), ('GET', '/auth/login'), ('GET', '/auth/oidc/callback')}
+OPEN = {('GET', '/auth/login'), ('GET', '/auth/oidc/callback')}
 """The only operations that need no session."""
 
 API_ROUTES = [
@@ -64,21 +64,31 @@ def test_a_token_without_a_live_session_is_refused(method: str, route: str, dead
     assert _status(method, route, session_cookie(dead_token)) == 401
 
 
-def test_every_route_of_the_app_but_the_root_is_under_api_or_auth():
+def test_every_route_and_operation_of_the_app_is_under_api_or_auth():
     paths = [str(route.path) for route in iter_route_contexts(app.routes)]
+    paths += [path for _, path in OPERATIONS]
 
-    assert [path for path in paths if not path.startswith(('/api/', '/auth/'))] == ['/']
+    assert [path for path in paths if not path.startswith(('/api/', '/auth/'))] == []
 
 
 @pytest.mark.parametrize(('method', 'path'), API_ROUTES)
-def test_an_api_route_is_at_its_api_path_only(method: str, path: str):
+def test_an_api_route_needs_a_session_at_its_api_path(method: str, path: str):
     assert _status(method, f'/api{path}', {}) == 401
-    assert _status(method, path, {}) == 404
 
 
-@pytest.mark.parametrize('path', ['/openapi.json', '/docs', '/docs/oauth2-redirect', '/redoc'])
-def test_fastapi_serves_no_page_of_its_own_outside_api(path: str):
-    assert TestClient(app).get(path).status_code == 404
+# Without its prefix an API path is the front end's, which answers only GET and HEAD.
+@pytest.mark.parametrize('path', [path for method, path in API_ROUTES if method == 'GET'])
+def test_a_get_of_an_api_path_without_its_prefix_is_the_index_page(path: str):
+    client = TestClient(app)
+    response = client.get(path)
+
+    assert response.status_code == 200
+    assert response.content == client.get('/').content
+
+
+@pytest.mark.parametrize(('method', 'path'), [route for route in API_ROUTES if route[0] != 'GET'])
+def test_another_method_on_an_api_path_without_its_prefix_is_refused(method: str, path: str):
+    assert _status(method, path, {}) == 405
 
 
 @pytest.mark.parametrize('path', ['/api/openapi.json', '/api/docs'])

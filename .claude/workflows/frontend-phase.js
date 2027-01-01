@@ -6,12 +6,12 @@ export const meta = {
     "Dan says to start or resume a calcify front-end phase. args: { phase, phaseEpic, repo, loopDir }. Run it with the main checkout on the default branch. A re-run picks up committed plans, existing beads, worktrees and PRs.",
   phases: [
     { title: "Preflight", detail: "checkout, CI, loop scripts, the config's Frontend section" },
-    { title: "Phase plan", detail: "boards, server-support check, phase test in words, epic order; refuted", model: "opus" },
-    { title: "Epics", detail: "epic plan, refute, load stories tagged with loop, boards and sizes", model: "opus" },
+    { title: "Phase plan", detail: "boards, server-support check, phase test in words by epic, epic order; refuted", model: "opus" },
+    { title: "Epics", detail: "epic plan ending in one browser test story, refute, load stories tagged with loop, boards and sizes", model: "opus" },
     { title: "Stories", detail: "light, full, backend or frontend loop per story" },
     { title: "Ship", detail: "stacked PR, CI to green, merge in order; CI fixes on opus", model: "sonnet" },
     { title: "Duo sweep", detail: "the whole phase at the four Duo sizes; findings become stories, one round", model: "opus" },
-    { title: "Gate", detail: "browser test on main, screenshot packs in one place, report, stop for Dan" },
+    { title: "Gate", detail: "whole browser suite on main, screenshot packs in one place, report, stop for Dan" },
   ],
 };
 
@@ -126,7 +126,7 @@ const STORY = {
       type: "string",
       enum: LOOPS,
       description:
-        "light: config-like changes, one-liners and test-only PRs such as the phase's browser test. full: plumbing, scaffolding and test infrastructure. backend: server behaviour. frontend: screens and interactions",
+        "light: config-like changes, one-liners and test-only PRs such as an epic's browser test. full: plumbing, scaffolding and test infrastructure. backend: server behaviour. frontend: screens and interactions",
     },
     boards: {
       type: "array",
@@ -139,8 +139,13 @@ const STORY = {
       description:
         "true only for a frontend story one of whose boards has a layout of its own on the Duo; it is then checked at the four Duo sizes as well as the iPhone",
     },
+    browserTest: {
+      type: "boolean",
+      description:
+        "true only for the epic's browser test story: the one light-loop story, last in the stack, that writes the Playwright test for what the epic delivered",
+    },
   },
-  required: ["key", "title", "description", "acceptance", "loop", "boards", "duo"],
+  required: ["key", "title", "description", "acceptance", "loop", "boards", "duo", "browserTest"],
 };
 const PREFLIGHT = {
   type: "object",
@@ -217,36 +222,31 @@ const PHASE_PLAN = {
   type: "object",
   properties: {
     boards: { type: "array", items: BOARD, description: "every board this phase covers" },
-    phaseTestSteps: {
-      type: "string",
-      description: "the phase test in words: what a person does in the browser, step by step, and what they see after each step",
-    },
-    phaseTestCommand: { type: "string", description: "the command that runs the phase's browser test, and only it" },
     units: {
       type: "array",
-      description: "every epic of the phase, plus a phase-test unit; in a sensible start order",
+      description: "every epic of the phase, and nothing else; in a sensible start order",
       items: {
         type: "object",
         properties: {
-          id: { type: "string", description: "the epic's bead id, or phase-test" },
-          parent: { type: "string", description: "bead the unit's stories go under" },
+          id: { type: "string", description: "the epic's bead id" },
+          parent: { type: "string", description: "bead the epic's stories go under: the epic itself" },
           lane: { type: "string", description: "the epic's lane label" },
           after: {
             type: "array",
             items: { type: "string" },
             description: "unit ids that must be fully merged first, including the previous unit in the same lane",
           },
-          stories: {
-            type: "array",
-            items: STORY,
-            description: "only for the phase-test unit; empty for every epic, which plans itself later",
+          testSteps: {
+            type: "string",
+            description:
+              "this epic's part of the phase test in words: what a person does in the browser, step by step, and what they see after each step, once this epic and everything it waits on has merged",
           },
         },
-        required: ["id", "parent", "lane", "after", "stories"],
+        required: ["id", "parent", "lane", "after", "testSteps"],
       },
     },
   },
-  required: ["boards", "phaseTestSteps", "phaseTestCommand", "units"],
+  required: ["boards", "units"],
 };
 const REFUTE = {
   type: "object",
@@ -432,7 +432,8 @@ Look for:
 - more than this step needs; stories that are not one reviewable PR each;
 - a story in the wrong loop (workflow doc, section 4): a light story that deserves full scrutiny; a frontend story that would have to change the server, or that is asked to write browser tests; a screen or interaction in any loop but frontend; server behaviour in any loop but backend;
 - wrong boards or sizes on a story (section 5): a frontend story with no board; duo true on a story whose boards have no layout of their own on the Duo, or false on one whose boards do;
-- a phase test whose steps wait on a timer instead of on what the screen shows.
+- a phase test whose steps wait on a timer instead of on what the screen shows; in a phase plan, an epic with no part of the phase test, or a part that needs screens a later epic builds;
+- in an epic plan, the browser test story (browserTest true): there is exactly one, it is last in the stack and in the light loop, and its acceptance criteria cover every step of this epic's part of the phase test as the phase plan words it, and nothing a later epic builds. A missing step is a finding.
 Read-only: change nothing.
 Verdict "sound" if nothing is worth another round.`,
       { label: `refute ${what} ${round}`, phase: ph, model: PLAN_MODEL, schema: REFUTE },
@@ -549,9 +550,10 @@ ${JSON.stringify(support.boards, null, 2)}
 Write ${at(repo, rel.phasePlan)} (create the folder; do not commit) with:
 - what the phase delivers;
 - the boards it covers, each with its path and whether it has a layout of its own on the Duo;
-- the phase test in words: what a person does in the browser, step by step, and what they see after each step. It runs against a real server with seed data, and every step waits on what the screen shows, never on a timer or a sleep. Then the command that runs it and only it, built from the harness's command above;
+- the phase test in words, split by epic: under each epic, what a person does in the browser, step by step, and what they see after each step, using only what that epic and the epics it waits on deliver. Read in run order, the parts walk the whole phase. Every part runs against a real server with seed data, and every step waits on what the screen shows, never on a timer or a sleep. Each epic's part goes in its unit's testSteps, word for word as in the file;
 - each epic's lane and what it waits on, with a line on why.
-Do not break epics into stories, except one unit you plan in full: a "phase-test" unit (parent ${phaseEpic}) with one story in the light loop, a test-only PR that writes the phase test above as a Playwright browser test in the repo's harness. Its acceptance criteria carry the steps, and say that it waits only on what the screen shows. It is written last, against the finished screens, so it waits on every epic; the workflow sets that itself. Its boards are the phase's boards and its duo is false.
+Every epic has a part of the phase test, however small: the last story of each epic's plan writes that part as a Playwright browser test, so there is one browser test per epic and no test for the phase as a whole.
+Do not break epics into stories: each epic plans itself later. The units are the epics and nothing else; each unit's parent is the epic itself.
 ${findings ? `Revise your plan file and output for these refute findings, and say in the file how each was handled:\n${JSON.stringify(findings, null, 2)}` : ""}`;
 const existingPlans = pre.existingPlans || [];
 const planExists = (path) => existingPlans.includes(path.split("/").pop());
@@ -575,14 +577,8 @@ if (!phasePlanned.ok) {
   return { outcome: `stopped: ${phasePlanned.reason}`, ...phasePlanned };
 }
 
-// The browser test is written against the finished screens and has to pass in CI,
-// so the phase-test unit waits on every epic, whatever the plan says.
-const PHASE_TEST = "phase-test";
-const normalise = (plan) => {
-  const others = plan.units.filter((u) => u.id !== PHASE_TEST).map((u) => u.id);
-  for (const u of plan.units) if (u.id === PHASE_TEST) u.after = others;
-  return plan;
-};
+// Each epic's last story writes that epic's part of the phase test as a browser test,
+// so an epic with no part has nothing to write: that is caught here too.
 // The run order comes from each unit's "after": an unknown id would be skipped silently
 // and a cycle would never start, so both are caught before anything is committed.
 const unitProblems = (us) => {
@@ -592,10 +588,8 @@ const unitProblems = (us) => {
     if (byId.has(u.id)) problems.push(`unit ${u.id} is listed twice`);
     byId.set(u.id, u);
   }
-  const test = byId.get(PHASE_TEST);
-  if (!test) problems.push(`there is no ${PHASE_TEST} unit`);
-  else if (test.stories.length !== 1 || test.stories[0].loop !== "light")
-    problems.push(`the ${PHASE_TEST} unit must hold exactly one story, in the light loop`);
+  for (const u of us)
+    if (!(u.testSteps || "").trim()) problems.push(`unit ${u.id} has no part of the phase test (testSteps is empty)`);
   for (const u of us)
     for (const a of u.after)
       if (!byId.has(a)) problems.push(`unit ${u.id} waits on ${a}, which is not a unit id`);
@@ -613,21 +607,23 @@ const unitProblems = (us) => {
   for (const u of us) visit(u.id, []);
   return problems;
 };
-let problems = unitProblems(normalise(phasePlanned.plan).units);
+let problems = unitProblems(phasePlanned.plan.units);
 if (problems.length && !phasePlanned.existing) {
   const fixed = await agent(
     phasePlanPrompt(
-      problems.map((p) => ({ title: "The units cannot be put in a run order", detail: p, designChange: false, serverGap: false })),
+      problems.map((p) => ({ title: "The units cannot be run as planned", detail: p, designChange: false, serverGap: false })),
     ),
     { label: `revise ${KEY} order`, phase: "Phase plan", model: PLAN_MODEL, schema: PHASE_PLAN },
   );
   if (fixed) {
-    phasePlanned.plan = normalise(fixed);
+    phasePlanned.plan = fixed;
     problems = unitProblems(fixed.units);
   }
 }
 if (problems.length) return { outcome: "failed", stage: "phase plan", errors: problems };
-const { units, phaseTestCommand, phaseTestSteps } = phasePlanned.plan;
+const { units } = phasePlanned.plan;
+// The phase test in words is the epics' parts, in the plan's order.
+const phaseTestSteps = units.map((u) => `Epic ${u.id} (${u.lane}):\n${u.testSteps}`).join("\n\n");
 const phaseBoards = phasePlanned.plan.boards;
 
 if (phasePlanned.existing) {
@@ -700,6 +696,48 @@ Return every story key with its bead id, and closed true for a bead that is alre
     ),
   );
 
+// ---------- an epic's browser test story ----------
+// Every epic ends with one: light loop, last in the stack, so it waits on all the
+// epic's other stories. The planner is told to write it; this makes sure of it.
+// A plan without one gets one built from the epic's part of the phase test, and one
+// in the wrong place or loop is put right. More than one is a plan nobody can guess at.
+const browserTestStory = (unit, stories) => {
+  let key = "BT";
+  while (stories.some((s) => s.key === key)) key += "x";
+  return {
+    key,
+    title: `Browser test for epic ${unit.id}`,
+    description: `A test-only PR: one new Playwright test file under ${fe.browserTestPath} that walks this epic's part of the phase test, against a real server with seed data.`,
+    acceptance: `The test follows these steps and checks what each one shows:\n${unit.testSteps}\nIt waits only on what the screen shows, never on a timer or a sleep.`,
+    loop: "light",
+    boards: [],
+    duo: false,
+    browserTest: true,
+  };
+};
+const withBrowserTest = (unit, planned) => {
+  const tests = planned.filter((s) => s.browserTest);
+  if (tests.length > 1)
+    return { problem: `the epic plan has ${tests.length} browser test stories (${tests.map((s) => s.key).join(", ")}); it must have exactly one` };
+  const others = planned.filter((s) => !s.browserTest);
+  if (!tests.length) {
+    log(`${unit.id}: the epic plan has no browser test story; one was added from the phase plan's steps for this epic`);
+    return { stories: [...others, browserTestStory(unit, others)] };
+  }
+  const test = tests[0];
+  if (test.loop !== "light" || planned[planned.length - 1] !== test)
+    log(`${unit.id}: browser test story ${test.key} was moved to the end of the stack, in the light loop`);
+  return { stories: [...others, { ...test, loop: "light", duo: false }] };
+};
+// What the light loop is told on top of the story: how this test is verified.
+const browserTestTask = (unit) => `This story is the browser test for epic ${unit.id}: a test-only PR. Write one new Playwright test file under ${fe.browserTestPath}, and change no code outside the tests.
+The steps it follows, from the phase plan:
+${unit.testSteps}
+How to verify it: start the server with seed data and the app locally, the way the "Frontend" section of the repo config says (start the server: ${fe.startServer}; start the app: ${fe.startApp}; base URL: ${fe.baseUrl}), never against a fake. Then run ONLY your new test file, by name, built from the harness's command (${fe.browserTestCommand}) narrowed to that one file, and repeat until it passes. Stop every process you started.
+Never run the whole browser suite locally: CI runs all of it on the pull request, and a failure there is dealt with there.
+The test waits on what the screen shows, never on a timer or a sleep: no waitForTimeout, setTimeout, sleep, or retry loop on a delay.
+If a step cannot pass because the app is wrong, do not bend the test to fit: say what the app does instead, and stop.`;
+
 // ---------- one story ----------
 const loopArgs = (s, started, unit, loop) => {
   const wt = started.worktree;
@@ -709,11 +747,10 @@ const loopArgs = (s, started, unit, loop) => {
     defaultBranch,
     taskId: s.id,
     // The tags are appended here too, so every loop agent sees them whatever the bead says.
-    task: `${started.task}\n\n${tagsText(s, wt)}`,
-    // One decisions file per parent epic; the phase-test and sweep stories sit under the phase epic.
+    task: `${started.task}\n\n${tagsText(s, wt)}${s.browserTest ? `\n\n${browserTestTask(unit)}` : ""}`,
+    // One decisions file per parent epic; the sweep's stories sit under the phase epic.
     decisionsPath: at(wt, rel.decisions(unit.parent)),
     configPath: at(wt, rel.config),
-    // Units the phase plan broke into stories itself have no epic plan file.
     settledPaths: [
       at(wt, rel.design),
       at(wt, rel.phasePlan),
@@ -859,7 +896,7 @@ const lookOf = (s, result) =>
 const ciNote = `CI runs the server's checks, builds the front end, and runs its unit tests and the browser tests (${fe.browserTestPath}).`;
 const ciFixRules = (s) => `Fix only what failed, as new commits (never amend or rebase: the branch is pushed), and re-run only the failing checks locally.
 ${ciNote}
-${s.loop === "frontend" ? "This is a frontend story: never change the server. If the failure cannot be fixed without a server change, change nothing and say so.\n" : ""}A browser test that fails is fixed in the code it caught, not in the test. Change a browser test only when this story's acceptance criteria call for the new behaviour the test trips over, and say so in the commit body. Never make one pass by adding a timer or a sleep, or by loosening what it waits for.`;
+${s.loop === "frontend" ? "This is a frontend story: never change the server. If the failure cannot be fixed without a server change, change nothing and say so.\n" : ""}${s.browserTest ? "This story is a test-only PR that adds one browser test file. A failure in that new file is yours to fix in the file; the rule below is for every browser test that was there before it. If the new test fails because the app is wrong, change nothing and say so.\n" : ""}A browser test that fails is fixed in the code it caught, not in the test. Change a browser test only when this story's acceptance criteria call for the new behaviour the test trips over, and say so in the commit body. Never make one pass by adding a timer or a sleep, or by loosening what it waits for.`;
 
 // Push and open the stacked PR, without waiting for CI. Returns { ok, pr }.
 const pushStory = (s, built, parentBranch) => {
@@ -957,7 +994,7 @@ ${m.failures}`,
   return { ok: true };
 };
 
-// ---------- one unit (an epic, the phase test or the Duo sweep) ----------
+// ---------- one unit (an epic or the Duo sweep) ----------
 const unitResults = {};
 const runUnit = async (unit, stories, loadPhase) => {
   const loaded = await loadStories(unit, stories, loadPhase);
@@ -979,6 +1016,7 @@ const runUnit = async (unit, stories, loadPhase) => {
         id: s.id,
         loop: s.loop,
         outcome: "merged in an earlier run",
+        ...(s.browserTest ? { browserTest: true } : {}),
         ...(s.loop === "frontend" ? { screenshots: storyShots(s.id), sizes: sizesOf(s).map(sizeText) } : {}),
       });
       continue;
@@ -1016,6 +1054,7 @@ const runUnit = async (unit, stories, loadPhase) => {
       id: s.id,
       loop: s.loop,
       pr: pushed.pr,
+      ...(s.browserTest ? { browserTest: true } : {}),
       review: built.result.outcome,
       designGaps: designGapsOf(built.result),
       ...lookOf(s, built.result),
@@ -1058,6 +1097,7 @@ const storyRules = `Tag every story with its loop, its boards and whether it nee
 - loop "backend": server behaviour. The server was checked against this phase's boards, so expect few of these; never fold one into a frontend story.
 - loop "full": plumbing and scaffolding code, and test infrastructure.
 - loop "light": config-like changes, one-liners, style file or loop config edits, and test-only PRs.
+- browserTest: true only for an epic's browser test story; false for every other story.
 - boards: the boards the story builds or changes, by the names in the phase plan. Every frontend story has at least one.
 - duo: true only for a frontend story one of whose boards has a layout of its own on the Duo. Every frontend story is checked on the iPhone (${sizeText(IPHONE)}); a duo story also at ${DUO_SIZES.map(sizeText).join(", ")}. Everything else is only swept at the Duo sizes once, after the phase's stories have merged.
 Write each story's loop, boards and sizes into the plan file beside it.`;
@@ -1068,7 +1108,8 @@ Plan epic ${unit.id} (lane ${unit.lane}) of front-end phase ${N}. Everything it 
 Read bd show ${unit.id}, the phase plan ${at(repo, rel.phasePlan)}, the design ${at(repo, rel.design)}, sections 3 to 6 of ${at(repo, rel.workflowDoc)}, the phase's boards and the style file, and docs/decisions/${KEY}/.
 Write ${at(repo, rel.epicPlan(unit.id))} (do not commit): the stories in stack order, each one reviewable PR that keeps to this epic, with acceptance criteria a test or a look at the screen can check.
 ${storyRules}
-The phase's browser test is not yours to plan: the phase plan's ${PHASE_TEST} unit writes it.
+The plan always ends with exactly one browser test story, and it is the last story in the stack: loop "light", browserTest true, boards empty, duo false. It is a test-only PR that writes one new Playwright test file under ${fe.browserTestPath} for what this epic delivered. Its acceptance criteria carry this epic's part of the phase test, step by step, and say that the test waits only on what the screen shows, never on a timer or a sleep. Use the phase plan's words for the steps; where a story of yours makes a step more exact, say how, and drop none. No other story writes or changes a browser test. This epic's part of the phase test, from the phase plan:
+${unit.testSteps}
 ${findings ? `Revise for these refute findings, and say in the file how each was handled:\n${JSON.stringify(findings, null, 2)}` : ""}`;
 
 const syncMain = (what, ph) =>
@@ -1111,41 +1152,42 @@ const runUnitWhenReady = async (unit) => {
   );
   const blockedBy = unit.after.filter((_, i) => !deps[i].ok);
   if (blockedBy.length) return (unitResults[unit.id] = { ok: false, reason: `waits on stopped ${blockedBy.join(", ")}` });
-  let stories = unit.stories;
-  if (!stories.length) {
-    unit.planPath = rel.epicPlan(unit.id);
-    const exists = planExists(unit.planPath);
-    // The planner reads the main checkout, which merges on origin leave behind.
-    const synced = await syncMain(unit.id, "Epics");
-    if (!synced || !synced.ok)
+  unit.planPath = rel.epicPlan(unit.id);
+  const exists = planExists(unit.planPath);
+  // The planner reads the main checkout, which merges on origin leave behind.
+  const synced = await syncMain(unit.id, "Epics");
+  if (!synced || !synced.ok)
+    return (unitResults[unit.id] = {
+      ok: false,
+      reason: `could not bring the main checkout up to date: ${(synced && synced.error) || "the agent died"}`,
+    });
+  const planned = await planAndRefute({
+    what: `epic ${unit.id}`,
+    planPath: unit.planPath,
+    planPrompt: epicPlanPrompt(unit),
+    schema: EPIC_PLAN,
+    ph: "Epics",
+    exists,
+  });
+  if (!planned.ok) {
+    if (planned.stoppers)
+      await stopForDan(unit.id, stopMessage(planned.reason, `epic ${unit.id}`), planned.stoppers, unit.planPath, "Epics");
+    return (unitResults[unit.id] = { ok: false, ...planned });
+  }
+  if (!planned.plan.stories.length) return (unitResults[unit.id] = { ok: false, reason: "the epic plan has no stories" });
+  // Checked on every run, so a plan committed by an earlier run is held to it too.
+  // A plan with more than one browser test story is not committed: the next run plans again.
+  const checked = withBrowserTest(unit, planned.plan.stories);
+  if (checked.problem) return (unitResults[unit.id] = { ok: false, reason: checked.problem });
+  const stories = checked.stories;
+  if (!planned.existing) {
+    const committed = await commitPlan(unit.planPath, unit.id, "Epics");
+    // Story worktrees start from origin, so a plan that is not there binds nobody.
+    if (!committed || !committed.ok)
       return (unitResults[unit.id] = {
         ok: false,
-        reason: `could not bring the main checkout up to date: ${(synced && synced.error) || "the agent died"}`,
+        reason: `committing the epic plan failed: ${(committed && committed.error) || "the agent died"}`,
       });
-    const planned = await planAndRefute({
-      what: `epic ${unit.id}`,
-      planPath: unit.planPath,
-      planPrompt: epicPlanPrompt(unit),
-      schema: EPIC_PLAN,
-      ph: "Epics",
-      exists,
-    });
-    if (!planned.ok) {
-      if (planned.stoppers)
-        await stopForDan(unit.id, stopMessage(planned.reason, `epic ${unit.id}`), planned.stoppers, unit.planPath, "Epics");
-      return (unitResults[unit.id] = { ok: false, ...planned });
-    }
-    stories = planned.plan.stories;
-    if (!stories.length) return (unitResults[unit.id] = { ok: false, reason: "the epic plan has no stories" });
-    if (!planned.existing) {
-      const committed = await commitPlan(unit.planPath, unit.id, "Epics");
-      // Story worktrees start from origin, so a plan that is not there binds nobody.
-      if (!committed || !committed.ok)
-        return (unitResults[unit.id] = {
-          ok: false,
-          reason: `committing the epic plan failed: ${(committed && committed.error) || "the agent died"}`,
-        });
-    }
   }
   const boardless = stories.filter((s) => s.loop === "frontend" && !(s.boards || []).length).map((s) => s.key);
   if (boardless.length)
@@ -1175,7 +1217,8 @@ if (fatal.length) return { outcome: "failed", stage: "stories", errors: fatal, u
 // to sweep again, delete it from the default branch.
 phase("Duo sweep");
 const SWEEP = "duo-sweep";
-const sweepUnit = { id: SWEEP, parent: phaseEpic, lane: "Duo sweep", after: [], stories: [], planPath: rel.sweepPlan };
+// The sweep's stories fix what it found and get no browser test story of their own.
+const sweepUnit = { id: SWEEP, parent: phaseEpic, lane: "Duo sweep", after: [], planPath: rel.sweepPlan };
 let sweep = { ran: false };
 const unitsOk = units.every((u) => unitResults[u.id] && unitResults[u.id].ok);
 const runSweep = async () => {
@@ -1202,7 +1245,7 @@ Read-only on the repo: never edit, commit or push. Screenshots and any driver sc
 This is the Duo sweep of a whole phase, not the review of one story. Your size: ${sizeText(size)}. A full pass.
 The phase's boards, under ${at(repo, fe.boardsPath)}:
 ${JSON.stringify(phaseBoards, null, 2)}
-The phase test, in words, which walks the phase's main flow:
+The phase test, in words, epic by epic, which walks the phase's main flows:
 ${phaseTestSteps}
 The style file: ${at(repo, fe.stylePath)}. The frontend rubric: ${frontendLoopDir}/frontend-rubric.md.
 Drive every screen and flow these boards show, at your size, against the real server with seed data.
@@ -1238,6 +1281,7 @@ Turn them into stories and write ${at(repo, rel.sweepPlan)} (do not commit): eac
 - Each story is one reviewable PR, in the light loop (a one-line or config-like fix, such as a single style rule) or the frontend loop (anything that changes how a screen lays out or behaves). No other loop: a finding that needs a server change, a design change or a new board is not a story; put it in notes for Dan.
 - A frontend story names its boards and has duo true, so its fix is checked at the Duo sizes and on the iPhone. Its acceptance criteria say what the screen shows at which size once fixed, and that the iPhone layout is unchanged.
 - A finding that is taste, or that does not clear the bar, becomes no story: put it in notes with why.
+- No story here is a browser test story: browserTest is false on every one, and none writes or changes a browser test.
 - No stories at all is a fine answer. Write the file anyway: it records that the sweep ran.
 ${storyRules}`,
       { label: "plan Duo sweep stories", phase: "Duo sweep", model: PLAN_MODEL, schema: SWEEP_PLAN },
@@ -1256,7 +1300,8 @@ ${storyRules}`,
     return result;
   }
   log(`Duo sweep: ${plan.stories.length} stories (${loopMix(plan.stories)})`);
-  unitResults[SWEEP] = await runUnit(sweepUnit, plan.stories, "Duo sweep");
+  const sweepStories = plan.stories.map((s) => ({ ...s, browserTest: false }));
+  unitResults[SWEEP] = await runUnit(sweepUnit, sweepStories, "Duo sweep");
   return result;
 };
 if (!unitsOk) {
@@ -1277,14 +1322,24 @@ if (fatal.length) return { outcome: "failed", stage: "duo sweep", errors: fatal,
 phase("Gate");
 const sweepOk = sweep.ran && (!unitResults[SWEEP] || unitResults[SWEEP].ok);
 const allOk = unitsOk && sweepOk;
+// One browser test per epic, written by the last story of the epic's stack.
+const browserTests = units.map((u) => {
+  const r = unitResults[u.id];
+  const rec = ((r && r.stories) || []).find((x) => x.browserTest);
+  const merged = !!(r && r.ok && rec && (rec.outcome === "merged" || rec.outcome === "merged in an earlier run"));
+  return { epic: u.id, story: rec ? rec.id : null, pr: rec && rec.pr ? rec.pr : null, merged, steps: u.testSteps };
+});
+const testsMerged = browserTests.every((t) => t.merged);
 const gate = await inMain(() =>
   agent(
     `${house}
 ${frontendNote}
 Phase gate for front-end phase ${N}. It has two parts: a machine check, which you run, and Dan's look check, which you only prepare. ${allOk ? "Every unit merged and the Duo sweep is done." : "Some units stopped, or the Duo sweep did not finish; this is a partial report, and the gate does not pass."}
-1. Machine check. git pull on ${defaultBranch} in ${repo}; install what the repo config says to. Run the phase's browser test against a real server with seed data, started the way the Frontend section says, never against a fake: ${phaseTestCommand}. Then read the test's source: it must wait only on what the screen shows. Any fixed wait (waitForTimeout, setTimeout, a sleep, a retry loop on a delay) fails the machine check even when the test is green; name the lines. Stop every process you started.
-   The phase test in words, which the browser test must follow:
-${phaseTestSteps}
+1. Machine check. git pull on ${defaultBranch} in ${repo}; install what the repo config says to. It has three parts, and all three must hold.
+   a. Run the whole browser suite against a real server with seed data, started the way the Frontend section says, never against a fake: ${fe.browserTestCommand}. Every test in it must pass, this phase's and the earlier ones. Stop every process you started.
+   b. Every epic of the phase has its browser test merged. What the workflow recorded is below (${testsMerged ? "every one merged" : "NOT every one merged, so the machine check fails"}); for each, find the test file its PR added under ${fe.browserTestPath} on ${defaultBranch} and confirm it is there and ran in part a. An epic whose test is missing fails the machine check.
+${JSON.stringify(browserTests, null, 2)}
+   c. Read the source of each of those test files: it must wait only on what the screen shows. Any fixed wait (waitForTimeout, setTimeout, a sleep, a retry loop on a delay) fails the machine check even when the suite is green; name the file and the lines. Each test must also follow its epic's steps above; a step it skips goes in the report.
 2. Tidy the deferred-finding beads of this phase. Find them all: bd list --label ${LABEL}, beads with a discovered-from link to ${phaseEpic} or anything under it, and open beads created during this phase that name one of its stories or files. For each one:
    - add the ${LABEL} label if it is missing (bd label add <id> ${LABEL});
    - add the discovered-from link to the story or epic it came from if it is missing (bd dep add <id> <source> --type discovered-from), only when the bead's text or a decisions file names that source; if nothing names it, leave the link off and say so in the report;
@@ -1298,7 +1353,7 @@ Unit results:
 ${JSON.stringify(unitResults, null, 2)}
 Duo sweep:
 ${JSON.stringify(sweep, null, 2)}
-passed is the machine check: true only when every unit merged, the Duo sweep finished and its stories merged, and the browser test passed on ${defaultBranch} without a fixed wait. It says nothing about the look check, which is Dan's.`,
+passed is the machine check: true only when every unit merged, the Duo sweep finished and its stories merged, the whole browser suite passed on ${defaultBranch} against a real server with seed data, and every epic's browser test is merged and has no fixed wait. It says nothing about the look check, which is Dan's.`,
     { label: "phase gate", phase: "Gate", schema: GATE },
   ),
 );
@@ -1312,5 +1367,6 @@ return {
   screenshots: shotsRoot,
   screenshotsIndex: gate && gate.screenshotsIndex,
   units: unitResults,
+  browserTests: browserTests.map(({ steps, ...t }) => t),
   sweep,
 };

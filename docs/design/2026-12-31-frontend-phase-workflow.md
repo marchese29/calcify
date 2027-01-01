@@ -53,8 +53,8 @@ of the implementation breakdown, and it runs on the existing phase workflow.
 | Stage | What happens |
 | --- | --- |
 | Preflight | The main checkout is clean and on the default branch. Picks up plans, stories and branches from an earlier run |
-| Phase plan | Opus plans, then refutes. What the phase delivers and the order of its epics. The phase test in words: what a person does in the browser and what they see. **New:** which boards the phase covers. **New:** a check that the server already supports everything those boards show; if not, the phase stops before any story starts |
-| Epic plans | Plan, refute, load stories. **New:** every story is tagged with its loop, its boards and its screen sizes |
+| Phase plan | Opus plans, then refutes. What the phase delivers and the order of its epics. The phase test in words, split by epic: what a person does in the browser and what they see, using what that epic delivers. **New:** which boards the phase covers. **New:** a check that the server already supports everything those boards show; if not, the phase stops before any story starts |
+| Epic plans | Plan, refute, load stories. **New:** every story is tagged with its loop, its boards and its screen sizes. **New:** every epic's plan ends with one browser test story: light loop, last in the stack, a Playwright test for that epic's part of the phase test. The refuter checks it covers that part. The workflow adds the story if the plan left it out |
 | Stories | Up to 5 at once. Each goes through one of four loops (section 4). **New:** the backend and frontend routes; the workflow knows only light and full today |
 | Ship | Stacked pull request, CI to green, merge. CI fixes run on Opus. **New:** CI also builds the front end and runs the browser tests |
 | Duo sweep | **New.** One pass over the whole phase at the four Duo sizes by the behaviour reviewer. Findings become light or frontend stories |
@@ -62,8 +62,10 @@ of the implementation breakdown, and it runs on the existing phase workflow.
 
 The gate has two parts.
 
-- **Machine check.** The phase's browser test passes on `main`, against a real
-  server with seed data. It waits on what the screen shows, never on a timer.
+- **Machine check.** The whole browser suite passes on `main`, against a real
+  server with seed data, and every epic of the phase has its browser test
+  merged. Each of those tests waits on what the screen shows, never on a
+  timer: the gate reads their source to check.
 - **Dan's look check.** **New.** Dan looks over the screenshot packs. How
   often depends on how much he trusts the loop: every phase at first.
   Anything he rejects is written into the style file, so reviewers catch it
@@ -73,16 +75,23 @@ The gate has two parts.
 
 | Loop | For | Who | Shape |
 | --- | --- | --- | --- |
-| light | Mostly the same for server and front end: config-like changes, one-liners, and test-only PRs such as a phase's browser test | Implementer (Sonnet), one reviewer (Opus) | One plain review, up to two reworks. Hands over to full if the change turns out bigger |
+| light | Mostly the same for server and front end: config-like changes, one-liners, and test-only PRs such as an epic's browser test | Implementer (Sonnet), one reviewer (Opus) | One plain review, up to two reworks. Hands over to full if the change turns out bigger |
 | full | Plumbing and scaffolding code, and test infrastructure | Implementer (Sonnet), senior reviewer (Opus), triage (Fable) | Review against Dan's rubric. Triage decides each finding. Rework until approved or escalated |
 | backend | Server behaviour | Implementer, test author, senior reviewer, test reviewer, triage | Code first. A separate author writes the unit tests. Code and tests are then reviewed side by side |
 | frontend | Screens and interactions | The backend loop's roles, plus one behaviour reviewer per screen size | As backend. Each behaviour reviewer runs the app against a real server and compares it with the boards and the style file |
 
 - The frontend loop ends with local commits and a screenshot pack. It never
   changes the server: it escalates. It writes no browser tests.
-- Browser tests are written by hand-rolled light-loop stories for now, one per
-  phase gate. They move to a dedicated skill once Dan's primitives plugin has
-  one.
+- Browser tests are written by hand-rolled light-loop stories for now: one
+  story at the end of each epic, for what that epic delivered. There is no
+  separate test for the phase as a whole. They move to a dedicated skill once
+  Dan's primitives plugin has one.
+- A browser test story runs only its own new test file locally, by name,
+  against a locally started server with seed data and app, until it passes.
+  It never runs the whole browser suite locally. CI runs the whole suite on
+  the pull request, and the CI-fix step deals with failures there. A test
+  that was there before is fixed in the code it caught, not in the test.
+- The Duo sweep's stories get no browser test story.
 - Phase 5, the server lane, uses only light and full. The server's tests were
   not written with the backend loop, and bringing them up to its bar is a
   separate job.
@@ -91,7 +100,7 @@ Where the loops are used in the front-end work:
 
 | Loop | Used for |
 | --- | --- |
-| light | Loop config, style file edits, the browser test for each phase gate |
+| light | Loop config, style file edits, the browser test at the end of each epic |
 | full | The scaffold, CI jobs, the browser test harness, seed data |
 | backend | Server changes found later, once the server's tests meet its bar |
 | frontend | Every screen and interaction |

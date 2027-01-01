@@ -263,6 +263,43 @@ def test_a_template_edit_reaches_the_open_instances_unless_opted_out(
         assert 'SUMMARY:first' in object_lines(dav, chores.first)
 
 
+def test_a_skip_taken_back_removes_the_instance_a_template_edit_has_renamed(
+    tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
+):
+    settings = replace(settings, poll_interval_seconds=60)
+    chores = add_chores(settings, dav)
+    with closing(Database(settings.database)) as database:
+        start = database.template('start')
+        assert start is not None
+        database.replace_template(replace(start, apply_edits_to_open_instances=True))
+    config = settings.write(tmp_path / 'calcify.toml')
+
+    with calcify_process(port, str(config), tmp_path / 'log') as process:
+        assert serves(port, process)
+        eventually(lambda: checkpoint(settings) is not None)
+        token = sign_in(settings)
+        url = f'{settings.public_url}/api/lists/chores/tasks/first'
+        headers = session_cookie(token)
+        skipped = httpx2.post(f'{url}/skip', headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+        assert skipped.status_code == 200
+        uid = skipped.json()['next']['uid']
+
+        patch_template(settings, token, 'start', {'summary': 'Started'})
+
+        def made() -> list[str]:
+            return lines_by_uid(dav, chores.start_list)[uid]
+
+        eventually(lambda: 'SUMMARY:Started' in made(), seconds=5)
+        # Calcify holds it, so the write is over.
+        eventually(lambda: snapshot_titles(settings, token)[uid] == 'Started', seconds=5)
+        headers |= {'If-Match': skipped.json()['etag']}
+        response = httpx2.post(f'{url}/unskip', headers=headers, trust_env=False, timeout=LIMIT_SECONDS)
+
+        assert response.status_code == 200
+        assert uid not in objects_by_uid(dav, chores.start_list)
+        assert 'STATUS:NEEDS-ACTION' in object_lines(dav, chores.first)
+
+
 def test_the_due_day_is_a_day_in_the_timezone_of_the_config(
     tmp_path: Path, port: int, settings: Settings, dav: httpx2.Client
 ):

@@ -30,8 +30,21 @@
   `# --- Name ---…`, with a space between the name and the dashes, so that one
   search finds every section. The `Templates` header keeps that form.
   (decided by triage, 2027-01-01)
+- `move`, which moves a task to another list with its ETag unchanged, is a
+  public method of `InMemoryTaskStore` in `tests/support/task_store.py`, next
+  to `put` and `remove`, and has a test in `tests/test_task_store.py`.
+  `SkipStore` in `tests/test_api_skip.py` and `RefusingStore` in
+  `tests/reactor/helpers.py` inherit it and do not define their own, so no
+  subclass of the store writes its `_tasks`. Story S5 touches
+  `tests/support/task_store.py`, `tests/test_task_store.py` and
+  `tests/reactor/helpers.py` for this, beyond the plan's file list.
+  (decided by triage, 2027-01-01)
 
 ## Review-pass rules
+
+- A thing another client can do to the server is a public method of
+  `InMemoryTaskStore`. A subclass of it in the tests does not read or write
+  its private attributes. (decided by triage, 2027-01-01)
 
 - In `src/calcify/codec/lines.py`, an element of the list that `edit` builds is
   one content line, folded or not. A place that puts more than one line in an

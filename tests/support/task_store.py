@@ -76,6 +76,11 @@ class InMemoryTaskStore:
         """Delete a task, as another client would."""
         del self._tasks[list_id][uid]
 
+    def move(self, task: Task, list_id: ListId):
+        """Move a task to another list, as another client would on a server that keeps the ETag of unchanged text."""
+        self.remove(task.list_id, task.uid)
+        self._tasks[list_id][task.uid] = replace(task, list_id=list_id)
+
     def add_list(self, task_list: TaskList):
         """Make an empty list, as another client would."""
         self._lists[task_list.id] = task_list

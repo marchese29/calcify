@@ -358,11 +358,6 @@ class RefusingStore(WatchedStore):
         self.deletes: list[TaskUid] = []
         """The task of every ``delete`` call."""
 
-    def move(self, task: Task, list_id: ListId):
-        """Move a task to another list, as another client would on a server that keeps the ETag of unchanged text."""
-        self.remove(task.list_id, task.uid)
-        self._tasks[list_id][task.uid] = replace(task, list_id=list_id)
-
     async def update(self, task: Task) -> Task:
         self.updates.append(task.uid)
         if task.uid in self.held:

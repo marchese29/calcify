@@ -558,7 +558,6 @@ def test_hosting(setup: _Setup):
     asyncio.run(_hosting(setup))
 
 
-@pytest.mark.xfail(strict=True, raises=AssertionError, reason='calcify has no task states yet')
 def test_task_states(setup: _Setup):
     asyncio.run(_task_states(setup))
 

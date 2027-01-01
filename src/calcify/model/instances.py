@@ -112,6 +112,11 @@ def instance_after(
     )
 
 
+def skip_uid(skipped: TaskUid) -> TaskUid:
+    """The UID of the instance that a skip of the task ``skipped`` makes."""
+    return str(uuid5(_SKIP_NAMESPACE, skipped))
+
+
 def next_after_skip(
     instance: Task, template: Template, members: Collection[Member], *, skipped: datetime, timezone: ZoneInfo
 ) -> Task | None:
@@ -129,7 +134,7 @@ def next_after_skip(
     )
     if action is None:
         return None
-    uid = str(uuid5(_SKIP_NAMESPACE, instance.uid))
+    uid = skip_uid(instance.uid)
     past_the_last_year = f'the instance after task {instance.uid!r} would be due past the year 9999'
     try:
         task = instance_after(instance, action, template, members, uid=uid, at=skipped, timezone=timezone)

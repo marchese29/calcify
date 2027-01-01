@@ -1,7 +1,7 @@
 """When instances are due (design doc sections 5.4 and 6.4). A "day" is a day in the household's timezone."""
 
 from dataclasses import dataclass, replace
-from datetime import UTC, date, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta, tzinfo
 from datetime import time as TimeOfDay
 from functools import partial
 from zoneinfo import ZoneInfo
@@ -24,12 +24,24 @@ from calcify.model.templates import (
 
 
 @dataclass(frozen=True, slots=True)
+class DueTime:
+    """The time of day of a due date."""
+
+    clock: TimeOfDay
+    """On the household's clock."""
+    zone: tzinfo
+    """What the due date is written in."""
+
+
+@dataclass(frozen=True, slots=True)
 class Occurrence:
     """An instance's schedule date, and its due date by the due rule."""
 
     schedule_date: date
     due: DueDate | None
     """``None`` with no deadline."""
+    time: DueTime | None
+    """Kept beside the date, which may skip it. ``None`` for a whole day."""
 
 
 def due_of(occurrence: Occurrence | None) -> DueDate | None:
@@ -59,11 +71,18 @@ def followed(schedule: Schedule, day: date) -> Schedule:
 
 
 def next_occurrence(
-    schedule: Schedule, rule: DueRule, *, finished: datetime, previous_due: DueDate | None, timezone: ZoneInfo
+    schedule: Schedule,
+    rule: DueRule,
+    *,
+    finished: datetime,
+    previous_due: DueDate | None,
+    previous_rule: DueRule,
+    timezone: ZoneInfo,
 ) -> Occurrence | None:
     """The occurrence that follows an instance finished at ``finished``.
 
-    ``previous_due`` is the finished instance's due date if it is an instance of the same template, else ``None``.
+    ``previous_due`` is the finished instance's due date if it is an instance of the same template, else ``None``,
+    and ``previous_rule`` the due rule that it was made by.
 
     A calendar without a first date counts from the one ``followed`` gives it for the day finished.
 
@@ -75,11 +94,11 @@ def next_occurrence(
             # after the previous schedule date too, so that doing a chore early does not repeat it
             latest = _day(finished, timezone)
             _, starts = _dated(schedule, latest, WeekendRule.KEEP)
-            previous = None if previous_due is None else _schedule_date(previous_due, rule, timezone)
+            previous = None if previous_due is None else _schedule_date(previous_due, previous_rule, timezone)
             if previous is not None:
                 latest = max(latest, previous)
             point = first_point(schedule.pattern, starts, latest, weekend=schedule.weekend, inclusive=False)
-            return None if point is None else _occurrence(point, schedule.time, rule, timezone)
+            return None if point is None else _occurrence(point, _due_time(schedule.time, timezone), rule, timezone)
         case AfterCompletionSchedule():
             if isinstance(schedule.interval, Months):
                 reached = schedule.interval.after(_day(finished, timezone))
@@ -87,8 +106,8 @@ def next_occurrence(
                 reached = offset_due(schedule.interval, completed=finished, timezone=timezone)
             # an interval that is not whole days gives a time, and takes no time of day
             if isinstance(reached, datetime):
-                return _occurrence_at(reached, rule, timezone)
-            return _occurrence(reached, schedule.time, rule, timezone)
+                return _occurrence(reached.date(), DueTime(reached.time(), timezone), rule, timezone)
+            return _occurrence(reached, _due_time(schedule.time, timezone), rule, timezone)
         case NoSchedule():
             return _occurrence(_day(finished, timezone), None, rule, timezone)
 
@@ -104,7 +123,7 @@ def first_occurrence(schedule: Schedule, rule: DueRule, *, today: date, timezone
         case CalendarSchedule():
             _, starts = _dated(schedule, today, schedule.weekend)
             point = first_point(schedule.pattern, starts, today, weekend=schedule.weekend, inclusive=True)
-            return None if point is None else _occurrence(point, schedule.time, rule, timezone)
+            return None if point is None else _occurrence(point, _due_time(schedule.time, timezone), rule, timezone)
         case AfterCompletionSchedule() | NoSchedule():
             return one_time_occurrence(schedule, rule, today=today, timezone=timezone)
 
@@ -116,9 +135,28 @@ def one_time_occurrence(schedule: Schedule, rule: DueRule, *, today: date, timez
     """
     match schedule:
         case CalendarSchedule() | AfterCompletionSchedule():
-            return _occurrence(today, schedule.time, rule, timezone)
+            return _occurrence(today, _due_time(schedule.time, timezone), rule, timezone)
         case NoSchedule():
             return _occurrence(today, None, rule, timezone)
+
+
+def occurrence_due_on(due: DueDate, rule: DueRule, timezone: ZoneInfo) -> Occurrence | None:
+    """The occurrence of an instance due on ``due`` by ``rule``, its time of day that of ``due``.
+
+    ``None`` if the rule gives no schedule date. Raises ``OverflowError`` if ``due`` has no day in ``timezone``.
+    """
+    schedule_date = _schedule_date(due, rule, timezone)
+    if schedule_date is None:
+        return None
+    time = None
+    if isinstance(due, datetime):
+        time = DueTime(due.astimezone(timezone).time(), due.tzinfo or timezone)
+    return Occurrence(schedule_date, due, time)
+
+
+def with_rule(occurrence: Occurrence, rule: DueRule, timezone: ZoneInfo) -> Occurrence:
+    """``occurrence``, due by ``rule``. Raises ``OverflowError`` if that passes the year 9999."""
+    return _occurrence(occurrence.schedule_date, occurrence.time, rule, timezone)
 
 
 def preview(schedule: Schedule, rule: DueRule, *, day: date, timezone: ZoneInfo) -> list[Occurrence]:
@@ -141,7 +179,9 @@ def preview(schedule: Schedule, rule: DueRule, *, day: date, timezone: ZoneInfo)
                 break
             occurrences.append(occurrence)
             finished = at_midnight(moment, timezone)
-            step = partial(next_occurrence, schedule, finished=finished, previous_due=None, timezone=timezone)
+            step = partial(
+                next_occurrence, schedule, finished=finished, previous_due=None, previous_rule=rule, timezone=timezone
+            )
     except OverflowError:
         pass
     return occurrences
@@ -245,21 +285,14 @@ def _window(rule: DueRule) -> int | None:
             return None
 
 
-def _occurrence(schedule_date: date, time: TimeOfDay | None, rule: DueRule, timezone: ZoneInfo) -> Occurrence:
+def _occurrence(schedule_date: date, time: DueTime | None, rule: DueRule, timezone: ZoneInfo) -> Occurrence:
     window = _window(rule)
     due = None if window is None else _at(schedule_date + timedelta(days=window), time, timezone)
-    return Occurrence(schedule_date, due)
-
-
-def _occurrence_at(moment: datetime, rule: DueRule, timezone: ZoneInfo) -> Occurrence:
-    """The window moves the moment, which keeps its clock time."""
-    window = _window(rule)
-    due = None if window is None else _days_later(moment, window, timezone)
-    return Occurrence(moment.date(), due)
+    return Occurrence(schedule_date, due, time)
 
 
 def _schedule_date(due: DueDate, rule: DueRule, timezone: ZoneInfo) -> date | None:
-    """The schedule date of an instance due on ``due``, by the rule as it now is. ``None`` if the rule gives none."""
+    """The schedule date of an instance due on ``due`` by ``rule``. ``None`` if the rule gives none."""
     window = _window(rule)
     if window is None:
         return None
@@ -274,9 +307,16 @@ def _day(moment: DueDate, timezone: ZoneInfo) -> date:
     return moment.astimezone(timezone).date() if isinstance(moment, datetime) else moment
 
 
-def _at(day: date, time: TimeOfDay | None, timezone: ZoneInfo) -> DueDate:
-    """``day``, at ``time`` if there is one. A skipped time moves on by the gap, and a repeated one is the first."""
+def _due_time(clock: TimeOfDay | None, timezone: ZoneInfo) -> DueTime | None:
+    return None if clock is None else DueTime(clock, timezone)
+
+
+def _at(day: date, time: DueTime | None, timezone: ZoneInfo) -> DueDate:
+    """``day``, at ``time`` if there is one.
+
+    A skipped time moves on by the gap. A repeated one is the first, unless its ``fold`` says the second.
+    """
     if time is None:
         return day
     # through UTC, as a skipped time is not yet one the clock shows
-    return datetime.combine(day, time, timezone).astimezone(UTC).astimezone(timezone)
+    return datetime.combine(day, time.clock, timezone).astimezone(UTC).astimezone(time.zone)

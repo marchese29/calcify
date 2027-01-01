@@ -293,13 +293,13 @@ class World:
         """Save ``after``, and tell the edit."""
         before = self.definitions.templates[after.id]
         self.definitions.add(after)
-        self.templates.tell(TemplateUpdated(before, after))
+        self.templates.tell(TemplateUpdated(before, after, self.now))
 
     async def settle(self):
         """Wait until the reactor has handled every edit and change published so far."""
         uid = f'barrier-{next(_barriers)}'
         barrier = self.definitions.templates[BARRIER]
-        self.templates.tell(TemplateUpdated(barrier, replace(barrier, summary=uid)))
+        self.templates.tell(TemplateUpdated(barrier, replace(barrier, summary=uid), self.now))
         async with asyncio.timeout(LIMIT):
             while uid not in self.actions.edit_barriers:
                 self.actions.barrier.clear()

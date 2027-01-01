@@ -145,7 +145,7 @@ async def _lifespan(app: FastAPI) -> AsyncGenerator[None]:
             async with open_store(config.caldav, config.timezone, now=now) as store:
                 state = await _unless_stopped(load_state(store, now=now), stopping)
                 membership = Membership(database)
-                templates = TemplateCatalog(database)
+                templates = TemplateCatalog(database, now=now)
                 push = push_source(config.caldav)
                 kept_etags = KeptETags()
                 context = Context(

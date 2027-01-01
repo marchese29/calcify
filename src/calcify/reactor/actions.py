@@ -25,18 +25,28 @@ from calcify.model.instances import (
 )
 from calcify.model.kept_etags import KeptETags
 from calcify.model.ports import Conflict, Definitions, FirstDates, NotFound, TaskReader, TaskWriter, UnwritableTask
-from calcify.model.schedules import Occurrence, first_occurrence, followed, started
-from calcify.model.tasks import DueDate, ListId, Member, Task, TaskStatus, TaskUid, TemplateId
+from calcify.model.schedules import (
+    Occurrence,
+    first_occurrence,
+    followed,
+    occurrence_due_on,
+    one_time_occurrence,
+    started,
+    with_rule,
+)
+from calcify.model.tasks import DueDate, ListId, Member, Task, TaskUid, TemplateId, start_refusal
 from calcify.model.templates import (
     KEEP,
     Action,
     CalendarSchedule,
     CreateAction,
+    DueRule,
     InstanceChanges,
     Schedule,
     Template,
     UpdateAction,
 )
+from calcify.model.turns import oldest_first
 from calcify.reactor.follow_ups import FollowUps
 from calcify.reactor.reactor import Write
 from calcify.reactor.steps import Completion, Rewrite
@@ -78,13 +88,30 @@ def _updated(task: Task, changes: InstanceChanges, members: Collection[Member]) 
     return updated
 
 
-def _with_due(task: Task, due: DueDate | None, template: Template) -> Task:
-    """``task`` due at ``due``, with the alarm that comes or goes with a due date."""
+def _with_due(task: Task, due: DueDate | None, template: Template, timezone: ZoneInfo) -> Task:
+    """``task`` due at ``due``, with the alarm that comes or goes with a due date, and a start that can stand there."""
+    # a due date that stays changes nothing, also beside a start that could not be written
+    if due == task.due:
+        return task
     # an alarm is relative to the due date, and the codec refuses one without it
     if due is None:
         return replace(task, due=None, alarm=None)
+    start = task.start
+    if start is not None and start_refusal(start, due, timezone) is not None:
+        start = due
     # a due date that only moves leaves the alarm, also another client's
-    return replace(task, due=due, alarm=template.alarm if task.due is None else task.alarm)
+    return replace(task, due=due, start=start, alarm=template.alarm if task.due is None else task.alarm)
+
+
+def _made_since(task: Task, at: datetime) -> bool:
+    """Whether ``task`` was created in the second of ``at`` or later."""
+    # `CREATED` is whole seconds
+    return task.created is not None and task.created >= at.replace(microsecond=0)
+
+
+def _waited_occurrence(waiting: Sequence[Rewrite]) -> Occurrence | None:
+    """The occurrence that the writes ``waiting`` for an instance would give it: the last one's that has one."""
+    return next((one.occurrence for one in reversed(waiting) if one.occurrence is not None), None)
 
 
 class TaskActions:
@@ -128,27 +155,35 @@ class TaskActions:
         )
 
     async def rewrites(self, edit: TemplateUpdated, waiting: Sequence[Rewrite]) -> Sequence[Write]:
-        """A write for each instance of the edited template that is open now, if the edit reaches them.
+        """A write for each open instance of the edited template that the edit reaches and changes.
 
         It takes the place of those in ``waiting`` for its instance, and writes what they would have too.
         """
         before, after = edit.before, edit.after
         fields = changed_fields(copied(before), copied(after))
-        redated = before.schedule != after.schedule
+        redated = before.schedule != after.schedule or before.due_rule != after.due_rule
         if not after.apply_edits_to_open_instances or not (fields or redated):
             return ()
-        dated = await self._with_first_date(after) if redated else after
-        if dated is None:
-            return ()
         waiting_by_task = self._by_task(after.id, waiting)
+        dated = after
+        if redated and self._any_worked_out_afresh(edit, waiting_by_task):
+            dated = await self._with_first_date(after)
+            if dated is None:
+                return ()
+            # a task may have changed list while the date was saved
+            waiting_by_task = self._by_task(after.id, waiting)
         writes: list[Write] = []
         for task in self._reader.tasks():
             if not _is_open_instance(task, after.id):
                 continue
             earlier = waiting_by_task.get((task.list_id, task.uid), ())
-            occurrence = self._occurrence_again(task, dated) if redated else None
-            if occurrence is None:
-                occurrence = next((one.occurrence for one in reversed(earlier) if one.occurrence is not None), None)
+            waited = _waited_occurrence(earlier)
+            again = self._occurrence_again(task, edit, dated, waited)
+            # an edit that changes nothing this instance has leaves a write that waits for it alone
+            if not fields and again is None:
+                continue
+            # an edit that gives this instance no date leaves it that of a write that waits
+            occurrence = again or waited
             merged = fields.union(*(one.fields for one in earlier))
             rewrite = Rewrite(task.list_id, task.uid, after.id, merged, occurrence)
             name = f'the rewrite of task {task.uid!r} after an edit of template {after.id!r}'
@@ -170,10 +205,10 @@ class TaskActions:
 
         The date is saved, unless the schedule has since been replaced.
         """
-        for task in self._reader.tasks():
-            # a one-time instance never gives the chore its first date
-            if not _is_open_instance(task, template.id) or task.one_time:
-                continue
+        tasks = self._reader.tasks()
+        # a one-time instance never gives the chore its first date
+        ordinary = [task for task in tasks if _is_open_instance(task, template.id) and not task.one_time]
+        for task in oldest_first(ordinary, tasks):
             try:
                 schedule = self._dated_for(task)(template.schedule)
             except OverflowError, UnwritableTask:
@@ -251,7 +286,7 @@ class TaskActions:
 
         def rewritten(task: Task) -> Task:
             if rewrite.occurrence is not None:
-                task = _with_due(task, rewrite.occurrence.due, template)
+                task = _with_due(task, rewrite.occurrence.due, template, self._timezone)
             # no members, as these changes leave the assignee
             return _updated(task, changes_of(copied(template), rewrite.fields), members=())
 
@@ -299,47 +334,95 @@ class TaskActions:
         except Conflict, NotFound:
             _log.info('task %r was changed or deleted elsewhere, so it is left alone', uid)
 
-    def _occurrence_again(self, task: Task, template: Template) -> Occurrence | None:
-        """The occurrence of an open instance by its template's schedule and due rule as they now are.
+    def _occurrence_again(
+        self, task: Task, edit: TemplateUpdated, dated: Template, waited: Occurrence | None
+    ) -> Occurrence | None:
+        """The occurrence that ``edit`` gives the open instance ``task``.
 
-        ``None``, and logged, if none can be worked out.
+        ``dated`` is the edited template with its first date, and ``waited`` what a write that waits would give.
+
+        ``None`` leaves the due date: the edit says nothing about it, or none can be worked out, which is logged.
         """
+        before, after = edit.before, edit.after
+        # a new schedule says nothing about a one-time instance
+        if before.due_rule == after.due_rule and (before.schedule == after.schedule or task.one_time):
+            return None
         try:
-            if (finished := self._finished_before(task)) is not None:
-                previous, at = finished
-                occurrence = scheduled_occurrence(template, previous, at=at, timezone=self._timezone)
+            kept = self._kept_occurrence(task, edit, waited)
+            if kept is None:
+                occurrence = self._occurrence_afresh(task, dated, before.due_rule)
             else:
-                occurrence = first_occurrence(
-                    template.schedule, template.due_rule, today=self._today(), timezone=self._timezone
-                )
+                occurrence = with_rule(kept, dated.due_rule, self._timezone)
         except OverflowError, UnwritableTask:
             occurrence = None
         if occurrence is None:
-            _log.warning('no new due date can be worked out for task %r of template %r', task.uid, template.id)
+            _log.warning('no new due date can be worked out for task %r of template %r', task.uid, after.id)
         return occurrence
+
+    def _kept_occurrence(self, task: Task, edit: TemplateUpdated, waited: Occurrence | None) -> Occurrence | None:
+        """The occurrence that the open instance ``task`` keeps through ``edit``, if any.
+
+        ``waited`` is what a write that waits would give. ``None`` means that its date is worked out afresh.
+
+        Raises ``OverflowError`` as ``occurrence_due_on`` does.
+        """
+        # a one-time instance's date is the day it was made, whatever the schedule
+        if edit.before.schedule != edit.after.schedule and not task.one_time:
+            return None
+        # one made since the edit may be due by the new rule already, so the old window can't be taken off
+        if _made_since(task, edit.at):
+            return None
+        if waited is not None:
+            return waited
+        if task.due is not None:
+            return occurrence_due_on(task.due, edit.before.due_rule, self._timezone)
+        return None
+
+    def _any_worked_out_afresh(
+        self, edit: TemplateUpdated, waiting_by_task: Mapping[tuple[ListId, TaskUid], Sequence[Rewrite]]
+    ) -> bool:
+        """Whether ``edit``, of the schedule or due rule, works out an open ordinary instance's schedule date afresh."""
+        for task in self._reader.tasks():
+            if not _is_open_instance(task, edit.after.id) or task.one_time:
+                continue
+            waited = _waited_occurrence(waiting_by_task.get((task.list_id, task.uid), ()))
+            try:
+                if self._kept_occurrence(task, edit, waited) is None:
+                    return True
+            except OverflowError:
+                continue  # it keeps its due date
+        return False
+
+    def _occurrence_afresh(self, task: Task, template: Template, previous_rule: DueRule) -> Occurrence | None:
+        """The occurrence of ``task`` by ``template``, whatever it was due before.
+
+        ``None``, ``OverflowError`` and ``UnwritableTask`` as for ``next_occurrence``.
+        """
+        if task.one_time:
+            return one_time_occurrence(
+                template.schedule, template.due_rule, today=self._made_day(task), timezone=self._timezone
+            )
+        if (finished := self._finished_before(task)) is not None:
+            previous, at = finished
+            return scheduled_occurrence(template, previous, at=at, previous_rule=previous_rule, timezone=self._timezone)
+        return first_occurrence(
+            template.schedule, template.due_rule, today=self._made_day(task), timezone=self._timezone
+        )
 
     def _dated_for(self, task: Task) -> Callable[[Schedule], Schedule]:
         """How the open instance ``task`` gives a schedule its first date: as a follow-up, or else as a start."""
         if (finished := self._finished_before(task)) is not None:
             return partial(followed, day=finished[1].astimezone(self._timezone).date())
-        return partial(started, today=self._today())
+        return partial(started, today=self._made_day(task))
 
-    def _today(self) -> date:
-        return self._now().astimezone(self._timezone).date()
+    def _made_day(self, task: Task) -> date:
+        """The household's day that ``task`` was created on, or today if it does not say."""
+        made = self._now() if task.created is None else task.created
+        return made.astimezone(self._timezone).date()
 
     def _finished_before(self, task: Task) -> tuple[Task, datetime] | None:
         """The finished task that ``task`` follows, if it is held, and when it was finished."""
         for previous in self._reader.tasks():
-            if previous.uid != task.prev_uid:
-                continue
-            match previous.status:
-                case TaskStatus.COMPLETED:
-                    at = previous.completed
-                case TaskStatus.CANCELLED:
-                    # the time of a skip is not recorded, so the time the edit is handled stands for it
-                    at = self._now()
-                case _:
-                    at = None
-            if at is not None:
+            if previous.uid == task.prev_uid and (at := previous.finished_at) is not None:
                 return previous, at
         return None

@@ -1,4 +1,4 @@
-"""Which instance of a template is the newest, the one a rotation counts from (design doc section 6.3)."""
+"""The order of a template's instances. A rotation counts from the newest (design doc section 6.3)."""
 
 from collections import defaultdict
 from collections.abc import Collection
@@ -13,8 +13,24 @@ def newest_instance(tasks: Collection[Task], template_id: TemplateId, *, just_fi
     then the greatest UID and list id.
     """
     instances = [task for task in tasks if task.template_id == template_id and not task.one_time]
-    if not instances:
-        return None
+    return None if not instances else _newest(instances, tasks, just_finished=just_finished)
+
+
+def oldest_first(instances: Collection[Task], tasks: Collection[Task]) -> list[Task]:
+    """``instances``, of one template and held in ``tasks``, oldest first.
+
+    That is the order in which each is the newest of those before it, with nothing just finished.
+    """
+    left = list(instances)
+    newest_first: list[Task] = []
+    while left:
+        newest = _newest(left, tasks, just_finished=None)
+        left.remove(newest)
+        newest_first.append(newest)
+    return newest_first[::-1]
+
+
+def _newest(instances: Collection[Task], tasks: Collection[Task], *, just_finished: Task | None) -> Task:
     latest = max(age_rank(task.created) for task in instances)
     tied = [task for task in instances if age_rank(task.created) == latest]
     followed = _followed(tied, tasks)

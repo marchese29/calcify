@@ -9,7 +9,7 @@ import httpx2
 import pytest
 
 from calcify.api import Context
-from calcify.model.templates import SameDay
+from calcify.model.templates import DueRule, NoDeadline, SameDay
 from calcify.store import open_store
 from tests.support.account import TIMEZONE, account_config, put_task
 from tests.support.api import a_template, serving_tasks
@@ -102,6 +102,80 @@ def test_an_edit_of_one_field_leaves_all_else_as_another_client_wrote_it(
         async with _serving(context, caldav_server) as (calcify, settled):
             # after calcify's copy was loaded, so that it has not seen this
             put_task(dav, url, 'bin', *THEIRS)
+            written = object_lines(dav, url)
+
+            response = await calcify.patch('/api/templates/bins', json=body)
+            assert response.status_code == 200, response.text
+            await settled()
+
+            expected = [line for line in written if line not in gone]
+            assert _content(object_lines(dav, url)) == _content([*expected, *arrived])
+
+    asyncio.run(run())
+
+
+DUE_ON_THE_10TH = 'DUE;VALUE=DATE:20350110'
+UNDUE = tuple(line for line in THEIRS if not line.startswith('DUE'))
+"""``THEIRS`` without its due date."""
+
+
+@pytest.mark.parametrize(
+    ('due_rule', 'body', 'held', 'gone', 'arrived'),
+    [
+        pytest.param(
+            SameDay(),
+            {'due_rule': {'kind': 'window', 'length': 'P7D'}},
+            (DUE_ON_THE_10TH,),
+            (DUE_ON_THE_10TH,),
+            ('DUE;VALUE=DATE:20350117',),
+            id='moves with the rule',
+        ),
+        pytest.param(
+            SameDay(),
+            {'schedule': {'kind': 'calendar', 'pattern': 'FREQ=MONTHLY;BYMONTHDAY=20', 'starts': '2035-01-01'}},
+            (DUE_ON_THE_10TH,),
+            (DUE_ON_THE_10TH,),
+            ('DUE;VALUE=DATE:20350120',),
+            id='moves with the schedule',
+        ),
+        pytest.param(
+            NoDeadline(),
+            {'due_rule': {'kind': 'same_day'}},
+            (),
+            (),
+            # with no schedule, the day the instance was made
+            ('DUE;VALUE=DATE:20200102',),
+            id='appears',
+        ),
+        pytest.param(
+            SameDay(),
+            {'due_rule': {'kind': 'no_deadline'}},
+            (DUE_ON_THE_10TH,),
+            (DUE_ON_THE_10TH, *_alarm('-PT5M')),
+            (),
+            id='goes',
+        ),
+    ],
+)
+def test_an_edit_that_changes_the_due_date_leaves_all_else_as_another_client_wrote_it(
+    context: Context,
+    caldav_server: CalDavAccount,
+    dav: httpx2.Client,
+    chores: str,
+    due_rule: DueRule,
+    body: dict[str, object],
+    held: tuple[str, ...],
+    gone: tuple[str, ...],
+    arrived: tuple[str, ...],
+):
+    context.database.replace_template(replace(a_template(), due_rule=due_rule, apply_edits_to_open_instances=True))
+    url = f'{chores}bin.ics'
+    # an alarm is relative to a due date, so an instance without one has none
+    theirs = UNDUE if held else tuple(line for line in UNDUE if line not in _alarm('-PT5M'))
+    put_task(dav, url, 'bin', 'CREATED:20200102T200000Z', *theirs, *held)
+
+    async def run():
+        async with _serving(context, caldav_server) as (calcify, settled):
             written = object_lines(dav, url)
 
             response = await calcify.patch('/api/templates/bins', json=body)

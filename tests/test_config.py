@@ -1,6 +1,7 @@
 """Loading the config file."""
 
 import traceback
+from datetime import date
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
@@ -105,6 +106,19 @@ def test_defaults(path: Path):
 
     assert (config.caldav.exclude_lists, config.caldav.poll_interval_seconds, config.admin) == ((), 45, None)
     assert config.caldav.jmap_url is None
+
+
+@pytest.mark.parametrize('url', ['http://localhost:5173', 'http://127.0.0.1:8100', 'http://[::1]:8000'])
+def test_a_pinned_day_on_this_machine(path: Path, url: str):
+    tables = changed('public_url', f'"{url}"') | {'testing': {'today': '2027-01-12'}}
+
+    assert load(path, tables).pinned_today == date(2027, 1, 12)
+
+
+def test_a_pinned_day_is_refused_for_a_server_others_reach(path: Path):
+    refused = refusal_of(path, TABLES | {'testing': {'today': '2027-01-12'}})
+
+    assert '[testing] is refused' in refused
 
 
 def test_the_poll_is_slow_by_default_with_push(path: Path):

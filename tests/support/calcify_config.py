@@ -2,6 +2,7 @@
 
 import json
 from collections.abc import Sequence
+from datetime import date
 from pathlib import Path
 
 from tests.support.caldav import CalDavAccount
@@ -19,10 +20,12 @@ def write_config(
     admin: str | None = None,
     exclude_lists: Sequence[str] = (),
     jmap_url: str | None = None,
+    today: date | None = None,
 ):
-    """Write calcify's config file to `config`."""
+    """Write calcify's config file to `config`. `today` pins the server's day."""
     admin_line = '' if admin is None else f'admin = {json.dumps(admin)}'
     jmap_line = '' if jmap_url is None else f'jmap_url = {json.dumps(jmap_url)}'
+    testing_table = '' if today is None else f'[testing]\ntoday = {today.isoformat()}'
     # A JSON string or list of strings is written the same way in TOML.
     _ = config.write_text(f"""\
 database = {json.dumps(str(database))}
@@ -42,4 +45,5 @@ poll_interval_seconds = {poll_interval_seconds}
 issuer = {json.dumps(identity_provider.issuer)}
 client_id = {json.dumps(identity_provider.client_id)}
 client_secret = {json.dumps(identity_provider.client_secret)}
+{testing_table}
 """)

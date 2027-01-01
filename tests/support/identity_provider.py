@@ -1,8 +1,8 @@
-"""A test OpenID Connect provider with two users, run as a subprocess of the test run."""
+"""A test OpenID Connect provider, with two users unless told otherwise, run as a subprocess of the test run."""
 
 import json
 import subprocess
-from collections.abc import Generator, Iterator
+from collections.abc import Generator, Iterator, Sequence
 from contextlib import contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
@@ -55,10 +55,12 @@ def _uv(*arguments: str) -> str:
 
 
 @contextmanager
-def identity_provider_process(port: int, log: Path, script: Path = PROVIDER_SCRIPT) -> Generator[IdentityProvider]:
-    """Run the provider on `port` until the block ends."""
+def identity_provider_process(
+    port: int, log: Path, script: Path = PROVIDER_SCRIPT, people: Sequence[Person] = (DANA, SAM)
+) -> Generator[IdentityProvider]:
+    """Run the provider on `port`, knowing `people`, until the block ends."""
     provider = IdentityProvider(f'http://127.0.0.1:{port}')
-    users = [argument for person in (DANA, SAM) for argument in ('--user-claims', json.dumps(asdict(person)))]
+    users = [argument for person in people for argument in ('--user-claims', json.dumps(asdict(person)))]
     # Done before the startup timeout begins, as the first run may have to download the packages.
     _ = _uv('sync', '--locked', '--script', str(script))
     # Not `uv run`: stopping the process must stop the provider itself, even if it takes a kill.

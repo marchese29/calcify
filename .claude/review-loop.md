@@ -59,6 +59,18 @@ A rework, a CI fix or any later pass runs only the scoped checks on what it touc
 
 `npm run dev` proxies `/api` and `/auth` to the calcify server at `CALCIFY_SERVER_URL` (default `http://localhost:8000`).
 
+A server with seed data: `npm run serve:browser` builds the app and starts a real calcify server that serves it, with a CalDAV server, the test identity provider, the wireframe boards' sample household (`tests/support/household.py`) and today pinned. Everything is thrown away when it stops. It needs `uv`.
+
+- Members: Dan (the admin) and Teela. The identity provider's sign-in page has an "Authorize as dan" and an "Authorize as teela" button.
+- The pinned day is in `web/browser-tests/today.json`. The server's clock starts at noon of it. The browser's clock has to be pinned too, as the client works out "today" from it: browser tests import `test` from `browser-tests/fixtures.ts`, which does that, and any other browser session calls Playwright's `page.clock.setFixedTime('<pinned day>T12:00:00-08:00')` before it loads the page.
+
+Signing in through the dev server: the server sends the identity provider back to its `public_url`, so that has to be the dev server's address. In two terminals:
+
+- `CALCIFY_BROWSER_PUBLIC_URL=http://localhost:5173 npm run serve:browser`
+- `CALCIFY_SERVER_URL=http://127.0.0.1:8100 npm run dev -- --strictPort`
+
+Then open `http://localhost:5173/auth/login`. Any other server needs the same: `public_url = "http://localhost:5173"` in its config.
+
 The wireframe boards are in `docs/wireframes/boards/`, each with a picture beside it; `docs/wireframes/README.md` says how to read them.
 
 The style file is `web/STYLE.md`. Every screen is compared with it, and a hard-coded colour or size in a screen or component is a finding.
@@ -66,15 +78,10 @@ The style file is `web/STYLE.md`. Every screen is compared with it, and a hard-c
 Browser tests use Playwright, and are in `web/browser-tests/`:
 
 - Command: `npm run test:browser`, or `npm run test:browser -- <tests>` for named files. It needs `uv`, and once `npx playwright install chromium`.
-- Starting the app for them: `npm run serve:browser` builds the app and starts a real calcify server that serves it, with a CalDAV server and the test identity provider. The test command starts the stack itself, and fails if the port is taken. Set `CALCIFY_BROWSER_REUSE=1` to use a stack already started with `npm run serve:browser` on the same port; it keeps the build it started with.
+- Starting the app for them: `npm run serve:browser`, as above. The test command starts the stack itself, and fails if the port is taken. Set `CALCIFY_BROWSER_REUSE=1` to use a stack already started with `npm run serve:browser` on the same port; it keeps the build it started with.
 - Base URL: `http://127.0.0.1:<CALCIFY_BROWSER_PORT>`, default 8100. To run several side by side, such as one per worktree, give each its own `CALCIFY_BROWSER_PORT`.
 
 The browser suite is left to CI as a gate, like the phase tests (`browser.yml`). Run a single browser test file by name only when the change is to that test or you are chasing a failure CI reported in it.
-
-Still to come:
-
-- How to start the server with seed data.
-- How to sign in through the dev server: the server builds the OIDC redirect URI from its `public_url`, not from the address the browser used.
 
 ## Commits
 

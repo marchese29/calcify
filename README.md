@@ -62,6 +62,16 @@ client_secret = "..."
 
 `public_url` must match the address you use to reach calcify.
 
+For tests only, a `[testing]` table pins the server's day, so that due dates stay
+where a test put them. The clock starts at noon of that day, in `timezone`, and
+runs on; sessions keep the real clock. It is refused unless `public_url` is on
+`localhost`, `127.0.0.1` or `::1`.
+
+```toml
+[testing]
+today = 2027-01-12
+```
+
 A sign-in that fails ends at `/sign-in-failed.html`, and the log names the step
 that failed.
 

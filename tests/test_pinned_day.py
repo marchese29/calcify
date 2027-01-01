@@ -11,6 +11,7 @@ import httpx2
 import pytest
 from starlette.datastructures import State
 
+from calcify.api.history import finished_since
 from calcify.app import app
 from calcify.clock import pinned_clock
 from calcify.config import load_config
@@ -103,8 +104,18 @@ def test_the_household_is_dated_from_the_pinned_day(loaded: _Loaded):
         'Clean the gutters': (day(6), None, None, None, True),
         'Fix the garden gate': (None, None, TEELA.sub, None, False),
     }
-    done = {task.summary: task.completed.astimezone(TIMEZONE).date() for task in loaded.tasks if task.completed}
-    assert done == {'Feed the cat': TODAY, 'Empty the dishwasher': TODAY}
+
+
+def test_the_households_finished_tasks_have_the_boards_times_newest_first(loaded: _Loaded):
+    def at(hour: int, minute: int) -> datetime:
+        return datetime(TODAY.year, TODAY.month, TODAY.day, hour, minute, tzinfo=TIMEZONE)
+
+    finished = finished_since(loaded.tasks, at(0, 0), None)
+
+    assert [(task.summary, task.completed) for task in finished] == [
+        ('Empty the dishwasher', at(9, 40)),
+        ('Feed the cat', at(8, 5)),
+    ]
 
 
 def test_the_households_chores_are_running_on_demand_or_not_running(loaded: _Loaded):

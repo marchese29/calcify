@@ -1,6 +1,6 @@
 # Review loop config: calcify
 
-Read by every agent in the dans-implement-review-loop. Calcify is a Python 3.15 FastAPI service, managed with uv.
+Read by every agent in the dans-implement-review-loop. Calcify is a Python 3.15 FastAPI service, managed with uv, with a web client in `web/` (see Frontend).
 
 ## Checks
 
@@ -33,6 +33,42 @@ A test must not assume what only Radicale does, such as the account living at `/
 
 If a dependency changed, `uv lock` must have run and `uv.lock` must be in the same commit as `pyproject.toml`.
 
+## Frontend
+
+The web client is in `web/`: React, Vite and TypeScript, managed with npm. Everything below runs from `web/`, after `npm ci`.
+
+A change that touches only `web/` does not run the Python checks above. A change that touches no file under `web/` does not run these.
+
+Scoped checks (`<files>` is the changed files, `<tests>` the test files that cover them):
+
+- `npx eslint <files>`
+- `npx prettier --check <files>` (fix with `npx prettier --write <files>`)
+- `npm run typecheck`
+- `npm test -- <tests>`
+
+End gates, run once before the implementer reports on a first implementation:
+
+- `npm ci`
+- `npm run lint`
+- `npm run format:check`
+- `npm run typecheck`
+- `npm test`
+- `npm run build`
+
+A rework, a CI fix or any later pass runs only the scoped checks on what it touched, plus `npm run lint` and `npm run format:check`. It runs `npm ci` again only when `package.json` or `package-lock.json` changed, and does not run the whole suite or the build again.
+
+`npm run dev` proxies `/api` and `/auth` to the calcify server at `CALCIFY_SERVER_URL` (default `http://localhost:8000`).
+
+Still to come:
+
+- The style file.
+- The location of the wireframe boards.
+- How to start the server with seed data.
+- How to start the app for browser tests.
+- How to sign in through the dev server: the server builds the OIDC redirect URI from its `public_url`, not from the address the browser used.
+- The base URL.
+- The browser test command and folder.
+
 ## Commits
 
 - Subject format: a short imperative sentence, capitalized, no prefix and no task id (for example "Add typed API stubs for every route in the design doc"). The task id goes in a `Refs: <task id>` trailer instead.
@@ -63,6 +99,7 @@ Binding, highest precedence first, all above the decisions file:
 
 - `.env` and anything with credentials, including CalDAV server passwords used in local testing.
 - `.venv/`, `.vim/`, `.ruff_cache/`, `.worktrees/`.
+- `node_modules/`, `web/dist/`.
 
 ## Rubric notes
 

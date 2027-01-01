@@ -3,6 +3,7 @@
 from collections.abc import Collection
 from dataclasses import dataclass, replace
 from datetime import datetime
+from typing import Literal
 from uuid import UUID, uuid5
 from zoneinfo import ZoneInfo
 
@@ -10,7 +11,7 @@ from calcify.model.assignment import assignee_in_turn
 from calcify.model.ports import UnwritableTask
 from calcify.model.schedules import Occurrence, due_of, next_occurrence, offset_due
 from calcify.model.tasks import Alarm, DueDate, ListId, Member, MemberId, Task, TaskUid
-from calcify.model.templates import CreateAction, OffsetDue, ScheduleDue, Template
+from calcify.model.templates import KEEP, CreateAction, InstanceChanges, OffsetDue, ScheduleDue, Template
 
 # Neither this nor the name, the skipped task's UID, may change: a repeated skip would make a second next instance.
 _SKIP_NAMESPACE = UUID('1b0216de-2a4e-44e9-bce3-abb0fbd32e2d')
@@ -37,18 +38,43 @@ def copied(template: Template) -> Copied:
     )
 
 
-def with_copied(task: Task, values: Copied, *, fields: bool = True) -> Task:
-    """``task`` with ``values``, or with only their alarm if not ``fields``."""
-    if fields:
-        task = replace(
-            task,
-            summary=values.summary,
-            description=values.description,
-            priority=values.priority,
-            categories=values.categories,
-        )
-    # an alarm is relative to the due date, and the codec refuses one without it
-    return replace(task, alarm=None if task.due is None else values.alarm)
+type CopiedField = Literal['summary', 'description', 'priority', 'categories', 'alarm']
+"""The name of a field of ``Copied``."""
+
+
+def changed_fields(before: Copied, after: Copied) -> frozenset[CopiedField]:
+    differs: dict[CopiedField, bool] = {
+        'summary': before.summary != after.summary,
+        'description': before.description != after.description,
+        'priority': before.priority != after.priority,
+        'categories': before.categories != after.categories,
+        'alarm': before.alarm != after.alarm,
+    }
+    return frozenset(name for name, differ in differs.items() if differ)
+
+
+def changes_of(values: Copied, names: Collection[CopiedField]) -> InstanceChanges:
+    """The changes that set the fields ``names``, and no others, to those of ``values``."""
+    return InstanceChanges(
+        summary=values.summary if 'summary' in names else KEEP,
+        description=values.description if 'description' in names else KEEP,
+        priority=values.priority if 'priority' in names else KEEP,
+        categories=values.categories if 'categories' in names else KEEP,
+        alarm=values.alarm if 'alarm' in names else KEEP,
+    )
+
+
+def with_copied(task: Task, values: Copied) -> Task:
+    """``task`` with ``values``."""
+    return replace(
+        task,
+        summary=values.summary,
+        description=values.description,
+        priority=values.priority,
+        categories=values.categories,
+        # an alarm is relative to the due date, and the codec refuses one without it
+        alarm=None if task.due is None else values.alarm,
+    )
 
 
 def new_instance(

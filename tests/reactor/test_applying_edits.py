@@ -288,7 +288,7 @@ def test_reopening_deletes_a_follow_up_that_only_calcify_changed(changes: tuple[
                 else:
                     await run_update(world)
             assert world.held(made).summary == 'New'
-            assert world.held(made).priority == (5 if changes == ('edit', 'update') else 0)
+            assert world.held(made).priority == (5 if 'update' in changes else 0)
 
             await reopen_bin(world)
 

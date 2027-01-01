@@ -6,7 +6,7 @@ from datetime import time as TimeOfDay
 from enum import Enum, StrEnum, auto
 from typing import Final, Literal
 
-from calcify.model.duration import CalendarDuration
+from calcify.model.duration import CalendarDuration, Months
 from calcify.model.pattern import check_pattern
 from calcify.model.tasks import Alarm, ListId, MemberId, TemplateId
 
@@ -40,10 +40,12 @@ class CalendarSchedule:
 class AfterCompletionSchedule:
     """Due this long after the previous instance was completed."""
 
-    interval: CalendarDuration
+    interval: CalendarDuration | Months
     time: TimeOfDay | None = None
 
     def __post_init__(self):
+        if isinstance(self.interval, Months):  # in range as constructed, and whole days
+            return
         # both parts have one sign, so the sum has it too
         if not 0 < self.interval.days * _DAY + self.interval.seconds <= _LONGEST_INTERVAL:
             raise InvalidSchedule('the interval must be more than zero and at most 36525 days')

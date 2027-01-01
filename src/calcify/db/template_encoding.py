@@ -10,7 +10,7 @@ from typing import Annotated, Literal, TypedDict, assert_never
 
 from pydantic import BaseModel, ConfigDict, Field, PlainSerializer, PlainValidator, with_config
 
-from calcify.model.duration import CalendarDuration
+from calcify.model.duration import CalendarDuration, Months, parse_interval
 from calcify.model.tasks import Alarm, TemplateId
 from calcify.model.templates import (
     KEEP,
@@ -43,6 +43,16 @@ def _duration(value: object) -> CalendarDuration:
             raise ValueError(f'not a duration: {value!r}')
 
 
+def _interval(value: object) -> CalendarDuration | Months:
+    match value:
+        case CalendarDuration() | Months():  # from a model object
+            return value
+        case str():
+            return parse_interval(value)
+        case _:
+            raise ValueError(f'not a duration: {value!r}')
+
+
 def _alarm(value: object) -> Alarm:
     return value if isinstance(value, Alarm) else Alarm(_duration(value))
 
@@ -52,6 +62,7 @@ def _alarm_text(alarm: Alarm) -> str:
 
 
 type _Duration = Annotated[CalendarDuration, PlainValidator(_duration), PlainSerializer(str)]
+type _Interval = Annotated[CalendarDuration | Months, PlainValidator(_interval), PlainSerializer(str)]
 type _Alarm = Annotated[Alarm, PlainValidator(_alarm), PlainSerializer(_alarm_text)]
 """Stored as the text of its duration."""
 
@@ -69,7 +80,7 @@ class _CalendarSchedule(_Stored):
 
 class _AfterCompletionSchedule(_Stored):
     kind: Literal['after_completion']
-    interval: _Duration
+    interval: _Interval
     time: TimeOfDay | None
 
 

@@ -157,6 +157,7 @@ def test_every_field_of_a_body_is_kept(run: Callable[[Test], None]):
     [
         {'kind': 'after_completion', 'interval': 'P4D', 'time': '08:00:00'},
         {'kind': 'after_completion', 'interval': 'PT4H', 'time': None},
+        {'kind': 'after_completion', 'interval': 'P3M', 'time': '08:00:00'},
         {'kind': 'calendar', 'pattern': 'FREQ=WEEKLY;BYDAY=TU', 'starts': '2027-01-05', 'time': None},
         {'kind': 'none'},
     ],
@@ -164,6 +165,53 @@ def test_every_field_of_a_body_is_kept(run: Callable[[Test], None]):
 def test_each_schedule_is_kept(run: Callable[[Test], None], schedule: dict[str, Any]):
     async def test(calcify: Calcify):
         assert (await calcify.create(MINIMAL | {'schedule': schedule}))['schedule'] == schedule
+
+    run(test)
+
+
+def test_an_interval_in_months_is_patched_in_and_shown_in_the_snapshot(run: Callable[[Test], None]):
+    schedule = after_completion('P3M')
+
+    async def test(calcify: Calcify):
+        template_id = (await calcify.create(MINIMAL))['id']
+
+        assert (await calcify.change(template_id, {'schedule': schedule}))['schedule'] == schedule
+        async with calcify.client.stream('GET', '/api/events') as later:
+            snapshot = await EventStream(later).event()
+            held = {template['id']: template['schedule'] for template in snapshot.data['templates']}
+            assert held[template_id] == schedule
+
+    run(test)
+
+
+@pytest.mark.parametrize(
+    'body',
+    [
+        *(
+            pytest.param({'schedule': {'kind': 'after_completion', 'interval': interval}}, id=name)
+            for name, interval in [
+                ('zero months', 'P0M'),
+                ('too many months', 'P1201M'),
+                ('signed months', '-P1M'),
+                ('months and days', 'P1M2D'),
+                ('years', 'P1Y'),
+                ('no count', 'PM'),
+                ('5000 digits', f'P{"9" * 5000}M'),
+            ]
+        ),
+        pytest.param({'alarm': {'before_due': 'P1M'}}, id='alarm in months'),
+        pytest.param(
+            {'on_completed': [{'kind': 'create', 'due': {'kind': 'offset', 'offset': 'P1M'}}]}, id='offset in months'
+        ),
+    ],
+)
+def test_a_refused_duration_changes_nothing(run: Callable[[Test], None], body: dict[str, Any]):
+    async def test(calcify: Calcify):
+        created = await calcify.client.post('/api/templates', json=MINIMAL | body)
+        patched = await calcify.client.patch(f'/api/templates/{EMPTY.id}', json=body)
+
+        assert (created.status_code, patched.status_code) == (422, 422)
+        await calcify.assert_nothing_happened()
 
     run(test)
 

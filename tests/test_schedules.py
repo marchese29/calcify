@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 import pytest
 
 from calcify import codec
-from calcify.model.duration import CalendarDuration
+from calcify.model.duration import CalendarDuration, Months
 from calcify.model.ports import UnwritableTask, WrongStatus
 from calcify.model.schedules import first_due, next_due, offset_due, one_time_due, postponed
 from calcify.model.tasks import Alarm, DueDate, Task, TaskStatus
@@ -103,6 +103,14 @@ def shown(due: DueDate | None) -> str | None:
             '2027-01-05T16:00:00-08:00',
         ),
         (NoSchedule(), noon(2027, 1, 5), TUESDAY, None),
+        # months, from the household's day: this is still 31 January
+        (AfterCompletionSchedule(Months(1)), datetime(2035, 2, 1, 5, tzinfo=UTC), date(2035, 3, 10), '2035-02-28'),
+        (
+            AfterCompletionSchedule(Months(1), time(8)),
+            noon(2035, 1, 31),
+            date(2035, 3, 10),
+            '2035-02-28T08:00:00-08:00',
+        ),
     ],
 )
 def test_next_due(
@@ -112,6 +120,11 @@ def test_next_due(
     due: str | None,
 ):
     assert shown(next_due(schedule, completed=completed, previous_due=previous_due, timezone=LA)) == due
+
+
+def test_next_due_in_months_past_the_year_9999_overflows():
+    with pytest.raises(OverflowError):
+        next_due(AfterCompletionSchedule(Months(1)), completed=noon(9999, 12, 1), previous_due=None, timezone=LA)
 
 
 @pytest.mark.parametrize(
@@ -200,9 +213,10 @@ def test_a_calendar_schedule_that_cannot_give_due_dates_is_invalid(pattern: str,
         (CalendarDuration(days=4), time(8)),
         (CalendarDuration(seconds=4 * 3600), None),
         (CalendarDuration(days=36525), None),
+        (Months(1200), time(8)),
     ],
 )
-def test_an_after_completion_schedule_that_gives_due_dates(interval: CalendarDuration, at: time | None):
+def test_an_after_completion_schedule_that_gives_due_dates(interval: CalendarDuration | Months, at: time | None):
     AfterCompletionSchedule(interval, at)
 
 

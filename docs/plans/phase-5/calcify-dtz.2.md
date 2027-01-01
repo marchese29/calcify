@@ -214,7 +214,8 @@ list. With `only_lists`, it gives the calendars that hold tasks and are named.
 5. The snapshot's members, `member.upserted`, `member.removed`, `GET
    /api/members` and the answer to a rename have exactly `id` and `name`.
 6. The OpenAPI schema gives `Me` for `GET /api/me`, with all three fields
-   required, and `timezone` as a required field of `Snapshot`.
+   required. `timezone` is a required field of the `Snapshot` model's own JSON
+   schema: the event stream's shapes are not in the OpenAPI schema.
 7. Phase test 1 expects `timezone` in both snapshots and `admin` false in
    `/api/me`. The member in its snapshots is `id` and `name` only. Nothing else
    in its steps changes.

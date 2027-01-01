@@ -1047,17 +1047,14 @@ def test_a_moved_due_date_keeps_its_clock_time_and_zone(due: datetime, expected:
 
 
 @pytest.mark.parametrize(
-    ('before', 'after', 'made', 'due', 'expected'),
+    ('before', 'after', 'due', 'expected'),
     [
-        pytest.param(UNDATED_TENTH, TENTH, in_2035(2), None, date(2035, 1, 2), id='gaining a deadline'),
-        pytest.param(TENTH, windowed(7), in_2035(2), date(2035, 1, 5), date(2035, 1, 12), id='a window'),
-        pytest.param(
-            TENTH, replace(TENTH, schedule=monthly(20)), in_2035(2), date(2035, 3, 3), date(2035, 3, 3), id='postponed'
-        ),
+        pytest.param(UNDATED_TENTH, TENTH, None, date(2035, 1, 2), id='gaining a deadline'),
+        pytest.param(TENTH, windowed(7), date(2035, 1, 5), date(2035, 1, 12), id='a window'),
+        pytest.param(TENTH, replace(TENTH, schedule=monthly(20)), date(2035, 3, 3), date(2035, 3, 3), id='postponed'),
         pytest.param(
             TENTH,
             windowed(7, replace(TENTH, schedule=monthly(20))),
-            in_2035(2),
             date(2035, 3, 3),
             date(2035, 3, 10),
             id='a window and a schedule',
@@ -1065,10 +1062,10 @@ def test_a_moved_due_date_keeps_its_clock_time_and_zone(due: datetime, expected:
     ],
 )
 def test_a_one_time_instance_follows_the_due_rule_and_not_the_schedule(
-    before: Template, after: Template, made: datetime, due: date | None, expected: date
+    before: Template, after: Template, due: date | None, expected: date
 ):
     async def run():
-        held = await due_after(before, after, edited=in_2035(12), made=made, due=due, one_time=True)
+        held = await due_after(before, after, edited=in_2035(12), made=in_2035(2), due=due, one_time=True)
 
         assert held == expected
 

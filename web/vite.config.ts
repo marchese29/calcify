@@ -9,7 +9,13 @@ export default defineConfig({
     proxy: {
       '/api': server,
       '/auth': server,
+      '/sign-in-failed.html': server,
     },
+  },
+  build: {
+    // The server's package serves it from here. The folder holds tracked files, so Vite must not empty it.
+    outDir: '../src/calcify/web',
+    emptyOutDir: false,
   },
   test: {
     environment: 'jsdom',

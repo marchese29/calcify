@@ -57,7 +57,9 @@ End gates, run once before the implementer reports on a first implementation:
 
 A rework, a CI fix or any later pass runs only the scoped checks on what it touched, plus `npm run lint` and `npm run format:check`. It runs `npm ci` again only when `package.json` or `package-lock.json` changed, and does not run the whole suite or the build again.
 
-`npm run dev` proxies `/api` and `/auth` to the calcify server at `CALCIFY_SERVER_URL` (default `http://localhost:8000`).
+`npm run build` puts the client in `src/calcify/web/` (`index.html` and `assets/`), which the server serves. The build is never committed.
+
+`npm run dev` proxies `/api`, `/auth` and `/sign-in-failed.html` to the calcify server at `CALCIFY_SERVER_URL` (default `http://localhost:8000`).
 
 A server with seed data: `npm run serve:browser` builds the app and starts a real calcify server that serves it, with a CalDAV server, the test identity provider, the wireframe boards' sample household (`tests/support/household.py`) and today pinned. Everything is thrown away when it stops. It needs `uv`.
 
@@ -78,7 +80,7 @@ The style file is `web/STYLE.md`. Every screen is compared with it, and a hard-c
 Browser tests use Playwright, and are in `web/browser-tests/`:
 
 - Command: `npm run test:browser`, or `npm run test:browser -- <tests>` for named files. It needs `uv`, and once `npx playwright install chromium`.
-- Starting the app for them: `npm run serve:browser`, as above. The test command starts the stack itself, and fails if the port is taken. Set `CALCIFY_BROWSER_REUSE=1` to use a stack already started with `npm run serve:browser` on the same port; it keeps the build it started with.
+- Starting the app for them: `npm run serve:browser`, as above. The test command starts the stack itself, and fails if the port is taken. Set `CALCIFY_BROWSER_REUSE=1` to use a stack already started with `npm run serve:browser` on the same port; a running stack serves the last build of its checkout.
 - Base URL: `http://127.0.0.1:<CALCIFY_BROWSER_PORT>`, default 8100. To run several side by side, such as one per worktree, give each its own `CALCIFY_BROWSER_PORT`.
 
 The browser suite is left to CI as a gate, like the phase tests (`browser.yml`). Run a single browser test file by name only when the change is to that test or you are chasing a failure CI reported in it.
@@ -113,7 +115,7 @@ Binding, highest precedence first, all above the decisions file:
 
 - `.env` and anything with credentials, including CalDAV server passwords used in local testing.
 - `.venv/`, `.vim/`, `.ruff_cache/`, `.worktrees/`.
-- `node_modules/`, `web/dist/`.
+- `node_modules/`, `src/calcify/web/index.html`, `src/calcify/web/assets/`.
 
 ## Rubric notes
 

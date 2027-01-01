@@ -13,6 +13,7 @@ from calcify.app import app
 from calcify.frontend import serve_front_end
 
 INDEX = '<!doctype html><title>index</title>'
+NOT_BUILT = '<!doctype html><title>not built</title>'
 ABOUT = '<!doctype html><title>about</title>'
 SCRIPT = 'console.log("app")'
 SECRET = 'beside the folder'
@@ -22,10 +23,11 @@ ACCEPTS = ['*/*', 'text/html']
 
 @pytest.fixture
 def client(tmp_path: Path) -> TestClient:
-    """The API's routes with a front end of three files, and one more file beside its folder."""
+    """The API's routes with a front end of four files, and one more file beside its folder."""
     web = tmp_path / 'web'
     (web / 'js').mkdir(parents=True)
     _ = (web / 'index.html').write_text(INDEX)
+    _ = (web / 'not-built.html').write_text(NOT_BUILT)
     _ = (web / 'about.html').write_text(ABOUT)
     _ = (web / 'js' / 'app.js').write_text(SCRIPT)
     _ = (tmp_path / 'secret.txt').write_text(SECRET)
@@ -42,6 +44,21 @@ def test_a_path_with_no_file_is_the_index_page(client: TestClient, path: str, ac
 
     assert (response.status_code, response.text) == (200, INDEX)
     assert response.headers['content-type'].startswith('text/html')
+
+
+@pytest.mark.parametrize('path', ['/', '/index.html', '/chores/some-id'])
+def test_without_an_index_page_the_client_is_said_to_be_unbuilt(client: TestClient, tmp_path: Path, path: str):
+    index = tmp_path / 'web' / 'index.html'
+    index.unlink()
+
+    response = client.get(path)
+
+    assert (response.status_code, response.text) == (200, NOT_BUILT)
+
+    # A build while the server runs is served from then on.
+    _ = index.write_text(INDEX)
+
+    assert client.get(path).text == INDEX
 
 
 @pytest.mark.parametrize(
@@ -118,7 +135,11 @@ def test_a_websocket_outside_the_server_paths_is_closed(client: TestClient):
 # Nothing is attached to the app and no cookie is sent: the front end needs neither.
 @pytest.mark.parametrize('path', ['/', '/chores/some-id', '/openapi.json', '/docs', '/docs/oauth2-redirect', '/redoc'])
 def test_the_app_serves_the_front_end_of_the_package(path: str):
-    index = Path(calcify.__file__).parent / 'web' / 'index.html'
+    web = Path(calcify.__file__).parent / 'web'
+    index = web / 'index.html'
+    # The client is in the folder only once it has been built.
+    if not index.is_file():
+        index = web / 'not-built.html'
 
     response = TestClient(app).get(path)
 

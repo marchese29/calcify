@@ -6,6 +6,8 @@ const baseURL = `http://127.0.0.1:${process.env.CALCIFY_BROWSER_PORT ?? '8100'}`
 export default defineConfig({
   testDir: './browser-tests',
   forbidOnly: !!process.env.CI,
+  // The tests share one household, and some change it.
+  workers: 1,
   use: {
     baseURL,
     trace: 'retain-on-failure',

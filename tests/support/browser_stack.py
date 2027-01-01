@@ -4,16 +4,13 @@ identity provider of its own, the sample household loaded and today pinned. It r
 
 import json
 import os
-import shutil
 import tempfile
 from datetime import date
 from pathlib import Path
 
 import uvicorn
 
-import calcify
 from calcify.app import app
-from calcify.frontend import serve_front_end
 from tests.support.caldav_client import dav_client, make_calendar
 from tests.support.calcify_config import write_config
 from tests.support.household import DAN, LIST_ID, TEELA, load_household
@@ -28,7 +25,6 @@ PUBLIC_URL = os.environ.get('CALCIFY_BROWSER_PUBLIC_URL', f'http://127.0.0.1:{PO
 """Where the browser reaches calcify, which is the dev server's address when signing in through that."""
 
 _WEB = Path(__file__).parents[2] / 'web'
-_BUILD = _WEB / 'dist'
 
 TODAY = date.fromisoformat(json.loads((_WEB / 'browser-tests' / 'today.json').read_text())['today'])
 """The pinned day. The browser tests read the file too, to pin the browser's clock."""
@@ -59,12 +55,6 @@ def main():
             os.environ['CALCIFY_CONFIG'] = str(config)
             # Before the port opens, so that whoever waits for it finds the household there.
             load_household(config)
-            # The app's own folder does not hold the build yet. Laying it over keeps sign-in-failed.html; this goes
-            # when the build is put in src/calcify/web.
-            front_end = directory / 'front-end'
-            _ = shutil.copytree(Path(calcify.__file__).parent / 'web', front_end)
-            _ = shutil.copytree(_BUILD, front_end, dirs_exist_ok=True)
-            serve_front_end(app, front_end)
             uvicorn.run(app, host='127.0.0.1', port=PORT)
 
 

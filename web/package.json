@@ -8,12 +8,12 @@
   },
   "scripts": {
     "dev": "vite",
-    "build": "vite build",
+    "build": "rm -rf ../src/calcify/web/assets && vite build",
     "lint": "eslint .",
     "format:check": "prettier --check .",
     "typecheck": "tsc -b",
     "test": "vitest run",
-    "serve:browser": "vite build && cd .. && uv run python -m tests.support.browser_stack",
+    "serve:browser": "npm run build && cd .. && uv run python -m tests.support.browser_stack",
     "test:browser": "playwright test"
   },
   "dependencies": {

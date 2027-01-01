@@ -214,6 +214,20 @@ def test_who_an_open_instance_is_dealt(template: Template, others: tuple[Task, .
     assert dealt_assignee(template, instance, (*others, instance), MEMBERS) == expected
 
 
+def test_an_instance_held_in_two_lists_takes_one_turn():
+    template = replace(ROTATING, assignee=ABC)
+    members = tuple(Member(member, member.upper()) for member in 'abc')
+    held = bins(2)
+    moved = replace(held, list_id='garden')
+    later = replace(bins(3), prev_uid=held.uid)
+    one_time = bins(4, one_time=True)
+    tasks = (bins(1, 'a', status=DONE), held, moved, later, one_time)
+
+    dealt = [dealt_assignee(template, instance, tasks, members) for instance in (held, moved, later, one_time)]
+
+    assert dealt == ['b', 'b', 'c', 'a']
+
+
 @pytest.mark.parametrize(
     ('rule', 'expected'),
     [

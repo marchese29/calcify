@@ -3,7 +3,7 @@
 from collections.abc import Collection
 from dataclasses import replace
 
-from calcify.model.tasks import ListId, Member, MemberId, Task, TaskUid
+from calcify.model.tasks import Member, MemberId, Task, TaskUid
 from calcify.model.templates import AssigneeRule, FixedAssignee, NoAssignee, RotationAssignee, Template
 from calcify.model.turns import newest_instance, newest_of, oldest_first
 
@@ -36,18 +36,20 @@ def dealt_assignee(
     """Who the open ``instance`` of ``template`` goes to when the turns are dealt out again over the open ones.
 
     ``tasks`` holds it. No open task's assignee is read, so the answer is the same whichever have been written.
+    A UID held in two lists takes one turn.
     """
     ordinary = [task for task in tasks if task.template_id == template.id and not task.one_time]
     finished = [task for task in ordinary if not task.is_open]
     previous = newest_of(finished, tasks, just_finished=None).assignee if finished else None
-    dealt: dict[tuple[ListId, TaskUid], MemberId | None] = {}
+    dealt: dict[TaskUid, MemberId | None] = {}
     for task in oldest_first([task for task in ordinary if task.is_open], tasks):
-        previous = dealt[task.list_id, task.uid] = next_assignee(template.assignee, previous, members)
+        if task.uid not in dealt:
+            previous = dealt[task.uid] = next_assignee(template.assignee, previous, members)
     if not instance.one_time:
-        return dealt[instance.list_id, instance.uid]
+        return dealt[instance.uid]
     # as `assignee_in_turn` would give it once the open ones are written
     newest = newest_instance(tasks, template.id, just_finished=None)
-    previous = None if newest is None else dealt.get((newest.list_id, newest.uid), newest.assignee)
+    previous = None if newest is None else dealt.get(newest.uid, newest.assignee)
     return next_assignee(template.assignee, previous, members)
 
 

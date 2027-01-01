@@ -12,7 +12,9 @@
     "lint": "eslint .",
     "format:check": "prettier --check .",
     "typecheck": "tsc -b",
-    "test": "vitest run"
+    "test": "vitest run",
+    "serve:browser": "vite build && cd .. && uv run python -m tests.support.browser_stack",
+    "test:browser": "playwright test"
   },
   "dependencies": {
     "react": "^19.3.1",
@@ -20,6 +22,7 @@
   },
   "devDependencies": {
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.66.1",
     "@testing-library/dom": "^10.4.2",
     "@testing-library/react": "^16.3.3",
     "@types/node": "^26.6.12",

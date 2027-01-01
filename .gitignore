@@ -9,6 +9,10 @@ wheels/
 # Virtual environments
 .venv
 
+# Web client
+node_modules/
+web/dist/
+
 # Story worktrees made by the phase workflow
 .worktrees/
 

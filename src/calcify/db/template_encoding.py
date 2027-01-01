@@ -15,11 +15,11 @@ from calcify.model.tasks import Alarm, TemplateId
 from calcify.model.templates import (
     KEEP,
     Action,
+    ActionDue,
     AfterCompletionSchedule,
     AssigneeRule,
     CalendarSchedule,
     CreateAction,
-    DueRule,
     FixedAssignee,
     InstanceChanges,
     NoAssignee,
@@ -89,7 +89,7 @@ class _OffsetDue(_Stored):
     offset: _Duration
 
 
-type _DueRule = Annotated[_ScheduleDue | _OffsetDue, Field(discriminator='kind')]
+type _ActionDue = Annotated[_ScheduleDue | _OffsetDue, Field(discriminator='kind')]
 
 
 class _FixedAssignee(_Stored):
@@ -122,7 +122,7 @@ class _InstanceChanges(TypedDict, total=False):
 class _CreateAction(_Stored):
     kind: Literal['create']
     template_id: str
-    due: _DueRule
+    due: _ActionDue
     list_id: str | None
     assignee: _AssigneeRule
 
@@ -232,7 +232,7 @@ def _action(stored: _Action) -> Action:
             assert_never(stored)
 
 
-def _stored_due(due: DueRule) -> _DueRule:
+def _stored_due(due: ActionDue) -> _ActionDue:
     match due:
         case ScheduleDue():
             return _ScheduleDue(kind='schedule')
@@ -242,7 +242,7 @@ def _stored_due(due: DueRule) -> _DueRule:
             assert_never(due)
 
 
-def _due(stored: _DueRule) -> DueRule:
+def _due(stored: _ActionDue) -> ActionDue:
     match stored:
         case _ScheduleDue():
             return ScheduleDue()

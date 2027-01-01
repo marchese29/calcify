@@ -13,10 +13,10 @@ from calcify.model.schedules import postponed
 from calcify.model.tasks import Alarm, DueDate, Member, Task, TaskStatus, TemplateId
 from calcify.model.templates import (
     Action,
+    ActionDue,
     AfterCompletionSchedule,
     CalendarSchedule,
     CreateAction,
-    DueRule,
     FixedAssignee,
     InstanceChanges,
     NoSchedule,
@@ -184,7 +184,7 @@ def test_the_list_of_the_new_instance(named: str | None, expected: str):
         pytest.param(NoSchedule(), ScheduleDue(), None, id='no schedule'),
     ],
 )
-def test_when_the_new_instance_is_due(schedule: Schedule, due: DueRule, expected: DueDate | None):
+def test_when_the_new_instance_is_due(schedule: Schedule, due: ActionDue, expected: DueDate | None):
     async def run():
         task = await made(create('bins', due=due), completed_bin(EVENING), made_from('bins', schedule=schedule))
 
@@ -262,7 +262,7 @@ def test_a_completion_without_a_time_is_due_from_when_it_counts(at: datetime, ex
         pytest.param(NoSchedule(), ScheduleDue(), None, id='not due'),
     ],
 )
-def test_the_alarm_is_copied_only_with_a_due_date(schedule: Schedule, due: DueRule, alarm: Alarm | None):
+def test_the_alarm_is_copied_only_with_a_due_date(schedule: Schedule, due: ActionDue, alarm: Alarm | None):
     async def run():
         alarmed = replace(made_from('bins', schedule=schedule), alarm=ALARM)
 

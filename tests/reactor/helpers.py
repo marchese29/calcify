@@ -16,8 +16,8 @@ from calcify.model.ports import StoreError, Subscription, TemplateSubscription
 from calcify.model.tasks import ListId, Member, Task, TaskStatus, TaskUid, TemplateId
 from calcify.model.templates import (
     Action,
+    ActionDue,
     CreateAction,
-    DueRule,
     InstanceChanges,
     NoAssignee,
     NoSchedule,
@@ -316,7 +316,7 @@ async def running(checkpoint: datetime | None = None) -> AsyncGenerator[World]:
         yield world
 
 
-def create(template_id: TemplateId, *, due: DueRule | None = None, list_id: str | None = None) -> CreateAction:
+def create(template_id: TemplateId, *, due: ActionDue | None = None, list_id: str | None = None) -> CreateAction:
     return CreateAction(template_id, due or ScheduleDue(), list_id, NoAssignee())
 
 

@@ -14,7 +14,7 @@ from pydantic import PlainSerializer, PlainValidator, SerializerFunctionWrapHand
 
 from calcify.model.changes import SyncCause
 from calcify.model.duration import CalendarDuration
-from calcify.model.tasks import ETag, ListId, MemberId, TaskRemovedReason, TaskStatus, TaskUid, TemplateId
+from calcify.model.tasks import ETag, ListId, MemberId, TaskRemovedReason, TaskState, TaskStatus, TaskUid, TemplateId
 
 
 def _whole_seconds(value: datetime) -> datetime:
@@ -125,6 +125,17 @@ class Task(Schema):
     """``X-CALCIFY-PREV``: the instance whose action created this one."""
     assignee: MemberId | None = None
     """``X-CALCIFY-ASSIGNEE``. ``None`` means unassigned, open to anyone to claim."""
+    state: TaskState | None = None
+    """``None`` is to do, and also what a finished task has."""
+    blocked_reason: str | None = None
+    one_time: bool = False
+    """An instance outside its template's chain."""
+
+
+class FinishedTask(Task):
+    """A completed or skipped task, as ``GET /api/tasks/finished`` gives it."""
+
+    finished_at: Time
 
 
 class TaskCreate(Schema):
@@ -278,7 +289,30 @@ class OffsetDue(Schema):
     offset: Annotated[Duration, AfterValidator(_not_negative)]
 
 
-type DueRule = Annotated[ScheduleDue | OffsetDue, Field(discriminator='kind')]
+type ActionDue = Annotated[ScheduleDue | OffsetDue, Field(discriminator='kind')]
+
+
+class SameDay(Schema):
+    """Due on the schedule date."""
+
+    kind: Literal['same_day'] = 'same_day'
+
+
+class DueWindow(Schema):
+    """Due a number of days after the schedule date."""
+
+    kind: Literal['window'] = 'window'
+    length: Duration
+
+
+class NoDeadline(Schema):
+    """No due date."""
+
+    kind: Literal['no_deadline'] = 'no_deadline'
+
+
+type DueRule = Annotated[SameDay | DueWindow | NoDeadline, Field(discriminator='kind')]
+"""A template's due rule: how its due date follows from its schedule date."""
 
 
 class CreateAction(Schema):
@@ -287,7 +321,7 @@ class CreateAction(Schema):
     kind: Literal['create'] = 'create'
     template_id: TemplateId | None = None
     """In a request, ``None`` means the template that owns the action. A response always has the id."""
-    due: DueRule = ScheduleDue()
+    due: ActionDue = ScheduleDue()
     list_id: ListId | None = None
     """The list for the new instance. ``None`` means the created template's default list."""
     assignee: AssigneeRule = NoAssignee()
@@ -368,6 +402,26 @@ class TemplatePatch(Schema):
 
 class Template(TemplateCreate):
     id: TemplateId
+
+
+# --- Schedule preview (POST /api/schedules/preview) --------------------------------------------------------------
+
+
+class SchedulePreviewRequest(Schema):
+    """Body of ``POST /api/schedules/preview``."""
+
+    schedule: Schedule
+    due_rule: DueRule
+    day: date
+    """The day to count from."""
+
+
+class ScheduleDate(Schema):
+    """One of the dates a schedule would give."""
+
+    schedule_date: date
+    due: DueDate | None
+    """``None`` with no deadline."""
 
 
 # --- Status (GET /api/status) ------------------------------------------------------------------------------------

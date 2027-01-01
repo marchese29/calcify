@@ -25,7 +25,17 @@ def _body(content: dict[str, Any]) -> Any:
     [
         ('post', f'{TASK}/reopen', ['if-match'], None, '200', _ref('WriteResult')),
         ('post', f'{TASK}/skip', [], None, '200', _ref('WriteResult')),
+        ('post', f'{TASK}/unskip', ['if-match'], None, '200', _ref('WriteResult')),
         ('get', f'{TASK}/history', [], None, '200', {'type': 'array', 'items': _ref('Task')}),
+        ('get', '/api/tasks/finished', [], None, '200', {'type': 'array', 'items': _ref('FinishedTask')}),
+        (
+            'post',
+            '/api/schedules/preview',
+            [],
+            _ref('SchedulePreviewRequest'),
+            '200',
+            {'type': 'array', 'items': _ref('ScheduleDate')},
+        ),
         ('get', '/api/status', [], None, '200', _ref('SyncStatus')),
         ('get', '/api/members', [], None, '200', {'type': 'array', 'items': _ref('Member')}),
         ('patch', MEMBER, [], _ref('MemberPatch'), '200', _ref('Member')),
@@ -46,3 +56,32 @@ def test_a_route_has_its_shapes(
     assert (_body(operation['requestBody']) if 'requestBody' in operation else None) == request_body
     response = operation['responses'][success]
     assert (_body(response) if 'content' in response else None) == response_body
+
+
+def test_finished_tasks_are_asked_for_since_a_time():
+    parameters = app.openapi()['paths']['/api/tasks/finished']['get']['parameters']
+
+    assert [(p['name'], p['in'], p['required']) for p in parameters] == [
+        ('since', 'query', True),
+        ('template', 'query', False),
+    ]
+
+
+@pytest.mark.parametrize(
+    ('name', 'fields'),
+    [
+        ('SchedulePreviewRequest', {'schedule', 'due_rule', 'day'}),
+        ('ScheduleDate', {'schedule_date', 'due'}),
+    ],
+)
+def test_a_new_shape_requires_all_its_fields(name: str, fields: set[str]):
+    shape = app.openapi()['components']['schemas'][name]
+
+    assert set(shape['properties']) == set(shape['required']) == fields
+
+
+def test_a_finished_task_is_a_task_with_the_time_it_finished():
+    schemas = app.openapi()['components']['schemas']
+
+    assert set(schemas['FinishedTask']['properties']) == {*schemas['Task']['properties'], 'finished_at'}
+    assert 'finished_at' in schemas['FinishedTask']['required']

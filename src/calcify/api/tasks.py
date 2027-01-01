@@ -12,7 +12,7 @@ from calcify.api import schemas
 from calcify.api.context import AttachedContext, holds_list
 from calcify.api.history import earlier_instances
 from calcify.api.refusals import answering_refusals
-from calcify.api.schemas import ETag, ListId, PostponeRequest, TaskCreate, TaskPatch, TaskUid, WriteResult
+from calcify.api.schemas import ETag, ListId, PostponeRequest, TaskCreate, TaskPatch, TaskUid, TemplateId, WriteResult
 from calcify.api.skip import skip
 from calcify.api.wire import wire_task, wire_write_result
 from calcify.model.assignment import UnknownMember, assign
@@ -21,6 +21,8 @@ from calcify.model.schedules import postponed
 from calcify.model.tasks import Alarm, Member, Task, TaskStatus
 
 router = APIRouter(prefix='/lists/{list_id}/tasks', tags=['tasks'])
+finished_router = APIRouter(prefix='/tasks', tags=['tasks'])
+"""Finished tasks, which are asked for across every list."""
 
 type IfMatch = Annotated[ETag, Header()]
 
@@ -145,6 +147,18 @@ async def skip_task(list_id: ListId, uid: TaskUid, context: AttachedContext) -> 
     """
     with answering_refusals(takes_if_match=False):
         return wire_write_result(await skip(context, list_id, uid))
+
+
+@router.post('/{uid}/unskip')
+async def unskip_task(list_id: ListId, uid: TaskUid, if_match: IfMatch) -> WriteResult:
+    """Take a skip back. Returns the reopened task's new ETag. A stale ``If-Match`` returns 412."""
+    raise NotImplementedError
+
+
+@finished_router.get('/finished')
+async def finished_tasks(since: schemas.Time, template: TemplateId | None = None) -> list[schemas.FinishedTask]:
+    """The tasks completed or skipped at ``since`` or later, newest first, or only those of ``template``."""
+    raise NotImplementedError
 
 
 @router.get('/{uid}/history')

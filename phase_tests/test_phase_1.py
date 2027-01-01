@@ -71,6 +71,9 @@ def _task(list_id: str, uid: str, tag: str, summary: str, **fields: object) -> d
         'template_id': None,
         'prev_uid': None,
         'assignee': None,
+        'state': None,
+        'blocked_reason': None,
+        'one_time': False,
     }
     return unset | {'list_id': list_id, 'uid': uid, 'etag': tag, 'summary': summary} | fields
 

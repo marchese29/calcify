@@ -1,7 +1,7 @@
 """The model as it goes on the wire: API bodies and event stream events (design doc 7.1). No I/O."""
 
 from collections.abc import Sequence
-from dataclasses import dataclass, fields
+from dataclasses import dataclass, fields, replace
 from typing import ClassVar, assert_never
 
 from fastapi.sse import format_sse_event
@@ -25,11 +25,11 @@ from calcify.model.tasks import Member, Task, TaskList, TaskRemovedReason, TaskS
 from calcify.model.templates import (
     KEEP,
     Action,
+    ActionDue,
     AfterCompletionSchedule,
     AssigneeRule,
     CalendarSchedule,
     CreateAction,
-    DueRule,
     FixedAssignee,
     InstanceChanges,
     NoAssignee,
@@ -52,7 +52,9 @@ def wire_list(task_list: TaskList) -> schemas.TaskList:
 
 
 def wire_task(task: Task) -> schemas.Task:
-    return schemas.Task.model_validate(task, from_attributes=True)
+    # a finished task has no state, whatever it holds (design doc 6.10)
+    shown = task if task.is_open else replace(task, state=None, blocked_reason=None)
+    return schemas.Task.model_validate(shown, from_attributes=True)
 
 
 def wire_write_result(task: Task) -> schemas.WriteResult:
@@ -99,7 +101,7 @@ def _wire_action(action: Action) -> schemas.Action:
             assert_never(action)
 
 
-def _wire_due(due: DueRule) -> schemas.DueRule:
+def _wire_due(due: ActionDue) -> schemas.ActionDue:
     match due:
         case ScheduleDue():
             return schemas.ScheduleDue()

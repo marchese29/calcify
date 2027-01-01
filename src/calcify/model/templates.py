@@ -3,7 +3,7 @@
 from dataclasses import dataclass
 from datetime import date
 from datetime import time as TimeOfDay
-from enum import Enum, auto
+from enum import Enum, StrEnum, auto
 from typing import Final, Literal
 
 from calcify.model.duration import CalendarDuration
@@ -16,7 +16,7 @@ _LONGEST_INTERVAL = 36525 * _DAY
 
 
 class InvalidSchedule(ValueError):
-    """The schedule can't give due dates. Raised when a schedule is constructed."""
+    """The schedule or due rule can't give due dates. Raised when one is constructed."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -59,6 +59,39 @@ class NoSchedule:
 type Schedule = CalendarSchedule | AfterCompletionSchedule | NoSchedule
 
 
+class WeekendRule(StrEnum):
+    """What becomes of a schedule date on a Saturday or Sunday."""
+
+    KEEP = 'keep'
+    BEFORE = 'before'
+    AFTER = 'after'
+
+
+@dataclass(frozen=True, slots=True)
+class SameDay:
+    """Due on the schedule date."""
+
+
+@dataclass(frozen=True, slots=True)
+class DueWindow:
+    """Due this long after the schedule date."""
+
+    length: CalendarDuration
+
+    def __post_init__(self):
+        if self.length.seconds or not 0 < self.length.days * _DAY <= _LONGEST_INTERVAL:
+            raise InvalidSchedule('the due window must be whole days, more than zero and at most 36525 days')
+
+
+@dataclass(frozen=True, slots=True)
+class NoDeadline:
+    """No due date."""
+
+
+type DueRule = SameDay | DueWindow | NoDeadline
+"""A template's due rule: how its due date follows from its schedule date."""
+
+
 @dataclass(frozen=True, slots=True)
 class ScheduleDue:
     """Due per the created template's schedule."""
@@ -71,7 +104,8 @@ class OffsetDue:
     offset: CalendarDuration
 
 
-type DueRule = ScheduleDue | OffsetDue
+type ActionDue = ScheduleDue | OffsetDue
+"""When the instance a Create action makes is due."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -119,7 +153,7 @@ class CreateAction:
     """Creates an instance of a template, which can be the template that owns the action."""
 
     template_id: TemplateId
-    due: DueRule
+    due: ActionDue
     list_id: ListId | None
     """``None`` means the created template's list."""
     assignee: AssigneeRule

@@ -81,4 +81,7 @@
 
   /* The lines of a task's state mark, its ring and the tick of the done mark, in the units of its viewBox */
   --stroke-mark: 2;
+
+  /* The lines of the icon inside a button, in the units of its viewBox */
+  --stroke-glyph: 2;
 }

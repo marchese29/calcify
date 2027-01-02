@@ -1,4 +1,5 @@
-// What the Dashboard shows: the open tasks and those done today, in their groups and order, as the cards say them.
+// What the Dashboard shows: the open tasks and those done today, in their groups and order, as the cards say them,
+// for the whole household or for the signed-in member alone.
 
 import type { FinishedTask, Member, Snapshot, Task } from './api/types';
 import { dayIn, daysBetween } from './live/day';
@@ -34,7 +35,10 @@ export interface Group {
   more?: string;
 }
 
-export type DashboardView = { kind: 'loading' } | { kind: 'empty' } | { kind: 'groups'; groups: Group[] };
+/** Whose chores the Dashboard shows: everybody's, or only the signed-in member's. */
+export type Whose = 'household' | 'mine';
+
+export type DashboardView = { kind: 'loading' } | { kind: 'empty'; text: string } | { kind: 'groups'; groups: Group[] };
 
 /** A task with what places it. `days` runs from today to the due day, and is absent with no deadline. */
 interface Placed {
@@ -45,6 +49,8 @@ interface Placed {
 
 /** The cards that Coming up shows until it is opened. */
 const COMING_UP_CUT = 3;
+
+const NOTHING_TO_DO: Record<Whose, string> = { household: 'Nothing to do.', mine: 'Nothing of yours to do.' };
 
 // One fixed locale, so that the order does not depend on the phone's language.
 const titles = new Intl.Collator('en', { sensitivity: 'accent' });
@@ -110,10 +116,13 @@ export function dashboardOf(
   today: Today | undefined,
   me: string,
   comingUpOpen: boolean,
+  whose: Whose,
 ): DashboardView {
   if (!household || !today) return { kind: 'loading' };
   const { tasks, members, timezone } = household;
-  const placed = tasks
+  // Every group, count and cut goes by what is shown, so the others are left out first.
+  const shown = <T extends Task>(all: T[]) => (whose === 'mine' ? all.filter(({ assignee }) => assignee === me) : all);
+  const placed = shown(tasks)
     .map((task) => ({
       task,
       days: task.due === null ? undefined : daysBetween(today.day, dueDay(task.due, timezone)),
@@ -131,7 +140,7 @@ export function dashboardOf(
       cards: open((days) => days !== undefined && days > 0),
       limit: comingUpOpen ? undefined : COMING_UP_CUT,
     },
-    { name: 'Done today', cards: doneCards(today.finished ?? [], members, me, timezone) },
+    { name: 'Done today', cards: doneCards(shown(today.finished ?? []), members, me, timezone) },
     { name: 'No deadline', cards: open((days) => days === undefined) },
   ].flatMap(({ name, cards, limit = cards.length }) => {
     if (cards.length === 0) return [];
@@ -141,5 +150,5 @@ export function dashboardOf(
   });
   if (groups.length > 0) return { kind: 'groups', groups };
   // With nothing open, it takes the finished tasks to say that there is nothing to do.
-  return today.finished ? { kind: 'empty' } : { kind: 'loading' };
+  return today.finished ? { kind: 'empty', text: NOTHING_TO_DO[whose] } : { kind: 'loading' };
 }

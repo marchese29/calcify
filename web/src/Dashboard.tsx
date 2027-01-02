@@ -10,7 +10,7 @@ export function Dashboard({ view, onShowMore }: { view: DashboardView; onShowMor
     case 'loading':
       return <p className={note.note}>Loading…</p>;
     case 'empty':
-      return <p className={note.note}>Nothing to do.</p>;
+      return <p className={note.note}>{view.text}</p>;
     case 'groups':
       return (
         <div className={styles.groups}>

@@ -1,0 +1,59 @@
+.filter {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  padding: 0;
+  border: var(--border) solid var(--line-control);
+  border-radius: var(--radius-control);
+  color: var(--ink);
+  background: var(--paper);
+  cursor: pointer;
+}
+
+.filter:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}
+
+.icon {
+  width: var(--size-icon-small);
+  height: var(--size-icon-small);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--stroke-glyph);
+  stroke-linecap: round;
+}
+
+.tabs {
+  display: flex;
+  border: var(--border) solid var(--ink);
+  border-radius: var(--radius-control);
+}
+
+.tab {
+  flex: 1;
+  min-height: var(--tap-min);
+  border: 0;
+  font-size: var(--text-control);
+  color: var(--ink);
+  background: var(--paper);
+  cursor: pointer;
+}
+
+/* Each end is rounded to sit inside the group's border. Clipping the group would cut the focus ring. */
+.tab:first-child {
+  border-radius: calc(var(--radius-control) - var(--border)) 0 0 calc(var(--radius-control) - var(--border));
+}
+
+.tab:last-child {
+  border-left: var(--border) solid var(--ink);
+  border-radius: 0 calc(var(--radius-control) - var(--border)) calc(var(--radius-control) - var(--border)) 0;
+}
+
+.tab[aria-pressed='true'] {
+  color: var(--paper);
+  background: var(--ink);
+}

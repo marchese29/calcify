@@ -1,6 +1,7 @@
 import { useState } from 'react';
 import { BrowserRouter } from 'react-router';
 
+import type { Whose } from './dashboardView';
 import { Frame } from './Frame';
 import type { LiveStore } from './live/store';
 import type { TodayStore } from './live/today';
@@ -11,9 +12,10 @@ import { SignedOutPage } from './SignedOutPage';
 import { viewOf } from './view';
 
 export function App({ store, todayStore }: { store: LiveStore; todayStore: TodayStore }) {
-  // Held above the screens, so that only a reload cuts Coming up again.
+  // Held above the screens, so that only a reload cuts Coming up again or goes back to Household.
   const [comingUpOpen, setComingUpOpen] = useState(false);
-  const view = viewOf(useLiveState(store), useToday(todayStore), comingUpOpen);
+  const [whose, setWhose] = useState<Whose>('household');
+  const view = viewOf(useLiveState(store), useToday(todayStore), comingUpOpen, whose);
   switch (view.page) {
     case 'opening':
       return <OpeningPage message={view.message} />;
@@ -27,6 +29,8 @@ export function App({ store, todayStore }: { store: LiveStore; todayStore: Today
             memberName={view.memberName}
             dashboard={view.dashboard}
             onShowMore={() => setComingUpOpen(true)}
+            whose={whose}
+            onChooseWhose={setWhose}
             signOut={store.signOut}
             notice={view.notice}
           />

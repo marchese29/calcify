@@ -29,10 +29,11 @@ const noDeadline: Group = { name: 'No deadline', heading: 'No deadline · 1', ca
 const groups = (...each: Group[]): DashboardView => ({ kind: 'groups', groups: each });
 
 test.each([
-  ['loading', 'Loading…'],
-  ['empty', 'Nothing to do.'],
-] as const)('says only "%s" as "%s"', (kind, text) => {
-  const { container } = render(<Dashboard onShowMore={() => {}} view={{ kind }} />);
+  ['Loading…', { kind: 'loading' }],
+  ['Nothing to do.', { kind: 'empty', text: 'Nothing to do.' }],
+  ['Nothing of yours to do.', { kind: 'empty', text: 'Nothing of yours to do.' }],
+] as const)('says only "%s" for that view', (text, view) => {
+  const { container } = render(<Dashboard onShowMore={() => {}} view={view} />);
 
   expect(container.textContent).toBe(text);
 });

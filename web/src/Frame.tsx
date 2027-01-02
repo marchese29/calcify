@@ -3,7 +3,8 @@ import { Navigate, NavLink, Route, Routes } from 'react-router';
 
 import { Admin } from './Admin';
 import { Dashboard } from './Dashboard';
-import type { DashboardView } from './dashboardView';
+import { SortAndGroup, WhoseTabs } from './DashboardControls';
+import type { DashboardView, Whose } from './dashboardView';
 import styles from './Frame.module.css';
 import note from './Note.module.css';
 import { type SignOutStatus, useSignOut } from './useSignOut';
@@ -13,6 +14,8 @@ interface ScreenProps {
   memberName: string;
   dashboard: DashboardView;
   onShowMore: () => void;
+  whose: Whose;
+  onChooseWhose: (whose: Whose) => void;
   signOutStatus: SignOutStatus;
   onSignOut: () => void;
 }
@@ -22,6 +25,9 @@ interface ScreenEntry {
   label: string;
   heading: string;
   icon: ReactNode;
+  /** What the top bar has beside the heading, and under it. */
+  beside?: ReactNode;
+  under?: (props: ScreenProps) => ReactNode;
   content: (props: ScreenProps) => ReactNode;
 }
 
@@ -43,6 +49,8 @@ const screens: ScreenEntry[] = [
         <rect x="14" y="14" width="7" height="7" rx="1.5" />
       </>
     ),
+    beside: <SortAndGroup />,
+    under: ({ whose, onChooseWhose }) => <WhoseTabs whose={whose} onChoose={onChooseWhose} />,
     content: ({ dashboard, onShowMore }) => <Dashboard view={dashboard} onShowMore={onShowMore} />,
   },
   {
@@ -93,25 +101,36 @@ interface FrameProps {
   memberName: string;
   dashboard: DashboardView;
   onShowMore: () => void;
+  whose: Whose;
+  onChooseWhose: (whose: Whose) => void;
   signOut: () => Promise<void>;
   notice?: string;
 }
 
 /** The signed-in app: the screen of the address, over the nav, with any notice between them. */
-export function Frame({ memberName, dashboard, onShowMore, signOut, notice }: FrameProps) {
+export function Frame({ memberName, dashboard, onShowMore, whose, onChooseWhose, signOut, notice }: FrameProps) {
   // Held here, so that leaving Admin and coming back forgets neither a sign-out under way nor one that failed.
   const { status, start } = useSignOut(signOut);
+  const props: ScreenProps = {
+    memberName,
+    dashboard,
+    onShowMore,
+    whose,
+    onChooseWhose,
+    signOutStatus: status,
+    onSignOut: start,
+  };
 
   return (
     <div className={styles.frame}>
       <Routes>
-        {screens.map(({ path, heading, content }) => (
+        {screens.map(({ path, heading, beside, under, content }) => (
           <Route
             key={path}
             path={path}
             element={
-              <Screen heading={heading}>
-                {content({ memberName, dashboard, onShowMore, signOutStatus: status, onSignOut: start })}
+              <Screen heading={heading} beside={beside} under={under?.(props)}>
+                {content(props)}
               </Screen>
             }
           />
@@ -135,11 +154,22 @@ export function Frame({ memberName, dashboard, onShowMore, signOut, notice }: Fr
   );
 }
 
-function Screen({ heading, children }: { heading: string; children: ReactNode }) {
+interface ScreenLayout {
+  heading: string;
+  beside?: ReactNode;
+  under?: ReactNode;
+  children: ReactNode;
+}
+
+function Screen({ heading, beside, under, children }: ScreenLayout) {
   return (
     <>
       <header className={styles.bar}>
-        <h1 className={styles.heading}>{heading}</h1>
+        <div className={styles.title}>
+          <h1 className={styles.heading}>{heading}</h1>
+          {beside}
+        </div>
+        {under}
       </header>
       <main className={styles.screen}>{children}</main>
     </>

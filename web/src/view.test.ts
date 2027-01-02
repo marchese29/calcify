@@ -9,7 +9,7 @@ import { viewOf, type View } from './view';
 vi.mock('./dashboardView');
 
 const teela: Me = { id: 'teela', name: 'Teela', admin: false };
-const dashboard: DashboardView = { kind: 'empty' };
+const dashboard: DashboardView = { kind: 'empty', text: 'Nothing to do.' };
 
 beforeEach(() => {
   vi.mocked(dashboardOf).mockReturnValue(dashboard);
@@ -36,13 +36,13 @@ const views: [string, LiveState, View][] = [
 ];
 
 test.each(views)('shows the right page when %s', (_, state, view) => {
-  expect(viewOf(state, undefined, false)).toEqual(view);
+  expect(viewOf(state, undefined, false, 'household')).toEqual(view);
 });
 
 test.each([
-  ['cut', false],
-  ['opened', true],
-])('makes the Dashboard from the household and the day, for the signed-in member, with Coming up %s', (_, open) => {
+  ['cut', false, 'household'],
+  ['opened', true, 'mine'],
+] as const)('makes the Dashboard for the signed-in member, with Coming up %s, showing %s', (_, open, whose) => {
   const household: Snapshot = {
     members: [{ id: 'teela', name: 'Teela' }],
     lists: [],
@@ -52,9 +52,9 @@ test.each([
   };
   const today: Today = { day: '2027-01-12', finished: [] };
 
-  viewOf({ status: 'signed-in', me: teela, household, lost: false }, today, open);
+  viewOf({ status: 'signed-in', me: teela, household, lost: false }, today, open, whose);
 
-  expect(dashboardOf).toHaveBeenCalledWith(household, today, 'teela', open);
+  expect(dashboardOf).toHaveBeenCalledWith(household, today, 'teela', open, whose);
 });
 
 test("names the member as the household does, which may be newer than the sign-in's name", () => {
@@ -69,7 +69,7 @@ test("names the member as the household does, which may be newer than the sign-i
     timezone: 'America/Los_Angeles',
   };
 
-  const view = viewOf({ status: 'signed-in', me: teela, household, lost: false }, undefined, false);
+  const view = viewOf({ status: 'signed-in', me: teela, household, lost: false }, undefined, false, 'household');
 
   expect(view).toEqual({ page: 'app', memberName: 'Teela Brown', dashboard });
 });
@@ -83,7 +83,7 @@ test("names the member as the sign-in did when the household doesn't have them",
     timezone: 'America/Los_Angeles',
   };
 
-  const view = viewOf({ status: 'signed-in', me: teela, household, lost: false }, undefined, false);
+  const view = viewOf({ status: 'signed-in', me: teela, household, lost: false }, undefined, false, 'household');
 
   expect(view).toEqual({ page: 'app', memberName: 'Teela', dashboard });
 });

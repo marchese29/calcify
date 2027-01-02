@@ -4,8 +4,11 @@
 
 - `web/src/TaskCard.test.tsx` does not assert which style a late due label or the signed-in member's circle gets. Whether a label is late and whether a circle is the member's own are decided in `web/src/dashboardView.ts` and tested there. Which class draws them could only be asserted by class name, which is the "Asserting on markup" smell, so the dark pill and the dark circle are checked by looking at the running app. (decided by triage, 2027-01-01)
 - With no open task and something done today, S2 alone shows the heading and nothing under it: no group and no "Nothing to do." The epic plan's S3, acceptance 8, settles that only Done today shows in this state, and S3 adds that group. S2 puts no text of its own there. (decided by triage, 2027-01-01)
+- The room for a button beside the heading belongs to the title row, not to the top bar: `.title` in `web/src/Frame.module.css` has `min-height: var(--tap-min)`, and `.bar` has neither `box-sizing: content-box` nor a `min-height`. The heading sits at the same height on every screen; the bar's own height differs, as the Dashboard's bar holds the tabs under the title row. This replaces the top bar entry under "Rework agreed" in `docs/decisions/frontend-phase-6/calcify-dxo.1.md`, which describes the bar before it had anything under the heading. (decided by triage, 2027-01-01)
 
 ## Deferred
+
+- `Frame` (`web/src/Frame.tsx`) takes the Dashboard's view and handlers as separate props (`dashboard`, `onShowMore`, `whose`, `onChooseWhose`) only to hand them to the Dashboard's entry in `screens`, so every render of `Frame` in `web/src/Frame.test.tsx` carries all four, also in tests about the nav, Admin, sign-out or the notice, and each new Dashboard control adds a prop to every one of them. The cure is a change to the shape of `Frame`'s props, such as one value for what the Dashboard needs, or the screens' content handed in by `App`. `Frame`'s props and its `screens` table come from E6.1 and are on main, so the shape is chosen as a piece of work of its own and not inside S5 (`calcify-dxo.2.5`), which only added two props of the same kind as the two already there. (decided by triage, 2027-01-01)
 
 ## Rework agreed
 
@@ -21,5 +24,8 @@
 - A `Group` that a component test hands to `Dashboard` or `Frame` is one that `dashboardOf` could give. A cut group is Coming up, with three cards that have due labels, a heading that counts the whole group and a button for the rest; no test cuts another group or has a heading that disagrees with its cards and button. (decided by triage, 2027-01-01)
 - `web/src/App.test.tsx` builds a whole `Task` in one place, `dueOn(uid, due)`, which sits at the top of the file with the other shared helpers. No test there writes the fields out again. (decided by triage, 2027-01-01)
 - A row of a test table carries its expected values as literals, and the test's name shows what tells the rows apart. The "three tasks or fewer" table in `web/src/dashboardView.test.ts` spells out 'Coming up · 1' and 'Coming up · 3'. (decided by triage, 2027-01-01)
+- A prop of `Frame` (`web/src/Frame.tsx`) says which screen's thing it is, as `Frame`'s props are shared by every screen. The handler for the Household and Mine tabs is `onChooseWhose` on `FrameProps` and `ScreenProps`; `WhoseTabs` in `web/src/DashboardControls.tsx`, which has only one thing to choose, keeps `onChoose`. (decided by triage, 2027-01-01)
+- A household in a test that has a task with an assignee also has that member in `members`, so the card is drawn as that member's and not as unassigned. The shared household of the Mine tests in `web/src/App.test.tsx` holds Teela and Dan. (decided by triage, 2027-01-01)
+- The table of members in the "Mine" tests of `web/src/dashboardView.test.ts` follows the rule for table rows above: each row spells out its headings and card titles, and the test body builds no title from the member's id. (decided by triage, 2027-01-01)
 
 ## Review-pass rules

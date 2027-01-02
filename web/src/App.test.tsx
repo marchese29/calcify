@@ -201,6 +201,73 @@ test('shows a task that arrives after Coming up was opened, with nothing more to
   expect(screen.queryByRole('button', { name: /more$/ })).toBeNull();
 });
 
+/** A household in which Teela, who is signed in, and Dan each have a task due today. */
+const shared = {
+  members: [
+    { id: 'teela', name: 'Teela' },
+    { id: 'dan', name: 'Dan' },
+  ],
+  lists: [],
+  templates: [],
+  tasks: [
+    { ...dueOn('Sweep', '2027-01-12'), assignee: 'teela' },
+    { ...dueOn('Mop', '2027-01-12'), assignee: 'dan' },
+  ],
+  timezone: 'America/Los_Angeles',
+};
+
+test("opens on Household, and shows only the member's own under Mine until Household is pressed again", () => {
+  render(<App store={storeIn({ ...signedIn, household: shared })} todayStore={quietToday} />);
+  expect(screen.getByRole('button', { pressed: true }).textContent).toBe('Household');
+  expect(screen.getByText('Mop')).toBeDefined();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Mine' }));
+
+  expect(screen.getByRole('button', { pressed: true }).textContent).toBe('Mine');
+  expect(screen.getByRole('heading', { name: 'Today · 1' })).toBeDefined();
+  expect(screen.getByText('Sweep')).toBeDefined();
+  expect(screen.queryByText('Mop')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: 'Household' }));
+
+  expect(screen.getByRole('heading', { name: 'Today · 2' })).toBeDefined();
+  expect(screen.getByText('Mop')).toBeDefined();
+});
+
+test('keeps Mine chosen after a visit to another screen', () => {
+  render(<App store={storeIn({ ...signedIn, household: shared })} todayStore={quietToday} />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Mine' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Admin' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Dashboard' }));
+
+  expect(screen.getByRole('button', { pressed: true }).textContent).toBe('Mine');
+  expect(screen.queryByText('Mop')).toBeNull();
+});
+
+test('keeps Coming up, opened under Mine, open under Household', () => {
+  const tasks = fourComingUp.map((task) => ({ ...task, assignee: 'teela' }));
+  const members = [{ id: 'teela', name: 'Teela' }];
+  const household = { members, lists: [], templates: [], tasks, timezone: 'America/Los_Angeles' };
+  render(<App store={storeIn({ ...signedIn, household })} todayStore={quietToday} />);
+  fireEvent.click(screen.getByRole('button', { name: 'Mine' }));
+
+  fireEvent.click(screen.getByRole('button', { name: '+1 more' }));
+  fireEvent.click(screen.getByRole('button', { name: 'Household' }));
+
+  expect(screen.getByText('Gutters')).toBeDefined();
+  expect(screen.queryByRole('button', { name: '+1 more' })).toBeNull();
+});
+
+test('has tabs that can be pressed before the first snapshot', () => {
+  render(<App store={storeIn(signedIn)} todayStore={noToday} />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Mine' }));
+
+  expect(screen.getByRole('button', { pressed: true }).textContent).toBe('Mine');
+  expect(screen.getByRole('main').textContent).toBe('Loading…');
+});
+
 test('keeps the app, and says that the connection is lost, while it is', () => {
   let state: LiveState = signedIn;
   let changed = () => {};

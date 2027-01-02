@@ -10,7 +10,14 @@ const loading: DashboardView = { kind: 'loading' };
 test('has a nav named "Main" with the four screens in order, each at its own address', () => {
   render(
     <MemoryRouter>
-      <Frame memberName="Teela" dashboard={loading} onShowMore={() => {}} signOut={async () => {}} />
+      <Frame
+        memberName="Teela"
+        dashboard={loading}
+        onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={() => {}}
+        signOut={async () => {}}
+      />
     </MemoryRouter>,
   );
 
@@ -27,7 +34,14 @@ test('has a nav named "Main" with the four screens in order, each at its own add
 test('shows the Dashboard it is handed at /, under "Chores", with only Dashboard current', () => {
   render(
     <MemoryRouter>
-      <Frame memberName="Teela" dashboard={{ kind: 'empty' }} onShowMore={() => {}} signOut={async () => {}} />
+      <Frame
+        memberName="Teela"
+        dashboard={{ kind: 'empty', text: 'Nothing to do.' }}
+        onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={() => {}}
+        signOut={async () => {}}
+      />
     </MemoryRouter>,
   );
 
@@ -55,7 +69,14 @@ test("hands on a press of the Dashboard's button for the rest of a group", () =>
   };
   render(
     <MemoryRouter>
-      <Frame memberName="Teela" dashboard={cut} onShowMore={onShowMore} signOut={async () => {}} />
+      <Frame
+        memberName="Teela"
+        dashboard={cut}
+        onShowMore={onShowMore}
+        whose="household"
+        onChooseWhose={() => {}}
+        signOut={async () => {}}
+      />
     </MemoryRouter>,
   );
 
@@ -64,13 +85,77 @@ test("hands on a press of the Dashboard's button for the rest of a group", () =>
   expect(onShowMore).toHaveBeenCalledOnce();
 });
 
+test("has the Dashboard's filter button and tabs on it, with the tab it is handed chosen", () => {
+  render(
+    <MemoryRouter>
+      <Frame
+        memberName="Teela"
+        dashboard={loading}
+        onShowMore={() => {}}
+        whose="mine"
+        onChooseWhose={() => {}}
+        signOut={async () => {}}
+      />
+    </MemoryRouter>,
+  );
+
+  expect(screen.getByRole('button', { name: 'Sort and group' })).toBeDefined();
+  expect(screen.getByRole('group', { name: 'Whose chores' })).toBeDefined();
+  expect(screen.getByRole('button', { pressed: true }).textContent).toBe('Mine');
+});
+
+test('hands on a press of a tab', () => {
+  const onChooseWhose = vi.fn();
+  render(
+    <MemoryRouter>
+      <Frame
+        memberName="Teela"
+        dashboard={loading}
+        onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={onChooseWhose}
+        signOut={async () => {}}
+      />
+    </MemoryRouter>,
+  );
+
+  fireEvent.click(screen.getByRole('button', { name: 'Mine' }));
+
+  expect(onChooseWhose).toHaveBeenCalledExactlyOnceWith('mine');
+});
+
+test.each(['/chores', '/new', '/admin'])('has neither the filter button nor the tabs at %s', (address) => {
+  render(
+    <MemoryRouter initialEntries={[address]}>
+      <Frame
+        memberName="Teela"
+        dashboard={loading}
+        onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={() => {}}
+        signOut={async () => {}}
+      />
+    </MemoryRouter>,
+  );
+
+  expect(screen.queryByRole('button', { name: 'Sort and group' })).toBeNull();
+  expect(screen.queryByRole('group', { name: 'Whose chores' })).toBeNull();
+});
+
 test.each([
   { address: '/chores', heading: 'All chores', item: 'All chores' },
   { address: '/new', heading: 'New', item: 'New' },
 ])('shows the $heading screen at $address, with only $item current', ({ address, heading, item }) => {
   render(
     <MemoryRouter initialEntries={[address]}>
-      <Frame memberName="Teela" dashboard={loading} onShowMore={() => {}} signOut={async () => {}} />
+      <Frame
+        memberName="Teela"
+        dashboard={loading}
+        onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={() => {}}
+        signOut={async () => {}}
+      />
     </MemoryRouter>,
   );
 
@@ -83,7 +168,14 @@ test.each([
 test('shows the Admin screen at /admin, with who is signed in and only Admin current', () => {
   render(
     <MemoryRouter initialEntries={['/admin']}>
-      <Frame memberName="Teela" dashboard={loading} onShowMore={() => {}} signOut={async () => {}} />
+      <Frame
+        memberName="Teela"
+        dashboard={loading}
+        onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={() => {}}
+        signOut={async () => {}}
+      />
     </MemoryRouter>,
   );
 
@@ -97,7 +189,14 @@ test('remembers a sign-out under way after leaving Admin and coming back', () =>
   const signOut = vi.fn(() => new Promise<void>(() => {}));
   render(
     <MemoryRouter initialEntries={['/admin']}>
-      <Frame memberName="Teela" dashboard={loading} onShowMore={() => {}} signOut={signOut} />
+      <Frame
+        memberName="Teela"
+        dashboard={loading}
+        onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={() => {}}
+        signOut={signOut}
+      />
     </MemoryRouter>,
   );
   fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
@@ -112,7 +211,14 @@ test('remembers a sign-out under way after leaving Admin and coming back', () =>
 test('shows the screen of the item pressed, and makes that item current', () => {
   render(
     <MemoryRouter>
-      <Frame memberName="Teela" dashboard={loading} onShowMore={() => {}} signOut={async () => {}} />
+      <Frame
+        memberName="Teela"
+        dashboard={loading}
+        onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={() => {}}
+        signOut={async () => {}}
+      />
     </MemoryRouter>,
   );
 
@@ -125,7 +231,14 @@ test('shows the screen of the item pressed, and makes that item current', () => 
 test('announces a notice that comes and goes in a status that is there all along', () => {
   const { rerender } = render(
     <MemoryRouter>
-      <Frame memberName="Teela" dashboard={loading} onShowMore={() => {}} signOut={async () => {}} />
+      <Frame
+        memberName="Teela"
+        dashboard={loading}
+        onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={() => {}}
+        signOut={async () => {}}
+      />
     </MemoryRouter>,
   );
   // A screen reader announces a change inside a status it already knows, so it has to be the same one afterwards.
@@ -137,6 +250,8 @@ test('announces a notice that comes and goes in a status that is there all along
         memberName="Teela"
         dashboard={loading}
         onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={() => {}}
         signOut={async () => {}}
         notice="No connection. Trying to reconnect…"
       />
@@ -147,7 +262,14 @@ test('announces a notice that comes and goes in a status that is there all along
 
   rerender(
     <MemoryRouter>
-      <Frame memberName="Teela" dashboard={loading} onShowMore={() => {}} signOut={async () => {}} />
+      <Frame
+        memberName="Teela"
+        dashboard={loading}
+        onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={() => {}}
+        signOut={async () => {}}
+      />
     </MemoryRouter>,
   );
 
@@ -160,7 +282,14 @@ test('shows the Dashboard at "/" for an unknown address, which it takes out of t
 
   render(
     <BrowserRouter>
-      <Frame memberName="Teela" dashboard={loading} onShowMore={() => {}} signOut={async () => {}} />
+      <Frame
+        memberName="Teela"
+        dashboard={loading}
+        onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={() => {}}
+        signOut={async () => {}}
+      />
     </BrowserRouter>,
   );
 

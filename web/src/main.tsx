@@ -9,9 +9,12 @@ import './tokens.css';
 import './base.css';
 import { App } from './App';
 import { startLiveStore } from './live/store';
+import { startTodayStore } from './live/today';
 
 // Outside React, so that strict mode does not open a second stream.
 const store = startLiveStore();
+// Now, to hear the first snapshot.
+startTodayStore(store);
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>

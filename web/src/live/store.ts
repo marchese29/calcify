@@ -4,6 +4,7 @@ import { getMe, logout, onSignedOut, openStream, SignedOutError } from '../api/c
 import { readEvents, type ServerEvent } from '../api/events';
 import type { Me, Snapshot } from '../api/types';
 import { applyChange } from './household';
+import { tell } from './listeners';
 
 /** `lost` says that the connection is lost. `household` is absent until the first snapshot. */
 export type LiveState =
@@ -30,6 +31,11 @@ const SHORT_STREAM_MS = 5_000;
 /** The waits before the retries; the last one repeats. */
 const RETRY_MS = [1_000, 2_000, 5_000];
 
+/** The wait before the next retry, after `failures` earlier ones. */
+export function retryWait(failures: number): number {
+  return RETRY_MS[Math.min(failures, RETRY_MS.length - 1)];
+}
+
 export function startLiveStore(): LiveStore {
   let state: LiveState = { status: 'starting', lost: false };
   const listeners = new Set<() => void>();
@@ -38,17 +44,6 @@ export function startLiveStore(): LiveStore {
   let failures = 0;
   // What the page becoming visible does now: timers may have been held back while it was hidden.
   let wake = () => {};
-
-  /** Calls every listener. What one throws is reported as an uncaught error, and stops neither the others nor the stream. */
-  function tell<Args extends unknown[]>(all: Set<(...args: Args) => void>, ...args: Args) {
-    for (const listener of all) {
-      try {
-        listener(...args);
-      } catch (error) {
-        reportError(error);
-      }
-    }
-  }
 
   function set(next: LiveState) {
     state = next;
@@ -124,7 +119,7 @@ export function startLiveStore(): LiveStore {
       if (state.status === 'signed-out') return;
       if (atOnce) continue;
       set({ ...state, lost: true });
-      await pause(RETRY_MS[Math.min(failures++, RETRY_MS.length - 1)]);
+      await pause(retryWait(failures++));
     }
   }
 

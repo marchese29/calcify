@@ -8,7 +8,7 @@ type Same<T> = (a: T, b: T) => boolean;
 const sameId = (a: { id: string }, b: { id: string }) => a.id === b.id;
 
 // Two lists can hold the same uid.
-const sameTask = (a: Pick<Task, 'list_id' | 'uid'>, b: Pick<Task, 'list_id' | 'uid'>) =>
+export const sameTask = (a: Pick<Task, 'list_id' | 'uid'>, b: Pick<Task, 'list_id' | 'uid'>) =>
   a.list_id === b.list_id && a.uid === b.uid;
 
 function upsert<T>(items: T[], item: T, same: Same<T>): T[] {

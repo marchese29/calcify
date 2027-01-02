@@ -1,5 +1,5 @@
 import { act, render, screen } from '@testing-library/react';
-import { expect, test } from 'vitest';
+import { afterEach, expect, test } from 'vitest';
 
 import { App } from './App';
 import type { Me } from './api/types';
@@ -17,6 +17,11 @@ function storeIn(state: LiveState): LiveStore {
     signOut: async () => {},
   };
 }
+
+// Every test starts at '/', whatever address the one before it left.
+afterEach(() => {
+  window.history.replaceState(null, '', '/');
+});
 
 test('says it is loading, with nothing to sign in with, until it is known who is signed in', () => {
   render(<App store={storeIn({ status: 'starting', lost: false })} />);
@@ -62,11 +67,51 @@ test('shows the signed-out page without a session', () => {
   expect(screen.getByRole('button', { name: 'Sign in' })).toBeDefined();
 });
 
-test('shows the app with a session', () => {
+test('shows the app with a session, before the first snapshot', () => {
   render(<App store={storeIn(signedIn)} />);
 
-  expect(screen.getByRole('heading', { name: 'Calcify' })).toBeDefined();
+  expect(screen.getByRole('navigation', { name: 'Main' })).toBeDefined();
   expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
+});
+
+test('keeps the app, and says that the connection is lost, while it is', () => {
+  let state: LiveState = signedIn;
+  let changed = () => {};
+  const store: LiveStore = {
+    ...storeIn(signedIn),
+    getState: () => state,
+    subscribe(listener) {
+      changed = listener;
+      return () => {};
+    },
+  };
+  render(<App store={store} />);
+  const nav = screen.getByRole('navigation', { name: 'Main' });
+
+  act(() => {
+    state = { ...signedIn, lost: true };
+    changed();
+  });
+
+  expect(screen.getByRole('navigation', { name: 'Main' })).toBe(nav);
+  expect(screen.getByRole('status').textContent).toBe('No connection. Trying to reconnect…');
+});
+
+test("shows the screen of the browser's address with a session", () => {
+  window.history.replaceState(null, '', '/admin');
+
+  render(<App store={storeIn(signedIn)} />);
+
+  expect(screen.getByRole('heading', { name: 'Admin' })).toBeDefined();
+});
+
+test('leaves an address as it is, with no nav, without a session', () => {
+  window.history.replaceState(null, '', '/nowhere');
+
+  render(<App store={storeIn({ status: 'signed-out' })} />);
+
+  expect(screen.queryByRole('navigation')).toBeNull();
+  expect(window.location.pathname).toBe('/nowhere');
 });
 
 test('changes to the signed-out page when the session ends', () => {
@@ -88,4 +133,5 @@ test('changes to the signed-out page when the session ends', () => {
   });
 
   expect(screen.getByRole('button', { name: 'Sign in' })).toBeDefined();
+  expect(screen.queryByRole('navigation')).toBeNull();
 });

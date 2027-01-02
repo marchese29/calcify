@@ -1,8 +1,10 @@
 """The cookie that carries a sign-in from ``/auth/login`` to the callback (design doc 7.4)."""
 
+import re
 from dataclasses import dataclass
 from datetime import timedelta
-from typing import Self
+from typing import NewType, Self
+from urllib.parse import quote, unquote
 
 from fastapi import Response
 
@@ -10,26 +12,45 @@ from calcify.api.session import is_https
 
 SIGN_IN_COOKIE = 'calcify_sign_in'
 _LIFETIME = timedelta(minutes=10)
+# A browser reads ``//`` and ``/\`` as the start of a host, and drops tabs and newlines before it looks.
+_PLAIN_PATH = re.compile(r'/(?!/)(?:(?![\\?#])[!-~])*')
+# Keeps the cookie under the 4096 bytes a browser stores.
+_LONGEST_PATH = 1000
+
+
+ReturnPath = NewType('ReturnPath', str)
+"""A path on this origin that ``return_path()`` has checked."""
+
+
+def return_path(asked: str) -> ReturnPath:
+    """``asked`` if it is a plain path on this origin, else ``/``."""
+    return ReturnPath(asked if len(asked) <= _LONGEST_PATH and _PLAIN_PATH.fullmatch(asked) else '/')
 
 
 @dataclass(frozen=True, slots=True)
 class PendingSignIn:
-    """What login sent to the identity provider and the callback needs again."""
+    """What the callback needs from login."""
 
     state: str
     nonce: str
     code_verifier: str
+    return_to: ReturnPath
+    """Where a successful sign-in ends."""
 
     @classmethod
     def parse(cls, cookie: str | None) -> Self | None:
         """``None`` for a missing or unreadable cookie."""
-        parts = (cookie or '').split('.')
-        return cls(*parts) if len(parts) == 3 and all(parts) else None
+        parts = (cookie or '').split('.', 3)
+        if len(parts) != 4 or not all(parts):
+            return None
+        state, nonce, code_verifier, return_to = parts
+        return cls(state, nonce, code_verifier, return_path(unquote(return_to)))
 
 
 def set_sign_in_cookie(response: Response, pending: PendingSignIn, public_url: str):
-    # Authlib makes all three from letters and digits, so a dot can separate them.
-    value = f'{pending.state}.{pending.nonce}.{pending.code_verifier}'
+    # Authlib makes the first three from letters and digits, so a dot can separate them. The path goes last,
+    # as it may hold dots, and percent-encoded so the cookie needs no quoting.
+    value = f'{pending.state}.{pending.nonce}.{pending.code_verifier}.{quote(pending.return_to, safe="")}'
     _write_cookie(response, value, int(_LIFETIME.total_seconds()), public_url)
 
 

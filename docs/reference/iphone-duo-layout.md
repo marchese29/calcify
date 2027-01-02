@@ -204,29 +204,17 @@ Don't:
 
 ## What a test window can show
 
-The test windows used so far are 466x678, 678x466, 626x890 and 890x626, with no
-strips. They are close to the folded sizes and well off the open ones, and with no
-strips they could not show quirks 1, 2, 3, 6 or 7.
+A plain test window has no strips, so it cannot show quirks 1, 2, 3, 6 or 7. The
+browser tests can set them, with the real sizes and home-screen mode: see
+[web/STYLE.md, "In the browser tests"](../../web/STYLE.md#in-the-browser-tests).
 
-| A test window can show                                | Only the real phone can show              |
-| ----------------------------------------------------- | ----------------------------------------- |
-| Which layout applies at each size                     | Stale sizes after a fold or turn          |
-| Strips, if you set them (below)                       | Faults in Safari's own engine             |
-| The top bar's room for the clock, once strips are set | The pill itself, small or grown           |
-| The home-screen frame, if you set the attribute       | That the phone reports home-screen mode   |
-
-Chromium can be given strips from a Playwright test. This was tried with the
-repo's own Playwright, and `env()` returned the values:
-
-```ts
-await page.setViewportSize({ width: 461, height: 678 });
-const session = await page.context().newCDPSession(page);
-await session.send('Emulation.setSafeAreaInsetsOverride', { insets: { right: 84, bottom: 34 } });
-```
-
-To see the home-screen frame, set the attribute by hand:
-`document.documentElement.dataset.homeScreen = ''`. For open and upright, use
-669x951 with top 82 and bottom 34.
+| A test window can show                                | Only the real phone can show            |
+| ----------------------------------------------------- | --------------------------------------- |
+| Which layout applies at each size                     | Stale sizes after a fold or turn        |
+| Strips, set by the test                               | Faults in Safari's own engine           |
+| The top bar's room for the clock, once strips are set | The pill itself, small or grown         |
+| The home-screen frame, with the window reported short | Pinned content left unpainted           |
+| The home-screen mark, from a faked `navigator`        | That the phone reports home-screen mode |
 
 ## Real-phone checklist
 

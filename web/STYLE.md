@@ -155,8 +155,11 @@ is as wide as the wider of `--width-rail` and the strip at its edge.
 
 The clock's pill grows without notice (a timer, music) and pushes the clock
 inward. With a timer running, open and upright, the clock reached 198px from the
-right edge and covered the filter button. The other three positions were fine
-with the grown pill.
+right edge, which covered the filter button before `--room-clock` kept 216px
+clear. `browser-tests/duo-strips.spec.ts` checks that nothing tappable is within
+198px of the right edge in the top strip. How the bar gives way to a pill wider
+than `--room-clock` is not decided. The other three positions were fine with the
+grown pill.
 
 ### Measured on the Duo
 
@@ -181,12 +184,33 @@ Safari gave a grid of cards wrong row heights after a fold or turn, which left
 gaps under the rows. The Dashboard's two columns are therefore a wrapping flex
 row. Do not lay cards out with a grid.
 
+### In the browser tests
+
+`browser-tests/fixtures.ts` names each position of the table above in `duo`,
+with open and upright at its true 951. `holdDuo(page, duo.foldedUpright)` gives
+the window that size and those strips. Call it once the page is up, as a later
+navigation or change of size may drop them. `test.use({ homeScreen: true })`
+sets `navigator.standalone` before the page loads. `duo-strips.spec.ts` checks
+the frame in every position.
+
+The strips are Chromium's own override of `env(safe-area-inset-*)`
+(`Emulation.setSafeAreaInsetsOverride`), chosen over tokens a test would set:
+the stylesheets stay as they are, and the tests read them as the phone does.
+
+`duo.openUprightShort` is the short window: 869 reported, and `100vh` 951
+(`Emulation.setSmallViewportHeightDifferenceOverride`). Pinned content ends at
+869 there, but the test browser draws the page as usual. It cannot leave pinned
+content unpainted below 869, or report the stale sizes seen after a fold or
+turn. It also runs none of Safari's engine, so its grid faults and its `100dvh`
+do not show. Those are left to the check on the device.
+
 ### Check on the device
 
 With the app open, fold and turn the phone into each of the four positions, once
 in Safari and once from the home screen. In each, look at:
 
-- the nav: all of it is on the screen;
+- the nav: all of it is on the screen and it reaches the screen's end, also just
+  after a fold or turn, which no test can show;
 - the top bar: nothing of it is under the clock;
 - the bottom strip: the nav and the last card keep clear of it.
 

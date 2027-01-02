@@ -74,6 +74,10 @@
   --size-icon-small: 20px;
   --size-day: 36px;
   --width-sheet: 460px;
+  --width-rail: 84px;
+  /* Left empty above the rail's items, for the folded phone's camera and status */
+  --room-rail-upright: 240px;
+  --room-rail-sideways: 64px;
 
   /* Nav icon strokes, in the units of the icon's viewBox */
   --stroke-icon: 1.6;

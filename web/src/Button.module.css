@@ -1,5 +1,6 @@
 .button {
   width: 100%;
+  max-width: var(--width-button);
   min-height: var(--size-button);
   border: var(--border) solid var(--ink);
   border-radius: var(--radius-control);

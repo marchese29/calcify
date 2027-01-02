@@ -10,7 +10,7 @@ export type View =
 
 const CONNECTION_LOST = 'No connection. Trying to reconnect…';
 
-export function viewOf(state: LiveState, today: Today | undefined): View {
+export function viewOf(state: LiveState, today: Today | undefined, comingUpOpen: boolean): View {
   switch (state.status) {
     case 'starting':
       return { page: 'opening', message: state.lost ? CONNECTION_LOST : 'Loading…' };
@@ -22,7 +22,7 @@ export function viewOf(state: LiveState, today: Today | undefined): View {
       return {
         page: 'app',
         memberName: (member ?? state.me).name,
-        dashboard: dashboardOf(state.household, today, state.me.id),
+        dashboard: dashboardOf(state.household, today, state.me.id, comingUpOpen),
         notice: state.lost ? CONNECTION_LOST : undefined,
       };
     }

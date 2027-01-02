@@ -1,3 +1,4 @@
+import { useState } from 'react';
 import { BrowserRouter } from 'react-router';
 
 import { Frame } from './Frame';
@@ -10,7 +11,9 @@ import { SignedOutPage } from './SignedOutPage';
 import { viewOf } from './view';
 
 export function App({ store, todayStore }: { store: LiveStore; todayStore: TodayStore }) {
-  const view = viewOf(useLiveState(store), useToday(todayStore));
+  // Held above the screens, so that only a reload cuts Coming up again.
+  const [comingUpOpen, setComingUpOpen] = useState(false);
+  const view = viewOf(useLiveState(store), useToday(todayStore), comingUpOpen);
   switch (view.page) {
     case 'opening':
       return <OpeningPage message={view.message} />;
@@ -20,7 +23,13 @@ export function App({ store, todayStore }: { store: LiveStore; todayStore: Today
       // Only here is the address routed, so the signed-out page leaves it as it is.
       return (
         <BrowserRouter>
-          <Frame memberName={view.memberName} dashboard={view.dashboard} signOut={store.signOut} notice={view.notice} />
+          <Frame
+            memberName={view.memberName}
+            dashboard={view.dashboard}
+            onShowMore={() => setComingUpOpen(true)}
+            signOut={store.signOut}
+            notice={view.notice}
+          />
         </BrowserRouter>
       );
   }

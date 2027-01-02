@@ -4,6 +4,8 @@
 
 ## Deferred
 
+- After signing in, a member lands on `/`, whatever address they started from. That is the server's doing (`_start_session` in `src/calcify/api/auth.py` redirects to `/`), and S6 (`calcify-dxo.1.6`) merges with it as it is. Sign-in will return a member to the address they started from, as a server story of its own (`calcify-pmi`), to land before pages with ids in their address exist. Until then this is not a finding against any story of this epic. (decided by Dan, 2027-01-01)
+
 - Signing out has no time limit. `logout()` in `web/src/api/calls.ts` takes no signal, so `signOut()` of the live store stays pending until the browser gives up on the request. The epic plan puts the 60 second limit only on `/api/me` and the stream, and says nothing of `/auth/logout`. A limit would change what a member sees on Admin (S9, `calcify-dxo.1.9`: the button is disabled while signing out is under way, and "Signing out failed. Try again." shows only when the promise rejects), so it is a choice for the plan and not for S5. (decided by triage, 2027-01-01)
 
 ## Rework agreed

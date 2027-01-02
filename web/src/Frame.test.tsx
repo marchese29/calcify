@@ -52,6 +52,32 @@ test('shows the screen of the item pressed, and makes that item current', () => 
   expect(screen.getByRole('link', { current: 'page' }).textContent).toBe('All chores');
 });
 
+test('announces a notice that comes and goes in a status that is there all along', () => {
+  const { rerender } = render(
+    <MemoryRouter>
+      <Frame />
+    </MemoryRouter>,
+  );
+  // A screen reader announces a change inside a status it already knows, so it has to be the same one afterwards.
+  const status = screen.getByRole('status');
+
+  rerender(
+    <MemoryRouter>
+      <Frame notice="No connection. Trying to reconnect…" />
+    </MemoryRouter>,
+  );
+
+  expect(status.textContent).toBe('No connection. Trying to reconnect…');
+
+  rerender(
+    <MemoryRouter>
+      <Frame />
+    </MemoryRouter>,
+  );
+
+  expect(status.textContent).toBe('');
+});
+
 test('shows the Dashboard at "/" for an unknown address, which it takes out of the history', () => {
   window.history.replaceState(null, '', '/nowhere');
   const entries = window.history.length;

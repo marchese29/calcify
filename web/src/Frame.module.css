@@ -36,6 +36,15 @@
   color: var(--ink-muted);
 }
 
+.notice {
+  margin: 0;
+  padding: var(--space-4) var(--space-8);
+  font-size: var(--text-hint);
+  text-align: center;
+  color: var(--paper);
+  background: var(--ink);
+}
+
 .nav {
   display: flex;
   padding-bottom: env(safe-area-inset-bottom);

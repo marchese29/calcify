@@ -56,8 +56,8 @@ const screens = [
   },
 ];
 
-/** The signed-in app: the screen of the address, over the nav. */
-export function Frame() {
+/** The signed-in app: the screen of the address, over the nav, with any notice between them. */
+export function Frame({ notice }: { notice?: string }) {
   return (
     <div className={styles.frame}>
       <Routes>
@@ -66,6 +66,8 @@ export function Frame() {
         ))}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
+      {/* The live region is always there, as a screen reader may not announce one that arrives with its text. */}
+      <div role="status">{notice && <p className={styles.notice}>{notice}</p>}</div>
       <nav className={styles.nav} aria-label="Main">
         {screens.map(({ path, label, icon }) => (
           // NavLink marks the current one with aria-current="page", which the styles go by.

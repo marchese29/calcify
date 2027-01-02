@@ -18,7 +18,7 @@ const views: [string, LiveState, View][] = [
   [
     'signed in with the connection lost',
     { status: 'signed-in', me: teela, household: undefined, lost: true },
-    { page: 'app' },
+    { page: 'app', notice: 'No connection. Trying to reconnect…' },
   ],
 ];
 

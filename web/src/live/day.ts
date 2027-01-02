@@ -23,6 +23,11 @@ export function nextDay(day: string): string {
   return new Date(Date.parse(day) + DAY_MS).toISOString().slice(0, 10);
 }
 
+/** How many days `to` is after `from`: negative if it is before. */
+export function daysBetween(from: string, to: string): number {
+  return (Date.parse(to) - Date.parse(from)) / DAY_MS;
+}
+
 /** The first moment of `day` in `timezone`. */
 export function startOfDay(day: string, timezone: string): number {
   const read = dayReader(timezone);

@@ -78,4 +78,7 @@
   /* Nav icon strokes, in the units of the icon's viewBox */
   --stroke-icon: 1.6;
   --stroke-icon-current: 2.2;
+
+  /* The ring of a task's state mark, in the units of its viewBox */
+  --stroke-mark: 2;
 }

@@ -1,0 +1,24 @@
+.groups,
+.group,
+.cards {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+}
+
+.heading {
+  margin: 0;
+  padding: var(--space-3) var(--space-1) 0;
+  color: var(--ink-muted);
+  font-size: var(--text-small);
+  font-weight: var(--weight-bold);
+  line-height: var(--leading-body);
+  letter-spacing: var(--tracking-label);
+  text-transform: uppercase;
+}
+
+.cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}

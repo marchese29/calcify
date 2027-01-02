@@ -1,10 +1,19 @@
-import { expect, test } from 'vitest';
+import { beforeEach, expect, test, vi } from 'vitest';
 
 import type { Me, Snapshot } from './api/types';
+import { dashboardOf, type DashboardView } from './dashboardView';
 import type { LiveState } from './live/store';
+import type { Today } from './live/today';
 import { viewOf, type View } from './view';
 
+vi.mock('./dashboardView');
+
 const teela: Me = { id: 'teela', name: 'Teela', admin: false };
+const dashboard: DashboardView = { kind: 'empty' };
+
+beforeEach(() => {
+  vi.mocked(dashboardOf).mockReturnValue(dashboard);
+});
 
 const views: [string, LiveState, View][] = [
   ['starting', { status: 'starting', lost: false }, { page: 'opening', message: 'Loading…' }],
@@ -17,17 +26,32 @@ const views: [string, LiveState, View][] = [
   [
     'signed in',
     { status: 'signed-in', me: teela, household: undefined, lost: false },
-    { page: 'app', memberName: 'Teela' },
+    { page: 'app', memberName: 'Teela', dashboard },
   ],
   [
     'signed in with the connection lost',
     { status: 'signed-in', me: teela, household: undefined, lost: true },
-    { page: 'app', memberName: 'Teela', notice: 'No connection. Trying to reconnect…' },
+    { page: 'app', memberName: 'Teela', dashboard, notice: 'No connection. Trying to reconnect…' },
   ],
 ];
 
 test.each(views)('shows the right page when %s', (_, state, view) => {
-  expect(viewOf(state)).toEqual(view);
+  expect(viewOf(state, undefined)).toEqual(view);
+});
+
+test('makes the Dashboard from the household and the day, for the signed-in member', () => {
+  const household: Snapshot = {
+    members: [{ id: 'teela', name: 'Teela' }],
+    lists: [],
+    templates: [],
+    tasks: [],
+    timezone: 'America/Los_Angeles',
+  };
+  const today: Today = { day: '2027-01-12', finished: [] };
+
+  viewOf({ status: 'signed-in', me: teela, household, lost: false }, today);
+
+  expect(dashboardOf).toHaveBeenCalledWith(household, today, 'teela');
 });
 
 test("names the member as the household does, which may be newer than the sign-in's name", () => {
@@ -42,9 +66,9 @@ test("names the member as the household does, which may be newer than the sign-i
     timezone: 'America/Los_Angeles',
   };
 
-  const view = viewOf({ status: 'signed-in', me: teela, household, lost: false });
+  const view = viewOf({ status: 'signed-in', me: teela, household, lost: false }, undefined);
 
-  expect(view).toEqual({ page: 'app', memberName: 'Teela Brown' });
+  expect(view).toEqual({ page: 'app', memberName: 'Teela Brown', dashboard });
 });
 
 test("names the member as the sign-in did when the household doesn't have them", () => {
@@ -56,7 +80,7 @@ test("names the member as the sign-in did when the household doesn't have them",
     timezone: 'America/Los_Angeles',
   };
 
-  const view = viewOf({ status: 'signed-in', me: teela, household, lost: false });
+  const view = viewOf({ status: 'signed-in', me: teela, household, lost: false }, undefined);
 
-  expect(view).toEqual({ page: 'app', memberName: 'Teela' });
+  expect(view).toEqual({ page: 'app', memberName: 'Teela', dashboard });
 });

@@ -1,0 +1,102 @@
+.card {
+  display: flex;
+  align-items: center;
+  gap: var(--space-5);
+  min-height: var(--size-card);
+  padding: var(--space-4) var(--space-3) var(--space-4) var(--space-7);
+  border: var(--border) solid var(--line);
+  border-radius: var(--radius-card);
+  background: var(--paper);
+}
+
+.mark {
+  flex-shrink: 0;
+  width: var(--size-icon);
+  height: var(--size-icon);
+  fill: currentColor;
+}
+
+.ring {
+  fill: none;
+  stroke: currentColor;
+  stroke-width: var(--stroke-mark);
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+}
+
+.title {
+  font-size: var(--text-title);
+  font-weight: var(--weight-strong);
+  line-height: var(--leading-title);
+  /* A long word with no spaces has to break too. */
+  overflow-wrap: anywhere;
+}
+
+.needs {
+  overflow: hidden;
+  color: var(--ink-muted);
+  font-size: var(--text-small);
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.due,
+.late {
+  flex-shrink: 0;
+  font-size: var(--text-small);
+  white-space: nowrap;
+}
+
+.due {
+  color: var(--ink-muted);
+}
+
+.late {
+  padding: var(--space-1) var(--space-4);
+  border-radius: var(--radius-pill);
+  font-weight: var(--weight-strong);
+  color: var(--paper);
+  background: var(--ink);
+}
+
+/* The room a button gets here once a card can be pressed. */
+.who {
+  flex-shrink: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap-min);
+  height: var(--tap-min);
+}
+
+.own,
+.other,
+.nobody {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--size-avatar);
+  height: var(--size-avatar);
+  border-radius: 50%;
+  font-size: var(--text-hint);
+  font-weight: var(--weight-bold);
+}
+
+.own {
+  color: var(--paper);
+  background: var(--ink);
+}
+
+.other {
+  background: var(--fill-person);
+}
+
+.nobody {
+  border: var(--border-ring) dashed var(--ink-muted);
+}

@@ -18,6 +18,7 @@ const store: LiveStore = {
 
 test('starts one store for the app, though strict mode draws everything twice', async () => {
   vi.mocked(startLiveStore).mockReturnValue(store);
+  vi.mocked(startTodayStore).mockReturnValue({ getState: () => undefined, subscribe: () => () => {} });
   document.body.innerHTML = '<div id="root"></div>';
 
   await act(() => import('./main'));

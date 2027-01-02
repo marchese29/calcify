@@ -1,12 +1,16 @@
+import { dashboardOf, type DashboardView } from './dashboardView';
 import type { LiveState } from './live/store';
+import type { Today } from './live/today';
 
 /** What the whole window shows. */
 export type View =
-  { page: 'opening'; message: string } | { page: 'signed-out' } | { page: 'app'; memberName: string; notice?: string };
+  | { page: 'opening'; message: string }
+  | { page: 'signed-out' }
+  | { page: 'app'; memberName: string; dashboard: DashboardView; notice?: string };
 
 const CONNECTION_LOST = 'No connection. Trying to reconnect…';
 
-export function viewOf(state: LiveState): View {
+export function viewOf(state: LiveState, today: Today | undefined): View {
   switch (state.status) {
     case 'starting':
       return { page: 'opening', message: state.lost ? CONNECTION_LOST : 'Loading…' };
@@ -18,6 +22,7 @@ export function viewOf(state: LiveState): View {
       return {
         page: 'app',
         memberName: (member ?? state.me).name,
+        dashboard: dashboardOf(state.household, today, state.me.id),
         notice: state.lost ? CONNECTION_LOST : undefined,
       };
     }

@@ -2,12 +2,16 @@ import type { ReactNode } from 'react';
 import { Navigate, NavLink, Route, Routes } from 'react-router';
 
 import { Admin } from './Admin';
+import { Dashboard } from './Dashboard';
+import type { DashboardView } from './dashboardView';
 import styles from './Frame.module.css';
+import note from './Note.module.css';
 import { type SignOutStatus, useSignOut } from './useSignOut';
 
 /** What Frame has for its screens. */
 interface ScreenProps {
   memberName: string;
+  dashboard: DashboardView;
   signOutStatus: SignOutStatus;
   onSignOut: () => void;
 }
@@ -21,7 +25,7 @@ interface ScreenEntry {
 }
 
 function notThereYet() {
-  return <p className={styles.note}>This screen is not there yet.</p>;
+  return <p className={note.note}>This screen is not there yet.</p>;
 }
 
 /** The screens, in the nav's order. */
@@ -38,7 +42,7 @@ const screens: ScreenEntry[] = [
         <rect x="14" y="14" width="7" height="7" rx="1.5" />
       </>
     ),
-    content: notThereYet,
+    content: ({ dashboard }) => <Dashboard view={dashboard} />,
   },
   {
     path: '/chores',
@@ -86,12 +90,13 @@ const screens: ScreenEntry[] = [
 
 interface FrameProps {
   memberName: string;
+  dashboard: DashboardView;
   signOut: () => Promise<void>;
   notice?: string;
 }
 
 /** The signed-in app: the screen of the address, over the nav, with any notice between them. */
-export function Frame({ memberName, signOut, notice }: FrameProps) {
+export function Frame({ memberName, dashboard, signOut, notice }: FrameProps) {
   // Held here, so that leaving Admin and coming back forgets neither a sign-out under way nor one that failed.
   const { status, start } = useSignOut(signOut);
 
@@ -103,7 +108,9 @@ export function Frame({ memberName, signOut, notice }: FrameProps) {
             key={path}
             path={path}
             element={
-              <Screen heading={heading}>{content({ memberName, signOutStatus: status, onSignOut: start })}</Screen>
+              <Screen heading={heading}>
+                {content({ memberName, dashboard, signOutStatus: status, onSignOut: start })}
+              </Screen>
             }
           />
         ))}

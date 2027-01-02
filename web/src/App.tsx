@@ -18,7 +18,7 @@ export function App({ store }: { store: LiveStore }) {
       // Only here is the address routed, so the signed-out page leaves it as it is.
       return (
         <BrowserRouter>
-          <Frame notice={view.notice} />
+          <Frame memberName={view.memberName} signOut={store.signOut} notice={view.notice} />
         </BrowserRouter>
       );
   }

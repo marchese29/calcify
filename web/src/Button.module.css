@@ -1,0 +1,15 @@
+.button {
+  width: 100%;
+  min-height: var(--size-button);
+  border: var(--border) solid var(--ink);
+  border-radius: var(--radius-control);
+  font-weight: var(--weight-strong);
+  color: var(--paper);
+  background: var(--ink);
+  cursor: pointer;
+}
+
+.button:disabled {
+  opacity: var(--opacity-disabled);
+  cursor: default;
+}

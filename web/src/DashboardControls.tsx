@@ -1,4 +1,4 @@
-// What the Dashboard has in the top bar: the filter button beside the heading and the tabs under it.
+// What the Dashboard has in the top bar: the filter button and the tabs.
 
 import styles from './DashboardControls.module.css';
 import type { Whose } from './dashboardView';

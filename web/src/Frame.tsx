@@ -25,7 +25,7 @@ interface ScreenEntry {
   label: string;
   heading: string;
   icon: ReactNode;
-  /** What the top bar has beside the heading, and under it. */
+  /** What the top bar has besides the heading. Their own stylesheet places them, under it in a narrow window. */
   beside?: ReactNode;
   under?: (props: ScreenProps) => ReactNode;
   content: (props: ScreenProps) => ReactNode;
@@ -168,10 +168,8 @@ function Screen({ heading, beside, under, children }: ScreenLayout) {
   return (
     <>
       <header className={styles.bar}>
-        <div className={styles.title}>
-          <h1 className={styles.heading}>{heading}</h1>
-          {beside}
-        </div>
+        <h1 className={styles.heading}>{heading}</h1>
+        {beside}
         {under}
       </header>
       <main className={styles.screen}>{children}</main>

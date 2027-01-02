@@ -9,22 +9,19 @@
 
 .bar {
   display: flex;
-  flex-direction: column;
+  /* A wrapping row: what a screen puts beside the heading places itself (see DashboardControls.module.css). */
+  flex-wrap: wrap;
+  align-items: center;
   gap: var(--space-5);
   padding: calc(var(--space-2) + env(safe-area-inset-top)) var(--space-8) var(--space-5);
   border-bottom: var(--border) solid var(--line);
 }
 
-.title {
+.heading {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: var(--space-4);
   /* Room for a button beside the heading, so that it sits at the same height on a screen with none. */
   min-height: var(--tap-min);
-}
-
-.heading {
   margin: 0;
   font-size: var(--text-page);
   font-weight: var(--weight-bold);

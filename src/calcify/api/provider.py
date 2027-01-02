@@ -5,7 +5,7 @@ from collections.abc import Mapping
 
 from authlib.integrations.starlette_client import OAuth, OAuthError, StarletteOAuth2App
 
-from calcify.api.sign_in_cookie import PendingSignIn
+from calcify.api.sign_in_cookie import PendingSignIn, ReturnPath
 from calcify.db import Identity
 from calcify.model.config import OidcConfig
 
@@ -39,11 +39,13 @@ def _client(oidc: OidcConfig) -> StarletteOAuth2App:
     return client
 
 
-async def authorization_request(oidc: OidcConfig, redirect_uri: str) -> tuple[str, PendingSignIn]:
+async def authorization_request(
+    oidc: OidcConfig, redirect_uri: str, return_to: ReturnPath
+) -> tuple[str, PendingSignIn]:
     """The URL to send the browser to, and what to keep for the callback."""
     try:
         request = await _client(oidc).create_authorization_url(redirect_uri)
-        return request['url'], PendingSignIn(request['state'], request['nonce'], request['code_verifier'])
+        return request['url'], PendingSignIn(request['state'], request['nonce'], request['code_verifier'], return_to)
     except Exception as error:
         raise SignInError('discovery', error) from None
 

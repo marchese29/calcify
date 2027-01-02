@@ -56,16 +56,24 @@ def _uv(*arguments: str) -> str:
 
 @contextmanager
 def identity_provider_process(
-    port: int, log: Path, script: Path = PROVIDER_SCRIPT, people: Sequence[Person] = (DANA, SAM)
+    port: int,
+    log: Path,
+    script: Path = PROVIDER_SCRIPT,
+    people: Sequence[Person] = (DANA, SAM),
+    host: str = '127.0.0.1',
 ) -> Generator[IdentityProvider]:
-    """Run the provider on `port`, knowing `people`, until the block ends."""
-    provider = IdentityProvider(f'http://127.0.0.1:{port}')
+    """Run the provider on `host` and `port`, knowing `people`, until the block ends.
+
+    `host` is the address the provider listens on and the one its issuer names, so a browser on another
+    device reaches it only when `host` is an address of this machine that the device can reach.
+    """
+    provider = IdentityProvider(f'http://{host}:{port}')
     users = [argument for person in people for argument in ('--user-claims', json.dumps(asdict(person)))]
     # Done before the startup timeout begins, as the first run may have to download the packages.
     _ = _uv('sync', '--locked', '--script', str(script))
     # Not `uv run`: stopping the process must stop the provider itself, even if it takes a kill.
     python = _uv('python', 'find', '--script', str(script))
-    command = [python, str(script), '--port', str(port), *users]
+    command = [python, str(script), '--host', host, '--port', str(port), *users]
     with running_process(command, log) as process:
         discovery = f'{provider.issuer}/.well-known/openid-configuration'
         if not answers(discovery, lambda: process.poll() is None):

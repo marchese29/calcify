@@ -148,8 +148,48 @@ def test_a_pinned_day_on_this_machine(path: Path, url: str):
     assert load(path, tables).pinned_today == date(2027, 1, 12)
 
 
-def test_a_pinned_day_is_refused_for_a_server_others_reach(path: Path):
-    refused = refusal_of(path, TABLES | {'testing': {'today': '2027-01-12'}})
+@pytest.mark.parametrize(
+    'url', ['http://192.168.10.40:8100', 'http://10.0.0.7:8100', 'http://172.16.4.2:8100', 'http://[fd00::7]:8100']
+)
+def test_a_pinned_day_on_this_machines_own_network(path: Path, url: str):
+    tables = changed('public_url', f'"{url}"') | {'testing': {'today': '2027-01-12'}}
+
+    assert load(path, tables).pinned_today == date(2027, 1, 12)
+
+
+@pytest.mark.parametrize(
+    'url',
+    [
+        'https://calcify.example',
+        'http://192.168.1.20.example:8100',
+        'http://8.8.8.8:8100',
+        'http://172.32.0.1:8100',
+        'http://[2001:4860:4860::8888]:8100',
+        'http://[::ffff:8.8.8.8]:8100',
+        'http://100.64.0.1:8100',
+        'http://169.254.1.1:8100',
+        'http://[fe80::1]:8100',
+        'http://0.0.0.0:8100',
+        'http://[::]:8100',
+        'http://192.0.2.1:8100',
+    ],
+    ids=[
+        'a name',
+        'a name that starts like an address',
+        'a public address',
+        'just past the private range',
+        'a public IPv6 address',
+        'a public address mapped into IPv6',
+        'carrier-grade NAT',
+        'link-local',
+        'IPv6 link-local',
+        'every interface',
+        'every IPv6 interface',
+        'a documentation address',
+    ],
+)
+def test_a_pinned_day_is_refused_for_a_server_others_reach(path: Path, url: str):
+    refused = refusal_of(path, changed('public_url', f'"{url}"') | {'testing': {'today': '2027-01-12'}})
 
     assert '[testing] is refused' in refused
 

@@ -2,7 +2,7 @@
 
 ## Accepted as is
 
-- The design doc's section 3.1 gets no line for the `[testing]` table. It lists what a deployed calcify keeps in its config file, and the table is test support, refused unless `public_url` is on this machine. The README's config section and the Frontend section of `.claude/review-loop.md` describe it. What the seed data story chose where the records were silent: the pinned day is `[testing] today` in the config file; the server's clock starts at noon of that day in the household's timezone and runs on, so a stack left up for 12 hours moves to the next day; sessions stay on the real clock; the browser's clock is pinned separately, and frozen, by `web/browser-tests/fixtures.ts`. (decided by triage, 2027-01-01)
+- The design doc's section 3.1 gets no line for the `[testing]` table. It lists what a deployed calcify keeps in its config file, and the table is test support, refused unless `public_url` is on this machine or a private network (the rule is in `docs/decisions/frontend-phase-6/look-check.md`). The README's config section and the Frontend section of `.claude/review-loop.md` describe it. What the seed data story chose where the records were silent: the pinned day is `[testing] today` in the config file; the server's clock starts at noon of that day in the household's timezone and runs on, so a stack left up for 12 hours moves to the next day; sessions stay on the real clock; the browser's clock is pinned separately, and frozen, by `web/browser-tests/fixtures.ts`. (decided by triage, 2027-01-01)
 
 ## Deferred
 

@@ -21,13 +21,25 @@ from tests.support.radicale import radicale_server
 PORT = int(os.environ.get('CALCIFY_BROWSER_PORT', '8100'))
 """``web/playwright.config.ts`` reads the variable too."""
 
-PUBLIC_URL = os.environ.get('CALCIFY_BROWSER_PUBLIC_URL', f'http://127.0.0.1:{PORT}')
+HOST = os.environ.get('CALCIFY_BROWSER_HOST', '127.0.0.1')
+"""The address calcify and the identity provider listen on and are reached at.
+
+Set it to this machine's address on the network to open the app from another device.
+"""
+
+PUBLIC_URL = os.environ.get('CALCIFY_BROWSER_PUBLIC_URL', f'http://{HOST}:{PORT}')
 """Where the browser reaches calcify, which is the dev server's address when signing in through that."""
 
 _WEB = Path(__file__).parents[2] / 'web'
 
-TODAY = date.fromisoformat(json.loads((_WEB / 'browser-tests' / 'today.json').read_text())['today'])
-"""The pinned day. The browser tests read the file too, to pin the browser's clock."""
+TODAY = date.fromisoformat(
+    os.environ.get('CALCIFY_BROWSER_TODAY') or json.loads((_WEB / 'browser-tests' / 'today.json').read_text())['today']
+)
+"""The pinned day. The browser tests read the file too, to pin the browser's clock.
+
+A browser whose clock is not pinned, such as a phone's, counts days from its own today, so set the variable
+to the real day when opening the app from one.
+"""
 
 
 def main():
@@ -36,7 +48,7 @@ def main():
         log = directory / 'provider.log'
         with (
             radicale_server(directory) as radicale,
-            identity_provider_process(free_port(), log, people=(DAN, TEELA)) as provider,
+            identity_provider_process(free_port(), log, people=(DAN, TEELA), host=HOST) as provider,
         ):
             account = radicale.add_account()
             with dav_client(account) as dav:
@@ -55,7 +67,7 @@ def main():
             os.environ['CALCIFY_CONFIG'] = str(config)
             # Before the port opens, so that whoever waits for it finds the household there.
             load_household(config)
-            uvicorn.run(app, host='127.0.0.1', port=PORT)
+            uvicorn.run(app, host=HOST, port=PORT)
 
 
 if __name__ == '__main__':

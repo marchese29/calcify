@@ -51,7 +51,6 @@ async function expectClearOfStrips(page: Page, position: DuoPosition, nav: Nav, 
   const list = page.getByRole('main');
   await expect(items).toHaveCount(4);
   await expect(controls).toHaveCount(3);
-  const roomClock = await token(page, '--room-clock');
   const clearBottom = height - strips.bottom;
 
   await eventually(async () => {
@@ -69,11 +68,14 @@ async function expectClearOfStrips(page: Page, position: DuoPosition, nav: Nav, 
     }
     for (const item of await items.all()) expectInside(await rect(item), itemArea);
 
-    // The bar's row may sit in the top strip, beside the clock.
+    // The phone takes no taps in the top strip, so the bar's controls start under it.
     for (const control of await controls.all()) {
-      const box = await rect(control);
-      expectInside(box, { left: strips.left, right: width - strips.right, top: 0, bottom: clearBottom });
-      if (strips.top > 0) expectApart(box, clock(position, roomClock));
+      expectInside(await rect(control), {
+        left: strips.left,
+        right: width - strips.right,
+        top: strips.top,
+        bottom: clearBottom,
+      });
     }
 
     // No band is left under the list.

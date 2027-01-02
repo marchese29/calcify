@@ -2,7 +2,7 @@
 import type { Locator } from '@playwright/test';
 
 import { dan, expect, signIn, test } from './fixtures.js';
-import { eventually, expectApart, expectMore, expectNoMore, expectSame, rect } from './geometry.js';
+import { type Edges, eventually, expectApart, expectMore, expectNoMore, expectSame, rect } from './geometry.js';
 
 // The folded Duo, upright.
 test.use({ viewport: { width: 466, height: 678 } });
@@ -20,6 +20,41 @@ const expectOneAboveTheOther = (above: Locator, below: Locator) =>
     expectSame(a.left, b.left);
     expectNoMore(a.bottom, b.top);
   });
+
+// The phone takes no taps in the top strip, which Chromium can be given but does not enforce.
+test('on the open Duo held upright, from the home screen, only the title is in the top strip', async ({ page }) => {
+  const strip = 82;
+  const title = page.getByRole('heading', { level: 1 });
+  const tabs = page.getByRole('group', { name: 'Whose chores' });
+  const filter = page.getByRole('button', { name: 'Sort and group' });
+  const link = (name: string) => page.getByRole('navigation').getByRole('link', { name, exact: true });
+  const session = await page.context().newCDPSession(page);
+  const setStrips = (top: number) =>
+    session.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, bottom: 34 } });
+
+  await page.addInitScript(() => Object.defineProperty(navigator, 'standalone', { value: true }));
+  await page.setViewportSize({ width: 669, height: 951 });
+  await setStrips(strip);
+  await signIn(page, dan);
+
+  let inStrip!: Edges;
+  await eventually(async () => {
+    inStrip = await rect(title);
+    expectNoMore(inStrip.bottom, strip);
+    for (const control of [tabs, filter]) expect((await rect(control)).top).toBeGreaterThanOrEqual(strip);
+  });
+
+  // A screen with nothing beside its title has it at the same height.
+  await link('All chores').click();
+  await expect(title).toHaveText('All chores');
+  await eventually(async () => expectSame((await rect(title)).top, inStrip.top));
+
+  // As in Safari, with no top strip: one row, and a title of two words stays on one line.
+  await setStrips(0);
+  await eventually(async () => expectSame((await rect(title)).bottom - (await rect(title)).top, 44));
+  await link('Dashboard').click();
+  await expectSideBySide(title, filter);
+});
 
 test('a member reads the dashboard on the Duo, folded, turned and unfolded', async ({ page }) => {
   const nav = page.getByRole('navigation');

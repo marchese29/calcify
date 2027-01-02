@@ -86,16 +86,24 @@
 }
 
 /* Opened from the home screen on the open Duo, upright: the window runs under the clock, which is at the far end of
-   a strip as tall as the top inset. The bar's one row sits in that strip, beside the clock, and not under it.
-   With no top inset, as in Safari, both lines come to what the bar has anyway. */
+   a strip as tall as the top inset. The heading sits in that strip, beside the clock, and nothing tappable does.
+   With no top inset, as in Safari, the bar stays one row. */
 @media (orientation: portrait) and (width >= 600px) {
   .bar {
     padding-top: max(var(--space-2), calc((env(safe-area-inset-top) - var(--tap-min)) / 2));
-    /* The factor is a switch, not a measurement: no top inset gives no room, and any real one gives all of
-       --room-clock. It only has to make the product exceed --room-clock. */
-    padding-right: calc(var(--space-8) + min(var(--room-clock), env(safe-area-inset-top) * 10));
+    /* The phone takes no taps in the strip, so only the heading sits there and what a screen puts beside it starts
+       under the strip. */
+    row-gap: max(var(--space-5), calc((env(safe-area-inset-top) - var(--tap-min)) / 2 + var(--space-2)));
     /* The bar's bottom line clears the clock's strip. */
     min-height: calc(env(safe-area-inset-top) + var(--space-4));
+    /* Keeps the heading at one height on every screen, however few rows the bar has. */
+    align-content: flex-start;
+  }
+
+  /* The factor is a switch, not a measurement: no top inset leaves the heading its own width, and any real one gives
+     it the whole row, which sends the rest to the next row. */
+  .heading {
+    min-width: min(100%, env(safe-area-inset-top) * 1000);
   }
 }
 

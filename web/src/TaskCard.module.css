@@ -9,6 +9,10 @@
   background: var(--paper);
 }
 
+.done {
+  opacity: var(--opacity-done);
+}
+
 .mark {
   flex-shrink: 0;
   width: var(--size-icon);
@@ -20,6 +24,14 @@
   fill: none;
   stroke: currentColor;
   stroke-width: var(--stroke-mark);
+}
+
+.tick {
+  fill: none;
+  stroke: var(--paper);
+  stroke-width: var(--stroke-mark);
+  stroke-linecap: round;
+  stroke-linejoin: round;
 }
 
 .text {

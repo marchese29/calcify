@@ -1,15 +1,22 @@
 import { render, screen } from '@testing-library/react';
 import { expect, test } from 'vitest';
 
-import type { Card } from './dashboardView';
+import type { DoneCard, OpenCard } from './dashboardView';
 import { TaskCard } from './TaskCard';
 
-const card: Card = { key: 'dishes', title: 'Do the dishes', mark: 'To do' };
+const card: OpenCard = { key: 'dishes', title: 'Do the dishes', mark: 'To do' };
+const done: DoneCard = { key: 'dishes', title: 'Do the dishes', mark: 'Done', finishedAt: '8:05 AM' };
 
 test.each(['To do', 'In progress', 'Blocked'] as const)('names the mark "%s"', (mark) => {
   render(<TaskCard card={{ ...card, mark }} />);
 
   expect(screen.getByRole('img', { name: mark })).toBeDefined();
+});
+
+test('names the mark "Done"', () => {
+  render(<TaskCard card={done} />);
+
+  expect(screen.getByRole('img', { name: 'Done' })).toBeDefined();
 });
 
 test('shows only the title, with an empty circle named "Unassigned", when there is nothing else to say', () => {
@@ -32,6 +39,12 @@ test.each([
   render(<TaskCard card={{ ...card, due }} />);
 
   expect(screen.getByText(due.label)).toBeDefined();
+});
+
+test('shows the time a done task was finished', () => {
+  render(<TaskCard card={done} />);
+
+  expect(screen.getByText('8:05 AM')).toBeDefined();
 });
 
 test.each([

@@ -190,6 +190,9 @@ in Safari and once from the home screen. In each, look at:
 - the top bar: nothing of it is under the clock;
 - the bottom strip: the nav and the last card keep clear of it.
 
+Before you change a layout, read
+[Laying out for the iPhone Duo](../docs/reference/iphone-duo-layout.md).
+
 ## Wording
 
 - Plain, short, and about the household: "What does it need?", "Nobody picked:

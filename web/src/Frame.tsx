@@ -107,7 +107,7 @@ interface FrameProps {
   notice?: string;
 }
 
-/** The signed-in app: the screen of the address, over the nav, with any notice between them. */
+/** The signed-in app: the screen of the address with any notice under it, and the nav under or beside them. */
 export function Frame({ memberName, dashboard, onShowMore, whose, onChooseWhose, signOut, notice }: FrameProps) {
   // Held here, so that leaving Admin and coming back forgets neither a sign-out under way nor one that failed.
   const { status, start } = useSignOut(signOut);
@@ -138,15 +138,18 @@ export function Frame({ memberName, dashboard, onShowMore, whose, onChooseWhose,
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
       {/* The live region is always there, as a screen reader may not announce one that arrives with its text. */}
-      <div role="status">{notice && <p className={styles.notice}>{notice}</p>}</div>
+      <div role="status" className={styles.status}>
+        {notice && <p className={styles.notice}>{notice}</p>}
+      </div>
       <nav className={styles.nav} aria-label="Main">
         {screens.map(({ path, label, icon }) => (
           // NavLink marks the current one with aria-current="page", which the styles go by.
-          <NavLink key={path} to={path} className={styles.item}>
+          // It is named here too, as the rail does not display the printed label.
+          <NavLink key={path} to={path} className={styles.item} aria-label={label}>
             <svg className={styles.icon} viewBox="0 0 24 24" aria-hidden="true">
               {icon}
             </svg>
-            <span>{label}</span>
+            <span className={styles.label}>{label}</span>
           </NavLink>
         ))}
       </nav>

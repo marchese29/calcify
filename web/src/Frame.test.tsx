@@ -31,6 +31,29 @@ test('has a nav named "Main" with the four screens in order, each at its own add
   ]);
 });
 
+test('labels each nav link itself, so its name does not rest on the printed label the rail leaves out', () => {
+  render(
+    <MemoryRouter>
+      <Frame
+        memberName="Teela"
+        dashboard={loading}
+        onShowMore={() => {}}
+        whose="household"
+        onChooseWhose={() => {}}
+        signOut={async () => {}}
+      />
+    </MemoryRouter>,
+  );
+
+  const nav = within(screen.getByRole('navigation', { name: 'Main' }));
+
+  // By label and not by role and name, which the printed label alone would satisfy here, where no styles apply.
+  expect(nav.getByLabelText('Dashboard').getAttribute('href')).toBe('/');
+  expect(nav.getByLabelText('All chores').getAttribute('href')).toBe('/chores');
+  expect(nav.getByLabelText('New').getAttribute('href')).toBe('/new');
+  expect(nav.getByLabelText('Admin').getAttribute('href')).toBe('/admin');
+});
+
 test('shows the Dashboard it is handed at /, under "Chores", with only Dashboard current', () => {
   render(
     <MemoryRouter>

@@ -74,7 +74,7 @@ test('shows the app with a session, before the first snapshot', () => {
   expect(screen.queryByRole('button', { name: 'Sign in' })).toBeNull();
 });
 
-test('keeps the app while the connection is lost', () => {
+test('keeps the app, and says that the connection is lost, while it is', () => {
   let state: LiveState = signedIn;
   let changed = () => {};
   const store: LiveStore = {
@@ -94,6 +94,7 @@ test('keeps the app while the connection is lost', () => {
   });
 
   expect(screen.getByRole('navigation', { name: 'Main' })).toBe(nav);
+  expect(screen.getByRole('status').textContent).toBe('No connection. Trying to reconnect…');
 });
 
 test("shows the screen of the browser's address with a session", () => {

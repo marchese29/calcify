@@ -620,7 +620,7 @@ ${(pre.existingPlans || []).includes("README.md") ? `The phase plan is already c
 For each board say whether it has a layout of its own on the Duo (workflow doc, section 5).
 2. For every board, list each thing it shows or does that the server must supply: a value on the screen, a list and its order or grouping, an action, a live update, an error the screen tells apart.
 3. Boards do not draw everything. Walk the phase as a person would, from signed out to the last thing the phase delivers${(pre.existingPlans || []).includes("README.md") ? `, following the phase test in ${at(repo, rel.phasePlan)} step by step` : ", following the epics' goals"}, and add what the server must supply between the boards: where a member lands after signing in from an address other than the first page, what a reload or a deep address shows, what a second member sees when the first changes something, what happens when the session ends or the connection drops. Mark each of these with the step it comes from, not a board.
-4. For each of those, find it in the server's code on ${defaultBranch} (routes, response fields, events), and in the design ${at(repo, rel.design)}. Something the design promises and the code does not do is missing. Something the design says the client does on its own is not the server's to supply.
+4. For each of those, find it in the server's code on ${defaultBranch} (routes, response fields, events), and in the design ${at(repo, rel.design)}. Something the design promises and the code does not do is missing. Something the design says the client does on its own is not the server's to supply. Something one of this phase's epics above says it builds on the server is not missing either: that epic closes the gap inside the phase, and the epics that need it wait on it. Leave those out of missing.
 supported is true only when nothing is missing.`,
   { label: "server-support check", phase: "Phase plan", model: PLAN_MODEL, schema: SERVER_SUPPORT },
 );
@@ -1290,7 +1290,7 @@ const runUnit = async (unit, stories, loadPhase) => {
 
 const storyRules = `Tag every story with its loop, its boards and whether it needs the Duo sizes (workflow doc, sections 4 and 5):
 - loop "frontend": every screen and interaction. It never changes the server and writes no browser tests: a story that would need either is planned wrong. Its acceptance criteria name the flows and the states (loading, empty, failed) a person can reach on its boards.
-- loop "backend": server behaviour. The server was checked against this phase's boards, so expect few of these; never fold one into a frontend story.
+- loop "backend": server behaviour. The server was checked against this phase's boards, so expect few of these; never fold one into a frontend story. When the epic names a loop for its server stories, use the loop it names.
 - loop "full": plumbing and scaffolding code, and test infrastructure.
 - loop "light": config-like changes, one-liners, style file or loop config edits, and test-only PRs.
 - browserTest: true only for an epic's browser test story; false for every other story.

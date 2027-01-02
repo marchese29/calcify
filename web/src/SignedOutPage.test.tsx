@@ -16,3 +16,12 @@ test('sends the browser to the server to sign in when "Sign in" is pressed', () 
   expect(new URL(form.action).pathname).toBe('/auth/login');
   expect(form.method).toBe('get');
 });
+
+test('sends the path the member is on, to come back to', () => {
+  window.history.replaceState(null, '', '/admin');
+  render(<SignedOutPage />);
+
+  const form = screen.getByRole('button', { name: 'Sign in' }).closest('form')!;
+
+  expect(Object.fromEntries(new FormData(form))).toEqual({ return_to: '/admin' });
+});

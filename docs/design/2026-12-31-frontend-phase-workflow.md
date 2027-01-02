@@ -59,6 +59,26 @@ of the implementation breakdown, and it runs on the existing phase workflow.
 | Duo sweep | **New.** One pass over the whole phase at the four Duo sizes by the behaviour reviewer. Findings become light or frontend stories |
 | Gate | Stops for Dan (below) |
 
+Asking Dan does not end the run (added after phase 6).
+
+- **At plan time.** The refuter of the phase plan and of each epic plan lists
+  the choices only Dan can make. They go to him in one batch before any of
+  that plan's stories starts. With no answer in 4 hours the plan takes each
+  recommendation and lists it under "Assumed without Dan"; the gate report
+  repeats those first.
+- **At an escalation.** A story whose loop escalates waits up to 4 hours for
+  Dan's answer, then starts its loop again with the answer in its task, at
+  most twice. The stories stacked on it wait with it; the rest of the run
+  goes on. With no answer it stops as before.
+- **How.** The question is written to
+  `.worktrees/.answers/frontend-phase-<N>/<bead id>.question.md` and Dan gets
+  a push notification. The session that started the run writes his answer to
+  `<bead id>.md` beside it. A first line of `STOP` leaves it stopped.
+
+Two more checks came out of phase 6. The server check also walks the phase as
+a person would, for what no board draws. A frontend story approved without a
+final review has its screenshots taken again after the last rework.
+
 The gate has two parts.
 
 - **Machine check.** The whole browser suite passes on `main`, against a real

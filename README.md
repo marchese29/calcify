@@ -78,12 +78,23 @@ its id, the last part of its URL, and giving both keys is an error.
 For tests only, a `[testing]` table pins the server's day, so that due dates stay
 where a test put them. The clock starts at noon of that day, in `timezone`, and
 runs on; sessions keep the real clock. It is refused unless `public_url` is on
-`localhost`, `127.0.0.1` or `::1`.
+this machine (`localhost` or a loopback address) or on a private network
+(`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16` or `fc00::/7`), so that another
+device at home can open a test server. Every other address is refused,
+link-local ones and `0.0.0.0` included, and so is every other host name.
 
 ```toml
 [testing]
 today = 2027-01-12
 ```
+
+The server with sample data for browser tests, `npm run serve:browser` in `web/`,
+takes two variables for opening it from a phone or another device.
+`CALCIFY_BROWSER_HOST` (default `127.0.0.1`) is the IPv4 address it and its test
+identity provider listen on and are reached at; set it to this machine's address
+on the home network. `CALCIFY_BROWSER_TODAY`, a date such as `2027-01-12`,
+replaces the pinned day of `web/browser-tests/today.json`; set it to the real
+day, which is what a phone counts from.
 
 A sign-in that fails ends at `/sign-in-failed.html`, and the log names the step
 that failed.

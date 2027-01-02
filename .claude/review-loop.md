@@ -66,6 +66,12 @@ A server with seed data: `npm run serve:browser` builds the app and starts a rea
 - Members: Dan (the admin) and Teela. The identity provider's sign-in page has an "Authorize as dan" and an "Authorize as teela" button.
 - The pinned day is in `web/browser-tests/today.json`. The server's clock starts at noon of it. The browser's clock has to be pinned too, as the client works out "today" from it: browser tests import `test` from `browser-tests/fixtures.ts`, which does that, and any other browser session calls Playwright's `page.clock.setFixedTime('<pinned day>T12:00:00-08:00')` before it loads the page.
 
+Opening it from another device, such as a phone on the home network: `CALCIFY_BROWSER_HOST=<this machine's address> CALCIFY_BROWSER_TODAY=<the real day> npm run serve:browser`, then open `http://<that address>:8100` there.
+
+- `CALCIFY_BROWSER_HOST` (default `127.0.0.1`) is the IPv4 address calcify and the identity provider listen on and are reached at. Because the day is pinned, the server's `[testing]` guard applies: `public_url` must be on `localhost`, a loopback address or a private network (`10.0.0.0/8`, `172.16.0.0/12`, `192.168.0.0/16`, `fc00::/7`). Public, link-local and `0.0.0.0` addresses are refused, as are other host names.
+- `CALCIFY_BROWSER_TODAY`, a date such as `2027-01-12`, replaces the day in `today.json`; unset or empty, the file's is used. A phone's clock is not pinned, so give it the real day.
+- Leave both unset for the browser tests, which reach the stack at `127.0.0.1` and pin the browser to the day in `today.json`.
+
 Signing in through the dev server: the server sends the identity provider back to its `public_url`, so that has to be the dev server's address. In two terminals:
 
 - `CALCIFY_BROWSER_PUBLIC_URL=http://localhost:5173 npm run serve:browser`

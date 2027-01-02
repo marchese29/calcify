@@ -1,5 +1,5 @@
-import { act, render, screen } from '@testing-library/react';
-import { afterEach, expect, test } from 'vitest';
+import { act, fireEvent, render, screen } from '@testing-library/react';
+import { afterEach, expect, test, vi } from 'vitest';
 
 import { App } from './App';
 import type { Me } from './api/types';
@@ -103,6 +103,17 @@ test("shows the screen of the browser's address with a session", () => {
   render(<App store={storeIn(signedIn)} />);
 
   expect(screen.getByRole('heading', { name: 'Admin' })).toBeDefined();
+});
+
+test('names the member on Admin, and signs out through the store', () => {
+  window.history.replaceState(null, '', '/admin');
+  const signOut = vi.fn(() => new Promise<void>(() => {}));
+  render(<App store={{ ...storeIn(signedIn), signOut }} />);
+
+  fireEvent.click(screen.getByRole('button', { name: 'Sign out' }));
+
+  expect(screen.getByText('Signed in as Teela')).toBeDefined();
+  expect(signOut).toHaveBeenCalledOnce();
 });
 
 test('leaves an address as it is, with no nav, without a session', () => {

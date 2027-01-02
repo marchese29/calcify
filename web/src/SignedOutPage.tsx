@@ -1,3 +1,4 @@
+import button from './Button.module.css';
 import styles from './Page.module.css';
 
 export function SignedOutPage() {
@@ -7,7 +8,7 @@ export function SignedOutPage() {
       {/* The server starts the sign-in, so the browser has to leave the app for it. */}
       <form action="/auth/login">
         <input type="hidden" name="return_to" value={window.location.pathname} />
-        <button className={styles.action}>Sign in</button>
+        <button className={button.button}>Sign in</button>
       </form>
     </main>
   );

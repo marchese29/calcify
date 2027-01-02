@@ -2,34 +2,10 @@
 import type { Locator } from '@playwright/test';
 
 import { dan, expect, signIn, test } from './fixtures.js';
+import { type Edges, eventually, expectApart, expectMore, expectNoMore, expectSame, rect } from './geometry.js';
 
 // The folded Duo, upright.
 test.use({ viewport: { width: 466, height: 678 } });
-
-interface Edges {
-  left: number;
-  right: number;
-  top: number;
-  bottom: number;
-}
-
-const rect = async (locator: Locator): Promise<Edges> => {
-  const box = await locator.boundingBox();
-  expect(box).not.toBeNull();
-  const { x, y, width, height } = box!;
-  return { left: x, right: x + width, top: y, bottom: y + height };
-};
-
-// Places are compared to within a pixel.
-const expectSame = (actual: number, expected: number) => expect(Math.abs(actual - expected)).toBeLessThanOrEqual(1);
-const expectNoMore = (actual: number, limit: number) => expect(actual).toBeLessThanOrEqual(limit + 1);
-const expectMore = (actual: number, limit: number) => expect(actual).toBeGreaterThan(limit + 1);
-
-const expectApart = (a: Edges, b: Edges) =>
-  expect(a.right <= b.left + 1 || b.right <= a.left + 1 || a.bottom <= b.top + 1 || b.bottom <= a.top + 1).toBe(true);
-
-// The expectations below retry, as the layout may not have followed a change of size yet.
-const eventually = (check: () => Promise<void>) => expect(check).toPass({ timeout: 5_000 });
 
 const expectSideBySide = (left: Locator, right: Locator) =>
   eventually(async () => {

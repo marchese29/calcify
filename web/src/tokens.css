@@ -81,9 +81,6 @@
   /* Left empty above the rail's items, for the folded phone's camera and status */
   --room-rail-upright: 240px;
   --room-rail-sideways: 136px;
-  /* Kept clear at the far end of the top bar when it sits beside the open phone's clock. The clock moves inward
-     without notice when the pill grows (a timer, music): measured at 198px with a timer running. */
-  --room-clock: 216px;
 
   /* Nav icon strokes, in the units of the icon's viewBox */
   --stroke-icon: 1.6;

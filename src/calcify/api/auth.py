@@ -10,7 +10,14 @@ from calcify.api.context import AttachedContext, Context, is_admin
 from calcify.api.provider import SignInError, authorization_request, fetch_identity
 from calcify.api.schemas import Me
 from calcify.api.session import SessionToken, SignedInMember, clear_session_cookie, set_session_cookie
-from calcify.api.sign_in_cookie import SIGN_IN_COOKIE, PendingSignIn, clear_sign_in_cookie, set_sign_in_cookie
+from calcify.api.sign_in_cookie import (
+    SIGN_IN_COOKIE,
+    PendingSignIn,
+    ReturnPath,
+    clear_sign_in_cookie,
+    return_path,
+    set_sign_in_cookie,
+)
 from calcify.api.wire import wire_me
 from calcify.db import Identity
 
@@ -41,23 +48,28 @@ def _refused(failure: SignInError) -> RedirectResponse:
     return _failed_page()
 
 
-async def _start_session(context: Context, identity: Identity) -> RedirectResponse:
-    """The redirect into the app, or to the failed page for a database fault, so the caller can set cookies on it."""
+async def _start_session(context: Context, identity: Identity, return_to: ReturnPath) -> RedirectResponse:
+    """The redirect to ``return_to``, or to the failed page for a database fault, so the caller can set cookies."""
     try:
         token = (await context.membership.sign_in(identity)).token
     except Exception:
         _log.exception('Sign-in failed at the database step')
         return _failed_page()
-    response = RedirectResponse('/', status.HTTP_302_FOUND)
+    response = RedirectResponse(return_to, status.HTTP_302_FOUND)
     set_session_cookie(response, token, context.public_url)
     return response
 
 
 @sign_in_router.get('/auth/login', response_class=RedirectResponse, status_code=status.HTTP_302_FOUND)
-async def login(context: AttachedContext) -> RedirectResponse:
-    """Start an OpenID Connect sign-in: redirect to the identity provider."""
+async def login(context: AttachedContext, return_to: str = '/') -> RedirectResponse:
+    """Start an OpenID Connect sign-in: redirect to the identity provider.
+
+    A successful sign-in ends at ``return_to``, or at ``/`` if that isn't a plain path on this origin.
+    """
     try:
-        url, pending = await authorization_request(context.oidc, _redirect_uri(context.public_url))
+        url, pending = await authorization_request(
+            context.oidc, _redirect_uri(context.public_url), return_path(return_to)
+        )
     except SignInError as failure:
         return _refused(failure)
     response = RedirectResponse(url, status.HTTP_302_FOUND)
@@ -97,7 +109,7 @@ async def oidc_callback(
     except SignInError as failure:
         response = _refused(failure)
     else:
-        response = await _start_session(context, identity)
+        response = await _start_session(context, identity, pending.return_to)
     clear_sign_in_cookie(response, context.public_url)
     return response
 

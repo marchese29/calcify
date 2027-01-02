@@ -8,9 +8,13 @@ import '@fontsource/inter/700.css';
 import './tokens.css';
 import './base.css';
 import { App } from './App';
+import { startLiveStore } from './live/store';
+
+// Outside React, so that strict mode does not open a second stream.
+const store = startLiveStore();
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
-    <App />
+    <App store={store} />
   </StrictMode>,
 );

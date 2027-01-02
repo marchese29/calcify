@@ -22,6 +22,32 @@ function storeIn(state: LiveState): LiveStore {
 /** A store of the day that has none yet, as before the first snapshot. */
 const noToday: TodayStore = { getState: () => undefined, subscribe: () => () => {} };
 
+/** A task due `due`, with nothing else to it. */
+const dueOn = (uid: string, due: string): Task => ({
+  list_id: 'house',
+  uid,
+  etag: '1',
+  summary: uid,
+  description: null,
+  due,
+  start: null,
+  status: 'NEEDS-ACTION',
+  completed: null,
+  priority: 0,
+  categories: [],
+  alarm: null,
+  template_id: null,
+  prev_uid: null,
+  assignee: null,
+  state: null,
+  blocked_reason: null,
+  one_time: false,
+});
+
+/** A store of a day on which nothing is done yet. */
+const quietDay: Today = { day: '2027-01-12', finished: [] };
+const quietToday: TodayStore = { getState: () => quietDay, subscribe: () => () => {} };
+
 // Every test starts at '/', whatever address the one before it left.
 afterEach(() => {
   window.history.replaceState(null, '', '/');
@@ -101,27 +127,13 @@ test('follows the store of the day on the Dashboard', () => {
 });
 
 test("moves groups and due labels when the household's day changes", () => {
-  const dishes: Task = {
-    list_id: 'house',
-    uid: 'dishes',
-    etag: '1',
-    summary: 'Do the dishes',
-    description: null,
-    due: '2027-01-13',
-    start: null,
-    status: 'NEEDS-ACTION',
-    completed: null,
-    priority: 0,
-    categories: [],
-    alarm: null,
-    template_id: null,
-    prev_uid: null,
-    assignee: null,
-    state: null,
-    blocked_reason: null,
-    one_time: false,
+  const household = {
+    members: [],
+    lists: [],
+    templates: [],
+    tasks: [dueOn('Do the dishes', '2027-01-13')],
+    timezone: 'America/Los_Angeles',
   };
-  const household = { members: [], lists: [], templates: [], tasks: [dishes], timezone: 'America/Los_Angeles' };
   let today: Today = { day: '2027-01-12', finished: [] };
   let changed = () => {};
   const todayStore: TodayStore = {
@@ -143,6 +155,50 @@ test("moves groups and due labels when the household's day changes", () => {
   expect(screen.getByRole('heading', { name: 'Today · 1' })).toBeDefined();
   expect(screen.queryByRole('heading', { name: 'Coming up · 1' })).toBeNull();
   expect(screen.queryByText('Tomorrow')).toBeNull();
+});
+
+const fourComingUp = [
+  dueOn('Beds', '2027-01-13'),
+  dueOn('Filter', '2027-01-14'),
+  dueOn('Floors', '2027-01-15'),
+  dueOn('Gutters', '2027-01-16'),
+];
+
+test('keeps Coming up open after a visit to another screen', () => {
+  const household = { members: [], lists: [], templates: [], tasks: fourComingUp, timezone: 'America/Los_Angeles' };
+  render(<App store={storeIn({ ...signedIn, household })} todayStore={quietToday} />);
+  expect(screen.queryByText('Gutters')).toBeNull();
+
+  fireEvent.click(screen.getByRole('button', { name: '+1 more' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Admin' }));
+  fireEvent.click(screen.getByRole('link', { name: 'Dashboard' }));
+
+  expect(screen.getByText('Gutters')).toBeDefined();
+  expect(screen.queryByRole('button', { name: '+1 more' })).toBeNull();
+});
+
+test('shows a task that arrives after Coming up was opened, with nothing more to press', () => {
+  const household = { members: [], lists: [], templates: [], tasks: fourComingUp, timezone: 'America/Los_Angeles' };
+  let state: LiveState = { ...signedIn, household };
+  let changed = () => {};
+  const store: LiveStore = {
+    ...storeIn(state),
+    getState: () => state,
+    subscribe(listener) {
+      changed = listener;
+      return () => {};
+    },
+  };
+  render(<App store={store} todayStore={quietToday} />);
+  fireEvent.click(screen.getByRole('button', { name: '+1 more' }));
+
+  act(() => {
+    state = { ...signedIn, household: { ...household, tasks: [...fourComingUp, dueOn('Windows', '2027-01-17')] } };
+    changed();
+  });
+
+  expect(screen.getByText('Windows')).toBeDefined();
+  expect(screen.queryByRole('button', { name: /more$/ })).toBeNull();
 });
 
 test('keeps the app, and says that the connection is lost, while it is', () => {

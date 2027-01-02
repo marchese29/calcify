@@ -22,3 +22,13 @@
   padding: 0;
   list-style: none;
 }
+
+.more {
+  min-height: var(--tap-min);
+  border: var(--border) dashed var(--line-control);
+  border-radius: var(--radius-card);
+  color: var(--ink-muted);
+  font-size: var(--text-control);
+  background: transparent;
+  cursor: pointer;
+}

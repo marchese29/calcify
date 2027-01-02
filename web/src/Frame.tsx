@@ -12,6 +12,7 @@ import { type SignOutStatus, useSignOut } from './useSignOut';
 interface ScreenProps {
   memberName: string;
   dashboard: DashboardView;
+  onShowMore: () => void;
   signOutStatus: SignOutStatus;
   onSignOut: () => void;
 }
@@ -42,7 +43,7 @@ const screens: ScreenEntry[] = [
         <rect x="14" y="14" width="7" height="7" rx="1.5" />
       </>
     ),
-    content: ({ dashboard }) => <Dashboard view={dashboard} />,
+    content: ({ dashboard, onShowMore }) => <Dashboard view={dashboard} onShowMore={onShowMore} />,
   },
   {
     path: '/chores',
@@ -91,12 +92,13 @@ const screens: ScreenEntry[] = [
 interface FrameProps {
   memberName: string;
   dashboard: DashboardView;
+  onShowMore: () => void;
   signOut: () => Promise<void>;
   notice?: string;
 }
 
 /** The signed-in app: the screen of the address, over the nav, with any notice between them. */
-export function Frame({ memberName, dashboard, signOut, notice }: FrameProps) {
+export function Frame({ memberName, dashboard, onShowMore, signOut, notice }: FrameProps) {
   // Held here, so that leaving Admin and coming back forgets neither a sign-out under way nor one that failed.
   const { status, start } = useSignOut(signOut);
 
@@ -109,7 +111,7 @@ export function Frame({ memberName, dashboard, signOut, notice }: FrameProps) {
             path={path}
             element={
               <Screen heading={heading}>
-                {content({ memberName, dashboard, signOutStatus: status, onSignOut: start })}
+                {content({ memberName, dashboard, onShowMore, signOutStatus: status, onSignOut: start })}
               </Screen>
             }
           />

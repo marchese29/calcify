@@ -27,8 +27,11 @@ export type Card = OpenCard | DoneCard;
 
 export interface Group {
   name: string;
+  /** Counts the whole group, also when it is cut. */
   heading: string;
   cards: Card[];
+  /** What the button for the cards left out says. Absent if none are. */
+  more?: string;
 }
 
 export type DashboardView = { kind: 'loading' } | { kind: 'empty' } | { kind: 'groups'; groups: Group[] };
@@ -39,6 +42,9 @@ interface Placed {
   days: number | undefined;
   own: boolean;
 }
+
+/** The cards that Coming up shows until it is opened. */
+const COMING_UP_CUT = 3;
 
 // One fixed locale, so that the order does not depend on the phone's language.
 const titles = new Intl.Collator('en', { sensitivity: 'accent' });
@@ -95,8 +101,16 @@ function doneCards(finished: FinishedTask[], members: Member[], me: string, time
   }));
 }
 
-/** `household` and `today` are absent until the first snapshot. `me` is the signed-in member's id. */
-export function dashboardOf(household: Snapshot | undefined, today: Today | undefined, me: string): DashboardView {
+/**
+ * `household` and `today` are absent until the first snapshot. `me` is the signed-in member's id.
+ * `comingUpOpen` says that Coming up is no longer cut.
+ */
+export function dashboardOf(
+  household: Snapshot | undefined,
+  today: Today | undefined,
+  me: string,
+  comingUpOpen: boolean,
+): DashboardView {
   if (!household || !today) return { kind: 'loading' };
   const { tasks, members, timezone } = household;
   const placed = tasks
@@ -108,14 +122,23 @@ export function dashboardOf(household: Snapshot | undefined, today: Today | unde
     .sort(inOrder);
   const open = (holds: (days: number | undefined) => boolean) =>
     placed.filter(({ days }) => holds(days)).map((each) => openCard(each, members, me));
-  // Top to bottom.
+  // Top to bottom. `limit` is the most cards a group shows until it is opened; a group without one shows all.
   const groups = [
     { name: 'Overdue', cards: open((days) => days !== undefined && days < 0) },
     { name: 'Today', cards: open((days) => days === 0) },
-    { name: 'Coming up', cards: open((days) => days !== undefined && days > 0) },
+    {
+      name: 'Coming up',
+      cards: open((days) => days !== undefined && days > 0),
+      limit: comingUpOpen ? undefined : COMING_UP_CUT,
+    },
     { name: 'Done today', cards: doneCards(today.finished ?? [], members, me, timezone) },
     { name: 'No deadline', cards: open((days) => days === undefined) },
-  ].flatMap(({ name, cards }) => (cards.length > 0 ? [{ name, heading: `${name} · ${cards.length}`, cards }] : []));
+  ].flatMap(({ name, cards, limit = cards.length }) => {
+    if (cards.length === 0) return [];
+    const heading = `${name} · ${cards.length}`;
+    if (cards.length <= limit) return [{ name, heading, cards }];
+    return [{ name, heading, cards: cards.slice(0, limit), more: `+${cards.length - limit} more` }];
+  });
   if (groups.length > 0) return { kind: 'groups', groups };
   // With nothing open, it takes the finished tasks to say that there is nothing to do.
   return today.finished ? { kind: 'empty' } : { kind: 'loading' };

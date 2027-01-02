@@ -5,7 +5,7 @@ import type { DashboardView, Group } from './dashboardView';
 import note from './Note.module.css';
 import { TaskCard } from './TaskCard';
 
-export function Dashboard({ view }: { view: DashboardView }) {
+export function Dashboard({ view, onShowMore }: { view: DashboardView; onShowMore: () => void }) {
   switch (view.kind) {
     case 'loading':
       return <p className={note.note}>Loading…</p>;
@@ -15,14 +15,14 @@ export function Dashboard({ view }: { view: DashboardView }) {
       return (
         <div className={styles.groups}>
           {view.groups.map((group) => (
-            <TaskGroup key={group.name} group={group} />
+            <TaskGroup key={group.name} group={group} onShowMore={onShowMore} />
           ))}
         </div>
       );
   }
 }
 
-function TaskGroup({ group: { heading, cards } }: { group: Group }) {
+function TaskGroup({ group: { heading, cards, more }, onShowMore }: { group: Group; onShowMore: () => void }) {
   const id = useId();
   return (
     <section className={styles.group}>
@@ -35,6 +35,11 @@ function TaskGroup({ group: { heading, cards } }: { group: Group }) {
           <TaskCard key={card.key} card={card} />
         ))}
       </ul>
+      {more && (
+        <button type="button" className={styles.more} onClick={onShowMore}>
+          {more}
+        </button>
+      )}
     </section>
   );
 }

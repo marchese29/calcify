@@ -36,10 +36,13 @@ const views: [string, LiveState, View][] = [
 ];
 
 test.each(views)('shows the right page when %s', (_, state, view) => {
-  expect(viewOf(state, undefined)).toEqual(view);
+  expect(viewOf(state, undefined, false)).toEqual(view);
 });
 
-test('makes the Dashboard from the household and the day, for the signed-in member', () => {
+test.each([
+  ['cut', false],
+  ['opened', true],
+])('makes the Dashboard from the household and the day, for the signed-in member, with Coming up %s', (_, open) => {
   const household: Snapshot = {
     members: [{ id: 'teela', name: 'Teela' }],
     lists: [],
@@ -49,9 +52,9 @@ test('makes the Dashboard from the household and the day, for the signed-in memb
   };
   const today: Today = { day: '2027-01-12', finished: [] };
 
-  viewOf({ status: 'signed-in', me: teela, household, lost: false }, today);
+  viewOf({ status: 'signed-in', me: teela, household, lost: false }, today, open);
 
-  expect(dashboardOf).toHaveBeenCalledWith(household, today, 'teela');
+  expect(dashboardOf).toHaveBeenCalledWith(household, today, 'teela', open);
 });
 
 test("names the member as the household does, which may be newer than the sign-in's name", () => {
@@ -66,7 +69,7 @@ test("names the member as the household does, which may be newer than the sign-i
     timezone: 'America/Los_Angeles',
   };
 
-  const view = viewOf({ status: 'signed-in', me: teela, household, lost: false }, undefined);
+  const view = viewOf({ status: 'signed-in', me: teela, household, lost: false }, undefined, false);
 
   expect(view).toEqual({ page: 'app', memberName: 'Teela Brown', dashboard });
 });
@@ -80,7 +83,7 @@ test("names the member as the sign-in did when the household doesn't have them",
     timezone: 'America/Los_Angeles',
   };
 
-  const view = viewOf({ status: 'signed-in', me: teela, household, lost: false }, undefined);
+  const view = viewOf({ status: 'signed-in', me: teela, household, lost: false }, undefined, false);
 
   expect(view).toEqual({ page: 'app', memberName: 'Teela', dashboard });
 });

@@ -195,6 +195,24 @@ def test_helper_raises_for_a_url_the_server_refuses(
         _ = helper(client, missing)
 
 
+def test_an_object_deleted_during_the_query_is_left_out() -> None:
+    # Stalwart's answer when a delete lands in the middle of the query, which no test can time.
+    body = """<d:multistatus xmlns:d="DAV:" xmlns:c="urn:ietf:params:xml:ns:caldav">
+        <d:response><d:href>/home/gone.ics</d:href><d:status>HTTP/1.1 404 Not Found</d:status></d:response>
+        <d:response><d:href>/home/kept.ics</d:href><d:propstat>
+            <d:prop><c:calendar-data>BEGIN:VCALENDAR
+BEGIN:VTODO
+UID:kept
+END:VTODO
+END:VCALENDAR</c:calendar-data></d:prop><d:status>HTTP/1.1 200 OK</d:status>
+        </d:propstat></d:response>
+    </d:multistatus>"""
+    transport = httpx2.MockTransport(lambda _: httpx2.Response(207, text=body))
+
+    with httpx2.Client(transport=transport) as client:
+        assert lines_by_uid(client, 'http://caldav.test/home/').keys() == {'kept'}
+
+
 def test_rename_raises_when_only_the_property_is_refused() -> None:
     # No real server refuses a display name on request, so this answer is made up.
     body = """<d:multistatus xmlns:d="DAV:"><d:response><d:href>/home/</d:href><d:propstat>

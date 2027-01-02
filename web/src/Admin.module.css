@@ -5,6 +5,8 @@
 }
 
 .failure {
+  /* As wide as the button, to centre under it */
+  max-width: var(--width-button);
   margin: var(--space-5) 0 0;
   text-align: center;
 }

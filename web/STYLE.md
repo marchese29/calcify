@@ -95,6 +95,7 @@ shadows, except a `--border` ring in `--ink` around a selected choice.
 | `--size-icon-small` | 20px  | Icons inside a button or row                   |
 | `--size-day`        | 36px  | Height of a day-of-month cell                  |
 | `--width-sheet`     | 460px | Widest a sheet gets                            |
+| `--width-button`    | 460px | Widest a full-width button gets                |
 
 Anything tappable is at least `--tap-min` each way, even when it is drawn
 smaller. The one exception is the day-of-month grid.

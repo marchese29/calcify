@@ -3,7 +3,7 @@ export const meta = {
   description:
     "Run one calcify front-end phase: check the server supports its boards, plan and refute, take every story through its loop (light, full, backend or frontend), stacked PR, green CI and merge, sweep the phase at the Duo sizes, and stop at the gate for Dan's look check",
   whenToUse:
-    "Dan says to start or resume a calcify front-end phase. args: { phase, phaseEpic, repo, loopDir }. Run it with the main checkout on the default branch. A re-run picks up committed plans, existing beads, worktrees and PRs.",
+    "Dan says to start or resume a calcify front-end phase. args: { phase, phaseEpic, repo, loopDir }. Run it with the main checkout on the default branch. A re-run picks up committed plans, existing beads, worktrees and PRs. While it runs, a question for Dan is written to <repo>/.worktrees/.answers/frontend-phase-<N>/<bead id>.question.md and waits 4 hours: write his answer to <bead id>.md beside it (first line STOP to leave it stopped) and the run carries on.",
   phases: [
     { title: "Preflight", detail: "checkout, CI, loop scripts, the config's Frontend section" },
     { title: "Phase plan", detail: "boards, server-support check, phase test in words by epic, epic order; refuted", model: "opus" },
@@ -54,6 +54,14 @@ const LABEL = `phase:frontend-${N}`;
 // Screenshots stay out of git and out of every story's worktree, but survive a reboot:
 // Dan's look check may come days after the run.
 const shotsRoot = trim(args.shotsRoot || `${repo}/.worktrees/.shots/${KEY}`);
+// A question for Dan waits this long for his answer, so one asked while he sleeps is
+// still open in the morning. His answer is a file the session that started the run writes.
+const ANSWER_HOURS = 4;
+// How many times one story's loop is started again on Dan's answer.
+const MAX_ANSWERS = 2;
+const answersDir = trim(args.answersDir || `${repo}/.worktrees/.answers/${KEY}`);
+const answerFile = (id) => `${answersDir}/${id}.md`;
+const questionFile = (id) => `${answersDir}/${id}.question.md`;
 const MAX_REFUTE_ROUNDS = 2;
 // Planners, refuters, plan readers and the server-support check run on this model.
 const PLAN_MODEL = "opus";
@@ -271,8 +279,23 @@ const REFUTE = {
         required: ["title", "detail", "designChange", "serverGap"],
       },
     },
+    questions: {
+      type: "array",
+      description:
+        "choices only Dan can make; empty is normal. Not for anything the planner can fix or the design, boards, style file or decisions files already settle",
+      items: {
+        type: "object",
+        properties: {
+          question: { type: "string", description: "in plain product terms, for someone who has not read the code" },
+          why: { type: "string", description: "which stories would have to guess, and what a wrong guess costs" },
+          options: { type: "array", items: { type: "string" } },
+          recommendation: { type: "string", description: "the option to take if Dan does not answer, and why" },
+        },
+        required: ["question", "why", "options", "recommendation"],
+      },
+    },
   },
-  required: ["verdict", "findings"],
+  required: ["verdict", "findings", "questions"],
 };
 const EPIC_PLAN = {
   type: "object",
@@ -410,8 +433,39 @@ ${planPath ? `Then, only if ${at(repo, planPath)} is not tracked by git (git ls-
     ),
   );
 
+// ---------- asking Dan while the run goes on ----------
+// Never inside inMain: it would hold the main checkout for hours.
+const ANSWER = {
+  type: "object",
+  properties: {
+    answered: { type: "boolean", description: "true only when the answer file appeared before the deadline" },
+    stop: { type: "boolean", description: "true when the answer's first line is STOP" },
+    answer: { type: "string", description: "the answer file's text, verbatim; empty when there was none" },
+  },
+  required: ["answered", "stop", "answer"],
+};
+const askDan = (beadId, headline, body, ph) =>
+  agent(
+    `${house}
+Dan is asked something about ${beadId}, and the run waits up to ${ANSWER_HOURS} hours for his answer. Do these in order.
+1. mkdir -p ${answersDir}. If ${answerFile(beadId)} exists, it is left from an earlier question: mv it to ${answerFile(beadId)}.old-$(date +%s). Write ${questionFile(beadId)} with the headline and the details below, verbatim.
+2. bd update ${beadId} --append-notes "Front-end phase workflow asks Dan: ${headline}. Full text: ${questionFile(beadId)}"; bd label add ${beadId} human.
+3. Send Dan a push notification (find the PushNotification tool with ToolSearch; skip silently if there is none): "Calcify ${KEY}: ${beadId} needs your answer: ${headline}. Answer within ${ANSWER_HOURS}h and the run carries on."
+4. Write the deadline once: echo $(( $(date +%s) + ${ANSWER_HOURS * 3600} )) > ${answerFile(beadId)}.deadline
+5. Wait. Run exactly this command, with the Bash tool's timeout set to 600000, and run it again each time it prints WAITING. Do nothing else between runs, and do not give up early: it can take ${ANSWER_HOURS * 7} runs.
+end=$(cat ${answerFile(beadId)}.deadline); n=0; while [ ! -s ${answerFile(beadId)} ] && [ $(date +%s) -lt $end ] && [ $n -lt 55 ]; do sleep 10; n=$((n+1)); done; if [ -s ${answerFile(beadId)} ]; then echo ANSWERED; elif [ $(date +%s) -ge $end ]; then echo TIMEOUT; else echo WAITING; fi
+6. rm ${answerFile(beadId)}.deadline.
+   On ANSWERED: read ${answerFile(beadId)}; bd update ${beadId} --append-notes "Dan answered: <the text>"; unless its first line is STOP, bd label remove ${beadId} human; then mv ${answerFile(beadId)} ${answerFile(beadId)}.answered-$(date +%s). Return the text as answer.
+   On TIMEOUT: bd update ${beadId} --append-notes "Dan did not answer within ${ANSWER_HOURS} hours." Leave the human label.
+You never answer for Dan, and never write the answer file yourself.
+Headline: ${headline}
+Details:
+${body}`,
+    { label: `ask Dan: ${beadId}`, phase: ph, model: "sonnet", effort: "low", schema: ANSWER },
+  );
+
 // ---------- plan + refute, shared by the phase and each epic ----------
-const planAndRefute = async ({ what, planPath, planPrompt, schema, ph, exists }) => {
+const planAndRefute = async ({ what, planPath, planPrompt, schema, ph, exists, askBead }) => {
   if (exists) {
     // Committed by an earlier run: it is settled, so read it back instead of planning again.
     const read = await agent(
@@ -423,6 +477,7 @@ The plan for ${what} is already committed at ${at(repo, planPath)} and is settle
   }
   let plan = await agent(planPrompt(null), { label: `plan ${what}`, phase: ph, model: PLAN_MODEL, schema });
   if (!plan) return { ok: false, reason: `planning ${what} failed` };
+  const questions = [];
   for (let round = 1; round <= MAX_REFUTE_ROUNDS; round++) {
     const refute = await agent(
       `${house}
@@ -438,11 +493,13 @@ Look for:
 - wrong boards or sizes on a story (section 5): a frontend story with no board; duo true on a story whose boards have no layout of their own on the Duo, or false on one whose boards do;
 - a phase test whose steps wait on a timer instead of on what the screen shows; in a phase plan, an epic with no part of the phase test, or a part that needs screens a later epic builds;
 - in an epic plan, the browser test story (browserTest true): there is exactly one, it is last in the stack and in the light loop, and its acceptance criteria cover every step of this epic's part of the phase test as the phase plan words it, and nothing a later epic builds. A missing step is a finding.
+Separately from the findings, list questions for Dan: a choice about what a person sees or can do that the design, the boards, the style file and docs/decisions/ leave open, and that a story of this plan would otherwise have to guess at or stop and ask him about halfway through building. He is asked once, now, before any of these stories starts. Plain taste that is cheap to change later is not a question; nor is anything the planner can settle by reading. ${questions.length ? `Already on the list, do not repeat: ${JSON.stringify(questions.map((q) => q.question))}.` : ""} An empty list is normal.
 Read-only: change nothing.
 Verdict "sound" if nothing is worth another round.`,
       { label: `refute ${what} ${round}`, phase: ph, model: PLAN_MODEL, schema: REFUTE },
     );
     if (!refute) return { ok: false, reason: `refuting ${what} failed` };
+    questions.push(...(refute.questions || []));
     const designChanges = refute.findings.filter((f) => f.designChange);
     const serverGaps = refute.findings.filter((f) => f.serverGap && !f.designChange);
     if (designChanges.length) return { ok: false, reason: "design change", stoppers: designChanges, plan };
@@ -455,6 +512,42 @@ Verdict "sound" if nothing is worth another round.`,
       schema,
     });
     if (!revised) return { ok: false, reason: `revising ${what} failed` };
+    plan = revised;
+  }
+  // All of a plan's questions go to Dan in one batch, before any of its stories starts.
+  // With no answer the plan takes each recommendation and says so, for him to overrule.
+  if (questions.length && askBead) {
+    log(`${what}: ${questions.length} question(s) for Dan before its stories start`);
+    const asked = await askDan(
+      askBead,
+      `${questions.length} question(s) before ${what} is built`,
+      questions
+        .map(
+          (q, i) =>
+            `${i + 1}. ${q.question}\n   Why it matters: ${q.why}\n   Options: ${q.options.join(" | ")}\n   Taken if you do not answer: ${q.recommendation}`,
+        )
+        .join("\n"),
+      ph,
+    );
+    if (asked && asked.answered && asked.stop)
+      return { ok: false, reason: `Dan stopped ${what} at its questions: ${asked.answer}` };
+    const settledBy =
+      asked && asked.answered
+        ? {
+            title: "Dan answered the plan's questions: his answers bind",
+            detail: `Questions:\n${JSON.stringify(questions, null, 2)}\nDan's answers, verbatim:\n${asked.answer}\nWrite each question and his answer into the plan file under a heading "Answered by Dan", and change the stories to fit.`,
+          }
+        : {
+            title: `Dan did not answer the plan's questions within ${ANSWER_HOURS} hours: take each recommendation`,
+            detail: `Questions:\n${JSON.stringify(questions, null, 2)}\nWrite each question and the recommendation taken into the plan file under a heading "Assumed without Dan", and change the stories to fit.`,
+          };
+    const revised = await agent(planPrompt([{ ...settledBy, designChange: false, serverGap: false }]), {
+      label: `settle ${what} questions`,
+      phase: ph,
+      model: PLAN_MODEL,
+      schema,
+    });
+    if (!revised) return { ok: false, reason: `writing Dan's answers into ${what} failed` };
     plan = revised;
   }
   return { ok: true, plan };
@@ -569,6 +662,7 @@ const phasePlanned = await planAndRefute({
   schema: PHASE_PLAN,
   ph: "Phase plan",
   exists: planExists(rel.phasePlan),
+  askBead: phaseEpic,
 });
 if (!phasePlanned.ok) {
   if (!phasePlanned.stoppers) return { outcome: "failed", ...phasePlanned };
@@ -855,35 +949,65 @@ ${stillApproved(`docs/decisions/${KEY}`)}`,
   if (!started || !started.ok)
     return { ok: false, notStarted: true, reason: (started && started.error) || "the start agent died" };
   if (started.approvedAt) return approvedEarlier(s, started);
+  const headlineOf = (r) =>
+    r ? `${r.outcome}${r.reason ? `: ${r.reason}` : ""}${r.stage ? ` at ${r.stage}` : ""}` : "loop died";
+  // A frontend loop that could not run the app says why in "blocked"; an implementer
+  // that needed a server change says so in its report. Neither is acted on here.
+  const detailOf = (r) =>
+    [
+      r && r.blocked ? `A behaviour reviewer could not run the app:\n${r.blocked}` : "",
+      (r && r.triage && r.triage.escalationReport) || JSON.stringify(r || {}).slice(0, 4000),
+      s.loop === "frontend" ? `Screenshots so far: ${storyShots(s.id)}` : "",
+    ]
+      .filter(Boolean)
+      .join("\n\n");
+  // The loop starts from the top on the same branch, with Dan's answers in its task.
+  const runLoop = async (answers) => {
+    const withAnswers = (a) =>
+      answers.length
+        ? {
+            ...a,
+            task: `${a.task}\n\nThis story was escalated to Dan, and he answered. His answers bind everyone, above the decisions file; triage records each in the decisions file as "decided by Dan". The branch already holds the work done before he answered: change it to fit.\n${answers.map((x, i) => `Escalation ${i + 1}:\n${x.asked}\nDan's answer, verbatim:\n${x.answer}`).join("\n\n")}`,
+          }
+        : a;
+    let r = await workflow({ scriptPath: script(s.loop) }, withAnswers(loopArgs(s, started, unit, s.loop)));
+    if (s.loop === "light" && r && r.outcome === "promote") {
+      log(`${s.id}: light review promoted it to the full loop (${r.reason})`);
+      r = await workflow(
+        { scriptPath: script("full") },
+        { ...withAnswers(loopArgs(s, started, unit, "full")), startAt: "review" },
+      );
+    }
+    return r;
+  };
   let result;
+  // Set when Dan was asked and the story stays stopped: he has been told already.
+  let unanswered = null;
+  const answers = [];
   // A throw here is the workflow's own fault (unreadable script, syntax error), not the
   // story's: report it as fatal so the run stops with the error instead of escalating.
   try {
-    result = await workflow({ scriptPath: script(s.loop) }, loopArgs(s, started, unit, s.loop));
-    if (s.loop === "light" && result && result.outcome === "promote") {
-      log(`${s.id}: light review promoted it to the full loop (${result.reason})`);
-      result = await workflow(
-        { scriptPath: script("full") },
-        { ...loopArgs(s, started, unit, "full"), startAt: "review" },
-      );
+    result = await runLoop(answers);
+    // An escalation waits for Dan instead of ending the story: the stories stacked on it
+    // wait with it, and the rest of the run goes on.
+    while (result && result.outcome === "escalated" && answers.length < MAX_ANSWERS) {
+      const asked = await askDan(s.id, headlineOf(result), detailOf(result), "Stories");
+      if (!asked) break;
+      if (!asked.answered || asked.stop) {
+        unanswered = asked.stop ? "Dan said to leave it stopped" : `no answer from Dan in ${ANSWER_HOURS} hours`;
+        break;
+      }
+      log(`${s.id}: Dan answered the escalation; the loop starts again with his answer`);
+      answers.push({ asked: detailOf(result), answer: asked.answer });
+      result = await runLoop(answers);
     }
   } catch (e) {
     return { ok: false, fatal: `${s.id}: the ${s.loop} loop did not run: ${e && e.message ? e.message : e}` };
   }
   if (!settled(result)) {
-    const headline = result
-      ? `${result.outcome}${result.reason ? `: ${result.reason}` : ""}${result.stage ? ` at ${result.stage}` : ""}`
-      : "loop died";
-    // A frontend loop that could not run the app says why in "blocked"; an implementer
-    // that needed a server change says so in its report. Neither is acted on here.
-    const detail = [
-      result && result.blocked ? `A behaviour reviewer could not run the app:\n${result.blocked}` : "",
-      (result && result.triage && result.triage.escalationReport) || JSON.stringify(result || {}).slice(0, 4000),
-      s.loop === "frontend" ? `Screenshots so far: ${storyShots(s.id)}` : "",
-    ]
-      .filter(Boolean)
-      .join("\n\n");
-    await escalate(s, headline, detail);
+    const headline = headlineOf(result);
+    if (unanswered) return { ok: false, reason: `${headline} (${unanswered})`, started, result };
+    await escalate(s, headline, detailOf(result));
     return { ok: false, reason: headline, started, result };
   }
   if (s.loop === "frontend" && result.outcome === "approved without final review")
@@ -1240,6 +1364,7 @@ const runUnitWhenReady = async (unit) => {
     schema: EPIC_PLAN,
     ph: "Epics",
     exists,
+    askBead: unit.id,
   });
   if (!planned.ok) {
     if (planned.stoppers)
@@ -1417,7 +1542,7 @@ ${JSON.stringify(browserTests, null, 2)}
    - add the discovered-from link to the story or epic it came from if it is missing (bd dep add <id> <source> --type discovered-from), only when the bead's text or a decisions file names that source; if nothing names it, leave the link off and say so in the report;
    - if a story merged later in this phase already did what the bead asks, check the code on ${defaultBranch} to confirm it, then bd close <id> --reason="Done by <story id>: <where in the code>". When in doubt, leave it open and say why in the report.
 3. Dan's look check: put the screenshot packs in one place. They are all under ${shotsRoot}, outside git: ${shotsRoot}/stories/<story id>/<size>/cycle-<n>/ for each frontend story (and ${shotsRoot}/stories/<story id>/final/<size>/ where they were taken again after an unreviewed rework: point Dan at those first), and ${shotsRoot}/duo-sweep/<size>/ for the sweep. List what is really there (find), and write ${shotsRoot}/index.md: for each frontend story in the unit results below, in the order Dan would walk the app, its title, bead and PR, its sizes, and for each size the screenshots to look at with one line on what each shows. A later cycle's screenshot of a screen replaces an earlier one of the same screen; list only the latest and say which cycle. Then the sweep's screenshots by size. Then every look note, with its size, what was seen and its screenshots: nothing was done about them. Mark a story whose screenshots predate its last rework, one whose behaviour review was skipped, and one that has no screenshots on disk. Move and delete no screenshot.
-4. Write ${rel.report} (replace a report an earlier run left): what was built; the boards covered; how the front end's modules are laid out now (a short tree with one line each); the decisions triage recorded (docs/decisions/${KEY}/), each marked "decided by triage"; every escalation with its reason and bead; the design gaps reviewers noted; any "server change needed" a frontend story reported; the Duo sweep: what it found, the stories that came of it and the notes that did not; the deferred-finding beads from step 2, with what the tidy changed on each; the machine check's result. End with a "Look check" section for Dan: where the index is (${shotsRoot}/index.md, by its full path), how many stories and look notes it holds, and that anything he rejects goes into the style file (${fe.stylePath}) as a note, which is his edit to make.
+4. Write ${rel.report} (replace a report an earlier run left): first, everything the plans under docs/plans/${KEY}/ list under "Assumed without Dan", since he may overrule any of it; what was built; the boards covered; how the front end's modules are laid out now (a short tree with one line each); the decisions triage recorded (docs/decisions/${KEY}/), each marked "decided by triage"; every escalation with its reason and bead; the design gaps reviewers noted; any "server change needed" a frontend story reported; the Duo sweep: what it found, the stories that came of it and the notes that did not; the deferred-finding beads from step 2, with what the tidy changed on each; the machine check's result. End with a "Look check" section for Dan: where the index is (${shotsRoot}/index.md, by its full path), how many stories and look notes it holds, and that anything he rejects goes into the style file (${fe.stylePath}) as a note, which is his edit to make.
 5. Commit the report alone to ${defaultBranch} and push.
 6. For each child epic of ${phaseEpic} whose stories are all closed, bd close it. Leave ${phaseEpic} itself open: Dan closes it when he says go, after his look check. Then bd dolt push.
 7. Send Dan a push notification (PushNotification via ToolSearch; skip if absent): "Calcify ${KEY}: ${allOk ? "at the gate. The screenshots are ready for your look check" : "stopped before the gate; see the report"}."

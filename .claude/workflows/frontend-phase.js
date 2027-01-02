@@ -208,7 +208,7 @@ const SERVER_SUPPORT = {
       items: {
         type: "object",
         properties: {
-          board: { type: "string" },
+          board: { type: "string", description: "the board, or the step of the walk when no board draws it" },
           need: { type: "string", description: "what the board shows or does that the server must supply" },
           detail: { type: "string", description: "what you looked for in the server's code and did not find, with paths" },
         },
@@ -526,7 +526,8 @@ ${JSON.stringify(pre.epics, null, 2)}
 ${(pre.existingPlans || []).includes("README.md") ? `The phase plan is already committed at ${at(repo, rel.phasePlan)}: use exactly the boards it lists.` : ""}
 For each board say whether it has a layout of its own on the Duo (workflow doc, section 5).
 2. For every board, list each thing it shows or does that the server must supply: a value on the screen, a list and its order or grouping, an action, a live update, an error the screen tells apart.
-3. For each of those, find it in the server's code on ${defaultBranch} (routes, response fields, events), and in the design ${at(repo, rel.design)}. Something the design promises and the code does not do is missing. Something the design says the client does on its own is not the server's to supply.
+3. Boards do not draw everything. Walk the phase as a person would, from signed out to the last thing the phase delivers${(pre.existingPlans || []).includes("README.md") ? `, following the phase test in ${at(repo, rel.phasePlan)} step by step` : ", following the epics' goals"}, and add what the server must supply between the boards: where a member lands after signing in from an address other than the first page, what a reload or a deep address shows, what a second member sees when the first changes something, what happens when the session ends or the connection drops. Mark each of these with the step it comes from, not a board.
+4. For each of those, find it in the server's code on ${defaultBranch} (routes, response fields, events), and in the design ${at(repo, rel.design)}. Something the design promises and the code does not do is missing. Something the design says the client does on its own is not the server's to supply.
 supported is true only when nothing is missing.`,
   { label: "server-support check", phase: "Phase plan", model: PLAN_MODEL, schema: SERVER_SUPPORT },
 );
@@ -802,6 +803,39 @@ const approvedEarlier = (s, started) => {
   return { ok: true, started, result: { outcome: "approved in an earlier run", cycles: [], approvedEarlier: true } };
 };
 
+// A rework nobody reviewed leaves the story's screenshots older than its code. Dan's look
+// check is on the screenshots, so they are taken again; nothing is reviewed.
+const finalShots = (id) => `${storyShots(id)}/final`;
+const retakeShots = async (s, started) => {
+  const taken = await agent(
+    `Repo: ${started.worktree} (the worktree of story ${s.id}, on its branch). Repo config: ${at(started.worktree, rel.config)}; its "Frontend" section says how to start the server with seed data and the app, the base URL, and how several instances run side by side: other agents may be running the app right now.
+Read-only on the repo: never edit, commit or push. Screenshots and any driver script go under ${finalShots(s.id)} and nowhere else.
+This is not a review. The story was approved, then reworked, and its screenshots under ${storyShots(s.id)}/<size>/cycle-<n>/ predate that rework. Take them again so Dan sees the story as it will merge.
+For each size, ${sizesOf(s).map(sizeText).join(", ")}: look at the screenshots of the latest cycle for that size, drive the app to each of the same screens and states, and save one screenshot of each, under the same file name, in ${finalShots(s.id)}/<the size's folder name as used beside it>/.
+Raise no findings. If a screen or state can no longer be reached, say which in missing. If you could not run the app at all, set blocked and say what you tried.`,
+    {
+      label: `retake screenshots ${s.id}`,
+      phase: "Stories",
+      agentType: "dans-behavior-reviewer",
+      model: "sonnet",
+      schema: {
+        type: "object",
+        properties: {
+          count: { type: "number", description: "screenshots saved" },
+          missing: { type: "array", items: { type: "string" } },
+          blocked: { type: "string", description: "empty unless the app could not be run" },
+        },
+        required: ["count", "missing"],
+      },
+    },
+  );
+  if (!taken || taken.blocked || !taken.count) {
+    log(`${s.id}: its screenshots could not be taken again after the unreviewed rework`);
+    return { ok: false, reason: (taken && taken.blocked) || "the agent died or saved nothing" };
+  }
+  return { ok: true, dir: finalShots(s.id), count: taken.count, missing: taken.missing };
+};
+
 // Runs a story's loop in its worktree. Returns the loop result plus the start info.
 const buildStory = async (s, unit, parentBranch) => {
   const started = await inMain(() =>
@@ -852,6 +886,8 @@ ${stillApproved(`docs/decisions/${KEY}`)}`,
     await escalate(s, headline, detail);
     return { ok: false, reason: headline, started, result };
   }
+  if (s.loop === "frontend" && result.outcome === "approved without final review")
+    result.finalShots = await retakeShots(s, started);
   return { ok: true, started, result };
 };
 
@@ -904,7 +940,12 @@ const lookOf = (s, result) =>
         lookNotes: (result && result.lookNotes) || [],
         ...(result && result.behaviorSkipped ? { behaviorSkipped: result.behaviorSkipped } : {}),
         ...(result && result.outcome === "approved without final review"
-          ? { screenshotsNote: "the screenshots predate the last rework, which was not reviewed" }
+          ? {
+              screenshotsNote:
+                result.finalShots && result.finalShots.ok
+                  ? `the last rework was not reviewed; the screenshots were taken again after it and are in ${result.finalShots.dir}${result.finalShots.missing.length ? ` (could not reach: ${result.finalShots.missing.join("; ")})` : ""}`
+                  : `the screenshots predate the last rework, which was not reviewed, and taking them again failed: ${(result.finalShots && result.finalShots.reason) || "not tried"}`,
+            }
           : {}),
         ...(result && result.approvedEarlier
           ? { screenshotsNote: "reviewed in an earlier run: its look notes are in that run's result, not this one" }
@@ -1375,7 +1416,7 @@ ${JSON.stringify(browserTests, null, 2)}
    - add the ${LABEL} label if it is missing (bd label add <id> ${LABEL});
    - add the discovered-from link to the story or epic it came from if it is missing (bd dep add <id> <source> --type discovered-from), only when the bead's text or a decisions file names that source; if nothing names it, leave the link off and say so in the report;
    - if a story merged later in this phase already did what the bead asks, check the code on ${defaultBranch} to confirm it, then bd close <id> --reason="Done by <story id>: <where in the code>". When in doubt, leave it open and say why in the report.
-3. Dan's look check: put the screenshot packs in one place. They are all under ${shotsRoot}, outside git: ${shotsRoot}/stories/<story id>/<size>/cycle-<n>/ for each frontend story, and ${shotsRoot}/duo-sweep/<size>/ for the sweep. List what is really there (find), and write ${shotsRoot}/index.md: for each frontend story in the unit results below, in the order Dan would walk the app, its title, bead and PR, its sizes, and for each size the screenshots to look at with one line on what each shows. A later cycle's screenshot of a screen replaces an earlier one of the same screen; list only the latest and say which cycle. Then the sweep's screenshots by size. Then every look note, with its size, what was seen and its screenshots: nothing was done about them. Mark a story whose screenshots predate its last rework, one whose behaviour review was skipped, and one that has no screenshots on disk. Move and delete no screenshot.
+3. Dan's look check: put the screenshot packs in one place. They are all under ${shotsRoot}, outside git: ${shotsRoot}/stories/<story id>/<size>/cycle-<n>/ for each frontend story (and ${shotsRoot}/stories/<story id>/final/<size>/ where they were taken again after an unreviewed rework: point Dan at those first), and ${shotsRoot}/duo-sweep/<size>/ for the sweep. List what is really there (find), and write ${shotsRoot}/index.md: for each frontend story in the unit results below, in the order Dan would walk the app, its title, bead and PR, its sizes, and for each size the screenshots to look at with one line on what each shows. A later cycle's screenshot of a screen replaces an earlier one of the same screen; list only the latest and say which cycle. Then the sweep's screenshots by size. Then every look note, with its size, what was seen and its screenshots: nothing was done about them. Mark a story whose screenshots predate its last rework, one whose behaviour review was skipped, and one that has no screenshots on disk. Move and delete no screenshot.
 4. Write ${rel.report} (replace a report an earlier run left): what was built; the boards covered; how the front end's modules are laid out now (a short tree with one line each); the decisions triage recorded (docs/decisions/${KEY}/), each marked "decided by triage"; every escalation with its reason and bead; the design gaps reviewers noted; any "server change needed" a frontend story reported; the Duo sweep: what it found, the stories that came of it and the notes that did not; the deferred-finding beads from step 2, with what the tidy changed on each; the machine check's result. End with a "Look check" section for Dan: where the index is (${shotsRoot}/index.md, by its full path), how many stories and look notes it holds, and that anything he rejects goes into the style file (${fe.stylePath}) as a note, which is his edit to make.
 5. Commit the report alone to ${defaultBranch} and push.
 6. For each child epic of ${phaseEpic} whose stories are all closed, bd close it. Leave ${phaseEpic} itself open: Dan closes it when he says go, after his look check. Then bd dolt push.

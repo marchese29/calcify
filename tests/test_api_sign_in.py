@@ -97,6 +97,58 @@ def test_a_sign_in_ends_in_a_session(provided: Context, identity_provider: Ident
     assert re.fullmatch('[a-z0-9-]+', me['id'])
 
 
+def _sign_in_asking_for(client: TestClient, provider: IdentityProvider, return_to: str) -> httpx2.Response:
+    login = client.get('/auth/login', params={'return_to': return_to})
+    return client.get(provider.authorize(login.headers['location']).headers['location'])
+
+
+@pytest.mark.parametrize('path', ['/', '/admin', '/chores/take.out.the%20bins', f'/{"a" * 999}'])
+def test_a_sign_in_returns_to_the_path_it_started_from(
+    provided: Context, identity_provider: IdentityProvider, path: str
+):
+    client = _browser(provided)
+
+    response = _sign_in_asking_for(client, identity_provider, path)
+
+    assert _redirect(response) == (302, path)
+    assert _set_cookie(response, 'calcify_session') is not None
+
+
+NOT_PLAIN_PATHS = {
+    'empty': '',
+    'relative': 'admin',
+    'another-host': 'https://elsewhere.example/admin',
+    'scheme': 'javascript:alert(1)',
+    'no-scheme': '//elsewhere.example',
+    'backslash': '/\\elsewhere.example',
+    'tab': '/\t/elsewhere.example',
+    'newline': '/admin\n',
+    'query': '/admin?next=1',
+    'fragment': '/admin#top',
+    'not-ascii': '/caf\u00e9',
+    'too-long': f'/{"a" * 1000}',
+}
+
+
+@pytest.mark.parametrize('return_to', NOT_PLAIN_PATHS.values(), ids=NOT_PLAIN_PATHS)
+def test_a_return_path_that_is_not_a_plain_path_is_ignored(
+    provided: Context, identity_provider: IdentityProvider, return_to: str
+):
+    client = _browser(provided)
+
+    assert _redirect(_sign_in_asking_for(client, identity_provider, return_to)) == SIGNED_IN
+
+
+def test_a_return_path_changed_in_the_cookie_is_ignored(provided: Context, identity_provider: IdentityProvider):
+    client = _browser(provided)
+    callback = identity_provider.authorize(_login(client)).headers['location']
+    state, nonce, verifier, _ = client.cookies['calcify_sign_in'].split('.')
+    client.cookies.clear()
+    client.cookies.set('calcify_sign_in', f'{state}.{nonce}.{verifier}.%2F%2Felsewhere.example')
+
+    assert _redirect(client.get(callback)) == SIGNED_IN
+
+
 def test_login_redirects_to_the_provider(provided: Context, identity_provider: IdentityProvider):
     first = _login(_browser(provided))
     second = _browser(provided).get('/auth/login', headers={'Host': 'elsewhere.example'}).headers['location']
@@ -264,7 +316,7 @@ def _unreadable_cookie(stub: StubProvider, client: TestClient, query: dict[str, 
 
 def _empty_cookie_parts(stub: StubProvider, client: TestClient, query: dict[str, str]):
     client.cookies.clear()
-    client.cookies.set('calcify_sign_in', '..')
+    client.cookies.set('calcify_sign_in', '...')
     query['state'] = ''
 
 
@@ -366,7 +418,8 @@ def test_a_refused_callback(
     records = [logging.Formatter().format(r) for r in caplog.records if r.name.split('.')[0] == 'calcify']
     assert any(f'at the {refusal.step} step' in record for record in records)
     answer = f'{response.text}\n{response.headers}'
-    for secret in (CLIENT_SECRET, CODE, 'made-up-code', cookie, *cookie.split('.'), ACCESS_TOKEN, *stub.issued):
+    # The state, the nonce and the code verifier; the return path after them is not a secret.
+    for secret in (CLIENT_SECRET, CODE, 'made-up-code', cookie, *cookie.split('.')[:3], ACCESS_TOKEN, *stub.issued):
         assert secret not in answer
         assert not any(secret in record for record in records)
 

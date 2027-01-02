@@ -1,9 +1,31 @@
+import type { ReactNode } from 'react';
 import { Navigate, NavLink, Route, Routes } from 'react-router';
 
+import { Admin } from './Admin';
 import styles from './Frame.module.css';
+import { type SignOutStatus, useSignOut } from './useSignOut';
+
+/** What Frame has for its screens. */
+interface ScreenProps {
+  memberName: string;
+  signOutStatus: SignOutStatus;
+  onSignOut: () => void;
+}
+
+interface ScreenEntry {
+  path: string;
+  label: string;
+  heading: string;
+  icon: ReactNode;
+  content: (props: ScreenProps) => ReactNode;
+}
+
+function notThereYet() {
+  return <p className={styles.note}>This screen is not there yet.</p>;
+}
 
 /** The screens, in the nav's order. */
-const screens = [
+const screens: ScreenEntry[] = [
   {
     path: '/',
     label: 'Dashboard',
@@ -16,6 +38,7 @@ const screens = [
         <rect x="14" y="14" width="7" height="7" rx="1.5" />
       </>
     ),
+    content: notThereYet,
   },
   {
     path: '/chores',
@@ -29,6 +52,7 @@ const screens = [
         <circle cx="4" cy="18" r="1" />
       </>
     ),
+    content: notThereYet,
   },
   {
     path: '/new',
@@ -40,6 +64,7 @@ const screens = [
         <path d="M12 8v8M8 12h8" />
       </>
     ),
+    content: notThereYet,
   },
   {
     path: '/admin',
@@ -53,16 +78,34 @@ const screens = [
         <circle cx="18" cy="18" r="2" />
       </>
     ),
+    content: ({ memberName, signOutStatus, onSignOut }) => (
+      <Admin memberName={memberName} signOutStatus={signOutStatus} onSignOut={onSignOut} />
+    ),
   },
 ];
 
+interface FrameProps {
+  memberName: string;
+  signOut: () => Promise<void>;
+  notice?: string;
+}
+
 /** The signed-in app: the screen of the address, over the nav, with any notice between them. */
-export function Frame({ notice }: { notice?: string }) {
+export function Frame({ memberName, signOut, notice }: FrameProps) {
+  // Held here, so that leaving Admin and coming back forgets neither a sign-out under way nor one that failed.
+  const { status, start } = useSignOut(signOut);
+
   return (
     <div className={styles.frame}>
       <Routes>
-        {screens.map(({ path, heading }) => (
-          <Route key={path} path={path} element={<Placeholder heading={heading} />} />
+        {screens.map(({ path, heading, content }) => (
+          <Route
+            key={path}
+            path={path}
+            element={
+              <Screen heading={heading}>{content({ memberName, signOutStatus: status, onSignOut: start })}</Screen>
+            }
+          />
         ))}
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
@@ -83,15 +126,13 @@ export function Frame({ notice }: { notice?: string }) {
   );
 }
 
-function Placeholder({ heading }: { heading: string }) {
+function Screen({ heading, children }: { heading: string; children: ReactNode }) {
   return (
     <>
       <header className={styles.bar}>
         <h1 className={styles.heading}>{heading}</h1>
       </header>
-      <main className={styles.screen}>
-        <p className={styles.note}>This screen is not there yet.</p>
-      </main>
+      <main className={styles.screen}>{children}</main>
     </>
   );
 }

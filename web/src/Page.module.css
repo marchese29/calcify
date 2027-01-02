@@ -15,14 +15,3 @@
   font-size: var(--text-page);
   line-height: var(--leading-heading);
 }
-
-.action {
-  width: 100%;
-  min-height: var(--size-button);
-  border: var(--border) solid var(--ink);
-  border-radius: var(--radius-control);
-  font-weight: var(--weight-strong);
-  color: var(--paper);
-  background: var(--ink);
-  cursor: pointer;
-}

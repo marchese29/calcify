@@ -1,3 +1,4 @@
+import button from './Button.module.css';
 import styles from './Page.module.css';
 
 export function SignedOutPage() {
@@ -6,7 +7,7 @@ export function SignedOutPage() {
       <h1 className={styles.title}>Calcify</h1>
       {/* The server starts the sign-in, so the browser has to leave the app for it. */}
       <form action="/auth/login">
-        <button className={styles.action}>Sign in</button>
+        <button className={button.button}>Sign in</button>
       </form>
     </main>
   );

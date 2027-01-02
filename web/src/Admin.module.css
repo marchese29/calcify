@@ -1,0 +1,10 @@
+.who {
+  margin: 0 0 var(--space-8);
+  /* A long name with no spaces has to break too. */
+  overflow-wrap: anywhere;
+}
+
+.failure {
+  margin: var(--space-5) 0 0;
+  text-align: center;
+}

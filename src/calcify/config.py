@@ -2,6 +2,7 @@
 
 import tomllib
 from datetime import date
+from ipaddress import ip_address, ip_network
 from pathlib import Path
 from typing import Annotated, Self
 from urllib.parse import urlsplit
@@ -97,7 +98,20 @@ class _TestingTable(_Table):
     today: date
 
 
-_LOOPBACK_HOSTS = ('localhost', '127.0.0.1', '::1')
+# Spelled out, as `is_private` also counts link-local, unspecified and reserved addresses.
+_PRIVATE_NETWORKS = tuple(ip_network(each) for each in ('10.0.0.0/8', '172.16.0.0/12', '192.168.0.0/16', 'fc00::/7'))
+
+
+def _on_this_machine_or_its_network(url: str) -> bool:
+    """Whether `url` names this machine, or an address on a private network."""
+    host = urlsplit(url).hostname or ''
+    if host == 'localhost':
+        return True
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return False
+    return address.is_loopback or any(address in network for network in _PRIVATE_NETWORKS)
 
 
 class _ConfigFile(_Table):
@@ -112,9 +126,12 @@ class _ConfigFile(_Table):
     testing: _TestingTable | None = None
 
     @model_validator(mode='after')
-    def _testing_only_on_this_machine(self) -> Self:
-        if self.testing is not None and urlsplit(self.public_url).hostname not in _LOOPBACK_HOSTS:
-            raise ValueError('[testing] is refused unless public_url is on this machine, such as http://localhost')
+    def _testing_only_on_this_machine_or_its_network(self) -> Self:
+        if self.testing is not None and not _on_this_machine_or_its_network(self.public_url):
+            raise ValueError(
+                '[testing] is refused unless public_url is on this machine or its own network, '
+                'such as http://localhost or http://192.168.1.20'
+            )
         return self
 
     def to_config(self) -> Config:

@@ -116,6 +116,9 @@ A media query's condition is the one place where a size is written out rather
 than named, because a media query cannot read a token. A stylesheet uses only
 the conditions in this section.
 
+Before you change a layout, read
+[Laying out for the iPhone Duo](../docs/reference/iphone-duo-layout.md).
+
 ## Wording
 
 - Plain, short, and about the household: "What does it need?", "Nobody picked:

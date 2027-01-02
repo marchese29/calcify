@@ -14,6 +14,8 @@ export const meta = {
 // args: { repo: "/home/dan/workspace/calcify",
 //         loopDir: "/home/dan/.claude/skills/dans-implement-review-loop",
 //         stories: [{ id: "calcify-abc.1", track: "full" | "light" }, ...],   in run order
+//         decisionsDir?: folder from the repo root; each story gets <folder>/<story id>.md,
+//           so two runs never write the same file. Prefer it to decisionsPath.
 //         decisionsPath?: path from the repo root, one file for the whole list
 //         settledPaths?: paths from the repo root, binding on every reviewer
 //         taskNote?: text added to every story's task
@@ -42,9 +44,19 @@ if (!Array.isArray(stories) || !stories.length || stories.some((s) => !s || !s.i
 const root = repo.replace(/\/$/, "");
 const loopScripts = args.loopScripts || `${root}/.worktrees/.loop`;
 const settledRel = args.settledPaths || [];
-const decisionsRel = args.decisionsPath || "";
-const taskNote = args.taskNote || "";
+const decisionsDir = (args.decisionsDir || "").replace(/\/$/, "");
+const decisionsOf = (id) => (decisionsDir ? `${decisionsDir}/${id}.md` : args.decisionsPath || "");
+const taskNote = [
+  args.taskNote || "",
+  decisionsDir
+    ? `Decisions other stories recorded are the other files in ${decisionsDir}/ (from the repo root). They bind this story too: read them before you decide anything they cover.`
+    : "",
+]
+  .filter(Boolean)
+  .join("\n\n");
 const MAX_RED_CI_ROUNDS = 3;
+// The base can move again while a conflict is being settled.
+const MAX_CONFLICT_ROUNDS = 2;
 const CI_FIX_MODEL = "opus";
 
 const at = (base, p) => `${base.replace(/\/$/, "")}/${p}`;
@@ -86,10 +98,28 @@ const CI = {
   type: "object",
   properties: {
     pr: { type: "number" },
-    state: { type: "string", enum: ["green", "red", "error"] },
-    failures: { type: "string", description: "for red: the failing checks and the key lines of their logs" },
+    state: { type: "string", enum: ["green", "red", "conflict", "error"] },
+    failures: {
+      type: "string",
+      description:
+        "for red: the failing checks and the key lines of their logs; for conflict: the files and the two sides",
+    },
   },
   required: ["pr", "state"],
+};
+const SETTLED = {
+  type: "object",
+  properties: {
+    resolved: { type: "boolean" },
+    files: { type: "array", items: { type: "string" } },
+    summary: { type: "string", description: "what each resolved file now holds, in a line each" },
+    sides: {
+      type: "string",
+      description:
+        "when not resolved: the files, and what each side wants, for someone who has not seen the code",
+    },
+  },
+  required: ["resolved", "summary"],
 };
 const MERGED = {
   type: "object",
@@ -167,7 +197,7 @@ const runStory = async (s) => {
     rubricPath: `${loopDir}/rubric.md`,
     configPath: at(wt, configRel),
     settledPaths: settledRel.map((p) => at(wt, p)),
-    ...(decisionsRel ? { decisionsPath: at(wt, decisionsRel) } : {}),
+    ...(decisionsOf(s.id) ? { decisionsPath: at(wt, decisionsOf(s.id)) } : {}),
   };
   let result;
   // A throw here is the workflow's own fault (unreadable script, syntax error), not the story's.
@@ -220,15 +250,52 @@ ${failures}`,
 
   // GitHub runs no checks on a PR that conflicts with its base, which happens here when
   // another run merged into the default branch after this story branched.
-  let ci = await ops(
-    `First make sure the checks can run: GitHub runs none on a PR that conflicts with its base.
+  const check = (lbl) =>
+    ops(
+      `First make sure the checks can run: GitHub runs none on a PR that conflicts with its base.
 - gh pr view ${pr} --json mergeable (ask again after a few seconds while it is UNKNOWN).
-- If it is CONFLICTING: in ${wt}, git fetch origin and git merge --no-edit origin/${defaultBranch}. Resolve a conflict only where that changes no behavior: where both sides only added lines (a decisions file, imports, tests side by side), keep both sides' lines. Commit the merge in the repo config's commit format and git push origin ${started.branch}. Never rebase or amend: the branch is pushed. If a conflict needs a choice about behavior, git merge --abort and report error, with the files and the two sides in failures.
+- If it is CONFLICTING: in ${wt}, git fetch origin and git merge --no-edit origin/${defaultBranch}. Resolve a conflict only where that changes no behavior: where both sides only added lines (a decisions file, imports, tests side by side), keep both sides' lines. Commit the merge in the repo config's commit format and git push origin ${started.branch}. Never rebase or amend: the branch is pushed. If a conflict needs more than that, git merge --abort and report conflict, with the files and the two sides in failures.
 - Otherwise change nothing.
 Then: Wait for the checks on PR ${pr} (story ${s.id}): gh pr checks ${pr} --watch. Report green, or red with the failing checks and the key log lines (gh run view --log-failed).`,
-    `CI ${s.id}`,
-    CI,
-  );
+      lbl,
+      CI,
+    );
+  // A conflict the first pass would not settle goes to a stronger agent before anyone is
+  // asked. It stops only when the two sides cannot both hold. Returns null when it settled
+  // the conflict, or the words to escalate with.
+  const settle = async (failures, n, tag = "") => {
+    if (n > MAX_CONFLICT_ROUNDS) return `PR ${pr} still conflicts with its base after ${MAX_CONFLICT_ROUNDS} merges`;
+    const r = await agent(
+      `Repo: ${wt} (branch ${started.branch}). Task id: ${s.id}. Repo config: ${at(wt, configRel)}.
+PR ${pr} conflicts with ${defaultBranch}, and the first pass would not settle it:
+${failures || "(it gave no detail)"}
+- git fetch origin, then git merge --no-edit origin/${defaultBranch}.
+- For each conflicted file, learn what each side was for before you touch it: git log --merge -p -- <file>, and the beads those commits name. Then write the version in which both sides' changes hold. Keep both where they are independent. Where they changed the same lines, write what does what both wanted.
+- Run the repo config's scoped checks on the files you resolved, and fix what they find in those files. Change nothing else.
+- Commit the merge in the repo config's commit format and git push origin ${started.branch}. Never rebase or amend: the branch is pushed.
+- Only when the two sides want opposite behavior, so that no version does both: git merge --abort, change nothing, and report resolved false, with the files and what each side wants in sides.`,
+      {
+        label: `conflict ${s.id} ${tag}${n}`,
+        phase: "Ship",
+        model: CI_FIX_MODEL,
+        agentType: "dans-loop-implementer",
+        schema: SETTLED,
+      },
+    );
+    if (!r) return `the conflict agent died on PR ${pr}`;
+    if (!r.resolved) return `PR ${pr} conflicts with ${defaultBranch} and the two sides cannot both hold: ${r.sides || r.summary}`;
+    return null;
+  };
+  const conflictDetail = (failures) => failures || "No detail came back: read the PR's conflicts.";
+  let ci = await check(`CI ${s.id}`);
+  for (let n = 1; ci && ci.state === "conflict"; n++) {
+    const stuck = await settle(ci.failures, n);
+    if (stuck) {
+      await escalate(s, stuck, conflictDetail(ci.failures));
+      return { id: s.id, ok: false, pr, outcome: "escalated", reason: `merge conflict with ${defaultBranch}` };
+    }
+    ci = await check(`CI ${s.id} after conflict ${n}`);
+  }
   for (let round = 1; ci && ci.state === "red"; round++) {
     if (round >= MAX_RED_CI_ROUNDS) {
       await escalate(s, `CI red after ${MAX_RED_CI_ROUNDS} rounds`, ci.failures || "");
@@ -247,18 +314,34 @@ Then: Wait for the checks on PR ${pr} (story ${s.id}): gh pr checks ${pr} --watc
   }
   if (!ci || ci.state !== "green") {
     await escalate(s, `CI check ${ci ? ci.state : "agent died"} on PR ${pr}`, (ci && ci.failures) || "");
-    return { id: s.id, ok: false, pr, outcome: "escalated", reason: "CI check failed" };
+    return {
+      id: s.id,
+      ok: false,
+      pr,
+      outcome: "escalated",
+      reason: ci ? `the CI check reported ${ci.state}` : "the CI check agent died",
+    };
   }
 
-  let m = await ops(
-    `Merge story ${s.id}: PR ${pr}, branch ${started.branch}, worktree ${wt}.
-- git fetch origin. If origin/${defaultBranch} has commits the branch lacks, git merge --no-edit origin/${defaultBranch} in the worktree. A conflict you can resolve without changing behavior, resolve and commit; otherwise git merge --abort and report conflict. Push, and wait for checks again (gh pr checks --watch); report red with failures if they fail.
+  const merge = (lbl) =>
+    ops(
+      `Merge story ${s.id}: PR ${pr}, branch ${started.branch}, worktree ${wt}.
+- git fetch origin. If origin/${defaultBranch} has commits the branch lacks, git merge --no-edit origin/${defaultBranch} in the worktree. Resolve a conflict only where both sides only added lines (a decisions file, imports, tests side by side), keeping both sides' lines, and commit; otherwise git merge --abort and report conflict, with the files and the two sides in failures. Push, and wait for checks again (gh pr checks --watch); report red with failures if they fail.
 - gh pr merge ${pr} --merge (a merge commit; never squash or rebase).
 - bd close ${s.id} straight after the merge: a resumed run knows a merged story by its closed bead.
 Do not remove the worktree: a later step does.`,
-    `merge ${s.id}`,
-    MERGED,
-  );
+      lbl,
+      MERGED,
+    );
+  let m = await merge(`merge ${s.id}`);
+  for (let n = 1; m && m.state === "conflict"; n++) {
+    const stuck = await settle(m.failures, n, "m");
+    if (stuck) {
+      await escalate(s, stuck, conflictDetail(m.failures));
+      return { id: s.id, ok: false, pr, outcome: "escalated at merge", reason: `merge conflict with ${defaultBranch}` };
+    }
+    m = await merge(`merge ${s.id} after conflict ${n}`);
+  }
   for (let round = 1; m && m.state === "red" && round <= MAX_RED_CI_ROUNDS; round++) {
     const fixed = await fix(m.failures, `CI fix ${s.id} m${round}`);
     if (!fixed) break;

@@ -15,4 +15,8 @@
 
 - Nothing in `web/` names `web/dist`. The build goes to `src/calcify/web/`, so `web/eslint.config.js` has no `globalIgnores(['dist'])` and `web/.prettierignore` has no `dist` line. A checkout that still holds an old `web/dist` deletes it; lint and format are not told to skip it. (decided by triage, 2027-01-01)
 
+- The top bar of the frame states its room as `box-sizing: content-box; min-height: var(--tap-min)` in `web/src/Frame.module.css`. Its padding, the safe area and the line under it are not added up a second time in the `min-height`, so a `--tap-min` button beside the heading leaves the bar the same height on every screen. (decided by triage, 2027-01-01)
+- `web/src/App.test.tsx` puts the browser's address back to `/` after each test, so every test starts at `/` whatever ran before it. (decided by triage, 2027-01-01)
+- The `App` test for a lost connection starts signed in and connected, changes the store to `lost: true`, and asserts that the nav is the same element as before. That a lost connection still gives the `app` page is `viewOf`'s choice and is tested in `web/src/view.test.ts`; `App`'s own part is that the frame is not remounted. (decided by triage, 2027-01-01)
+
 ## Review-pass rules

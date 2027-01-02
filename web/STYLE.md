@@ -121,7 +121,7 @@ Two conditions choose no layout and only set the top bar's room:
 
 | Condition                                      | What the bar does                                                       |
 | ---------------------------------------------- | ----------------------------------------------------------------------- |
-| `(orientation: portrait) and (width >= 600px)` | Its row sits beside the open phone's clock                              |
+| `(orientation: portrait) and (width >= 600px)` | Its heading sits beside the open phone's clock                          |
 | `(orientation: landscape)`                     | Keeps its own room from the top, as nothing of the device's is above it |
 
 ## Real devices
@@ -148,15 +148,21 @@ open phone held sideways gives more than the part of the window it shows.
 The frame keeps clear of the strips with `env(safe-area-inset-*)`. The nav rail
 is as wide as the wider of `--width-rail` and the strip at its edge.
 
-| Token                  | Value | Use                                                                     |
-| ---------------------- | ----- | ----------------------------------------------------------------------- |
-| `--room-rail-sideways` | 136px | Left empty above the rail's items, folded and sideways                  |
-| `--room-clock`         | 216px | Kept clear at the end of the top bar beside the clock, open and upright |
+| Token                  | Value | Use                                                    |
+| ---------------------- | ----- | ------------------------------------------------------ |
+| `--room-rail-sideways` | 136px | Left empty above the rail's items, folded and sideways |
+
+### The top strip
+
+Put nothing tappable in the top strip. Opened from the home screen on the open
+phone held upright, the phone delivers no taps inside it. Only the screen's title
+sits there, beside the clock. What a screen puts beside the title takes its own
+row, which starts under the strip. With no top strip, as in Safari, the bar is
+one row.
 
 The clock's pill grows without notice (a timer, music) and pushes the clock
-inward. With a timer running, open and upright, the clock reached 198px from the
-right edge and covered the filter button. The other three positions were fine
-with the grown pill.
+inward: with a timer running, open and upright, the clock reached 198px from the
+right edge. The other three positions were fine with the grown pill.
 
 ### Measured on the Duo
 
@@ -187,7 +193,7 @@ With the app open, fold and turn the phone into each of the four positions, once
 in Safari and once from the home screen. In each, look at:
 
 - the nav: all of it is on the screen;
-- the top bar: nothing of it is under the clock;
+- the top bar: nothing of it is under the clock, and every control takes a tap;
 - the bottom strip: the nav and the last card keep clear of it.
 
 Before you change a layout, read

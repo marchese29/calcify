@@ -15,11 +15,6 @@ Each fact is marked:
 - **Worked out**: follows from the measurements or the code. Nobody has measured
   it on the phone.
 
-> **Where the code is.** The fixes came in with story `calcify-dxo.5`, on branch
-> `claude/calcify-dxo.5-folding-iphone-frame`. That branch was still in review
-> when this was written (2027-01-01). If you cannot find `--room-clock` in
-> `web/src/tokens.css`, it has not merged into your branch yet.
-
 ## Words used here
 
 - **Folded, open**: which screen is in use, the small outer one or the large
@@ -71,34 +66,32 @@ The last two columns come from the conditions in STYLE.md:
   strips, `.bar` for the top, and `.nav` or `.screen` for the bottom. The strips
   reach the page at all because of `viewport-fit=cover` in `web/index.html`.
 
-### 2. Open and upright, the top strip is mostly empty
+### 2. Open and upright, the top strip takes no taps
 
-- **What happens:** keeping clear of the whole 82px strip leaves a blank band
-  across the screen. (Measured)
-- **Why:** the clock and pill are only in the top right. (Measured)
-- **Rule:** the top bar sits in the strip, beside the clock, and keeps its far
-  end clear by `--room-clock`.
-- **Where:** `.bar` under `(orientation: portrait) and (width >= 600px)` in
-  `Frame.module.css`. Its right padding is
-  `calc(var(--space-8) + min(var(--room-clock), env(safe-area-inset-top) * 10))`.
-  The `min()` is a switch: with no top strip, as in Safari, it comes to 0, and the
-  bar keeps its usual padding.
+- **What happens:** nothing inside the 82px strip can be tapped, though it draws
+  there. Keeping clear of the whole strip instead leaves a blank band across the
+  screen. (Measured)
+- **Why:** not known. The clock and pill are only in the top right, but the taps
+  are lost beside them too. (Measured)
+- **Rule:** put nothing tappable in the strip. Only the title sits there, beside
+  the clock. What a screen puts beside the title starts on its own row, under the
+  strip.
+- **Where:** `.bar` and `.heading` under
+  `(orientation: portrait) and (width >= 600px)` in `Frame.module.css`. The
+  heading's `min-width: min(100%, env(safe-area-inset-top) * 1000)` is a switch:
+  with a top strip it takes the whole row, and with none, as in Safari, it comes
+  to 0 and the bar is one row.
 
 ### 3. The pill grows without notice
 
-- **What happens:** the pill widens to show a timer, and covers the end of the
-  top bar. (Measured)
+- **What happens:** the pill widens to show a timer, and covers what is at the
+  end of the strip. (Measured)
 - **Why:** open and upright, the clock and pill reach 136px in from the right
   edge when small, and about 198px with a timer running. (Measured) The page is
   not told. The top strip's size does not say how wide the pill is. (Worked out)
-- **Rule:** use `--room-clock`, now 216px, which is 18px more than the largest
-  size seen. Do not trim it to fit one more thing in the bar. At 669px wide, the
-  bar has 421px left for the title, tabs and buttons. (Worked out: 669, less 216,
-  less 16 of padding at each end.)
-- **Where:** `--room-clock` in `web/src/tokens.css`.
+- **Rule:** keep the title short enough to stay clear of it. Nothing else is in
+  the strip.
 - The other three positions were fine with the grown pill. (Measured)
-- **Open question for Dan:** what the bar should do if the pill grows past 216px.
-  Do not settle it in code without asking.
 
 ### 4. Sizes go stale after a fold or a turn
 
@@ -199,7 +192,7 @@ Don't:
 - Pin anything to the window's bottom with `position: fixed`.
 - Use `100dvh`, or read `window.innerHeight`, to size the app.
 - Use `display-mode: standalone`.
-- Put anything in the last 216px of the top bar when open and upright.
+- Put anything tappable in the top strip when open and upright.
 - Call a layout done because it looked right in a plain window.
 
 ## What a test window can show
@@ -212,7 +205,7 @@ strips they could not show quirks 1, 2, 3, 6 or 7.
 | ----------------------------------------------------- | ----------------------------------------- |
 | Which layout applies at each size                     | Stale sizes after a fold or turn          |
 | Strips, if you set them (below)                       | Faults in Safari's own engine             |
-| The top bar's room for the clock, once strips are set | The pill itself, small or grown           |
+| What sits in the top strip, once strips are set       | The pill itself, and taps lost in a strip |
 | The home-screen frame, if you set the attribute       | That the phone reports home-screen mode   |
 
 Chromium can be given strips from a Playwright test. This was tried with the
@@ -243,8 +236,9 @@ Open the app from the home screen, then:
    and no grey band shows under the list.
 4. Scroll the list while folded. The rail does not move, and its icons are clear of
    the camera.
-5. Start a timer, leave the app open and upright, and check that the top bar is
+5. Start a timer, leave the app open and upright, and check that the title is
    clear of the grown pill. Try music too: only a timer has been measured.
+   Check that every control in the top bar takes a tap.
 
 Then open it in Safari:
 

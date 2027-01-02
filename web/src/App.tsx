@@ -1,3 +1,6 @@
+import { BrowserRouter } from 'react-router';
+
+import { Frame } from './Frame';
 import type { LiveStore } from './live/store';
 import { useLiveState } from './live/useLiveState';
 import { OpeningPage } from './OpeningPage';
@@ -12,6 +15,11 @@ export function App({ store }: { store: LiveStore }) {
     case 'signed-out':
       return <SignedOutPage />;
     case 'app':
-      return <h1>Calcify</h1>;
+      // Only here is the address routed, so the signed-out page leaves it as it is.
+      return (
+        <BrowserRouter>
+          <Frame />
+        </BrowserRouter>
+      );
   }
 }

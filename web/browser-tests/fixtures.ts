@@ -18,6 +18,5 @@ export { expect };
 export async function signIn(page: Page, member: { sub: string }) {
   await page.goto('/auth/login');
   await page.getByRole('button', { name: `Authorize as ${member.sub}` }).click();
-  // Exact, as the server's page for an unbuilt client is headed "calcify".
-  await expect(page.getByRole('heading', { name: 'Calcify', exact: true })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Main' })).toBeVisible();
 }

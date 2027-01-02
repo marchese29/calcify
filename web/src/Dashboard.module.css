@@ -32,3 +32,12 @@
   background: transparent;
   cursor: pointer;
 }
+
+/* Two equal columns, filled row by row, each card at its own height. */
+@media (width >= 600px) {
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    align-items: start;
+  }
+}

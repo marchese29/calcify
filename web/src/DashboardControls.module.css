@@ -1,5 +1,7 @@
 .filter {
   flex-shrink: 0;
+  /* The far end of the heading's row. */
+  margin-left: auto;
   display: flex;
   align-items: center;
   justify-content: center;
@@ -28,6 +30,8 @@
 }
 
 .tabs {
+  /* A row of their own. */
+  flex: 0 0 100%;
   display: flex;
   border: var(--border) solid var(--ink);
   border-radius: var(--radius-control);
@@ -56,4 +60,17 @@
 .tab[aria-pressed='true'] {
   color: var(--paper);
   background: var(--ink);
+}
+
+/* One row: the heading, the tabs, and the filter button after them, though it comes first in the page. */
+@media (width >= 600px) {
+  .tabs {
+    flex-basis: var(--width-tabs);
+    /* The border must not make the heading's row taller than on a screen without tabs. */
+    margin-block: calc(-1 * var(--border));
+  }
+
+  .filter {
+    order: 1;
+  }
 }

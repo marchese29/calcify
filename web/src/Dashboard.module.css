@@ -33,11 +33,16 @@
   cursor: pointer;
 }
 
-/* Two equal columns, filled row by row, each card at its own height. */
+/* Two equal columns, filled row by row, each card at its own height. A wrapping row and not a grid: Safari on the
+   folded Duo held sideways gave a grid's rows the height of a far narrower card, which left a gap under them. */
 @media (width >= 600px) {
   .cards {
-    display: grid;
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-    align-items: start;
+    flex-flow: row wrap;
+    align-items: flex-start;
+  }
+
+  .cards > * {
+    flex: 0 0 calc((100% - var(--space-5)) / 2);
+    min-width: 0;
   }
 }

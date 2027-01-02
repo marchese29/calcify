@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test, vi } from 'vitest';
 
 import type { FinishedTask, Member, Snapshot, Task } from './api/types';
-import { dashboardOf, type Card, type DashboardView } from './dashboardView';
+import { dashboardOf, type Card, type DashboardView, type OpenCard } from './dashboardView';
 import type { Today } from './live/today';
 
 afterEach(() => void vi.unstubAllEnvs());
@@ -45,6 +45,13 @@ const household = (tasks: Task[], members = MEMBERS): Snapshot => ({
 
 const today: Today = { day: '2027-01-12', finished: [] };
 
+/** A task done at `finished_at`, as the answer for the finished tasks has it. */
+function done(uid: string, finished_at: string, fields: Partial<Task> = {}): FinishedTask {
+  return { ...task(uid, { status: 'COMPLETED', completed: finished_at, ...fields }), finished_at };
+}
+
+const doneToday = (...finished: FinishedTask[]): Today => ({ day: '2027-01-12', finished });
+
 /** The groups of a view that has to be one of groups. */
 function groupsOf(view: DashboardView) {
   if (view.kind !== 'groups') throw new Error(`The view is ${view.kind}`);
@@ -54,6 +61,14 @@ function groupsOf(view: DashboardView) {
 const titlesOf = (view: DashboardView) => groupsOf(view).map((group) => group.cards.map((card) => card.title));
 
 const cardsOf = (view: DashboardView): Card[] => groupsOf(view).flatMap((group) => group.cards);
+
+/** The cards of a view in which no task is done. */
+function openCardsOf(view: DashboardView): OpenCard[] {
+  return cardsOf(view).map((card) => {
+    if (card.mark === 'Done') throw new Error(`${card.title} is done`);
+    return card;
+  });
+}
 
 describe('loading and empty', () => {
   test('is loading before there is a household', () => {
@@ -74,18 +89,13 @@ describe('loading and empty', () => {
     expect(dashboardOf(household([]), today, 'dan')).toEqual({ kind: 'empty' });
   });
 
-  test('is not empty, and has no group yet, with nothing open and something finished', () => {
-    const finished: FinishedTask = {
-      ...task('dishes', { status: 'COMPLETED', completed: '2027-01-12T09:00:00-08:00' }),
-      finished_at: '2027-01-12T09:00:00-08:00',
-    };
+  test('shows only Done today with nothing open and something done', () => {
+    const view = dashboardOf(household([]), doneToday(done('dishes', '2027-01-12T09:00:00-08:00')), 'dan');
 
-    const view = dashboardOf(household([]), { day: '2027-01-12', finished: [finished] }, 'dan');
-
-    expect(view).toEqual({ kind: 'groups', groups: [] });
+    expect(groupsOf(view).map((group) => group.heading)).toEqual(['Done today · 1']);
   });
 
-  test('shows the open tasks without waiting for the finished ones', () => {
+  test('shows the open tasks, and no Done today, without waiting for the finished ones', () => {
     const view = dashboardOf(household([task('dishes')]), { day: '2027-01-12', finished: undefined }, 'dan');
 
     expect(titlesOf(view)).toEqual([['dishes']]);
@@ -102,12 +112,18 @@ describe('groups', () => {
       task('late', { due: '2027-01-11' }),
     ];
 
-    const view = dashboardOf(household(tasks), today, 'dan');
+    const finished = doneToday(
+      done('fed', '2027-01-12T08:05:00-08:00'),
+      done('emptied', '2027-01-12T09:40:00-08:00', { list_id: 'garden' }),
+    );
+
+    const view = dashboardOf(household(tasks), finished, 'dan');
 
     expect(groupsOf(view).map((group) => [group.name, group.heading, group.cards.map((card) => card.title)])).toEqual([
       ['Overdue', 'Overdue · 1', ['late']],
       ['Today', 'Today · 1', ['now']],
       ['Coming up', 'Coming up · 2', ['tomorrow', 'later']],
+      ['Done today', 'Done today · 2', ['fed', 'emptied']],
       ['No deadline', 'No deadline · 1', ['someday']],
     ]);
   });
@@ -207,7 +223,7 @@ describe('order', () => {
   ])('goes by list last, between two tasks with the same uid, sent %s', (_, tasks) => {
     const view = dashboardOf(household(tasks), today, 'dan');
 
-    expect(cardsOf(view).map((card) => card.needs)).toEqual(['Needs: garden', 'Needs: house']);
+    expect(openCardsOf(view).map((card) => card.needs)).toEqual(['Needs: garden', 'Needs: house']);
   });
 
   test('does not go by the time of day', () => {
@@ -227,9 +243,107 @@ describe('order', () => {
   });
 });
 
+describe('the order of done tasks', () => {
+  // 09:00, 10:00 and 11:00 in Los Angeles, written with offsets that put the text in another order.
+  const nine = done('c', '2027-01-12T17:00:00Z', { summary: 'c' });
+  const ten = done('b', '2027-01-12T10:00:00-08:00', { summary: 'b' });
+  const eleven = done('a', '2027-01-12T14:00:00-05:00', { summary: 'a' });
+
+  test.each([
+    ['in order', [nine, ten, eleven]],
+    ['backwards', [eleven, ten, nine]],
+  ])('goes by the moment they were finished, earliest first, sent %s', (_, finished) => {
+    const view = dashboardOf(household([]), doneToday(...finished), 'dan');
+
+    expect(titlesOf(view)).toEqual([['c', 'b', 'a']]);
+  });
+
+  const at = '2027-01-12T09:00:00-08:00';
+
+  test('goes by title, ignoring case, between tasks finished at the same moment', () => {
+    const finished = doneToday(
+      done('1', at, { summary: 'cherry' }),
+      done('2', at, { summary: 'apple' }),
+      done('3', at, { summary: 'Banana' }),
+    );
+
+    expect(titlesOf(dashboardOf(household([]), finished, 'dan'))).toEqual([['apple', 'Banana', 'cherry']]);
+  });
+
+  const upper = done('C', at, { summary: 'Dishes' });
+  const first = done('a', at, { summary: 'DISHES' });
+  const second = done('b', at, { summary: 'dishes' });
+
+  test.each([
+    ['in order', [upper, first, second]],
+    ['backwards', [second, first, upper]],
+  ])('goes by uid between titles that differ only in case, sent %s', (_, finished) => {
+    const view = dashboardOf(household([]), doneToday(...finished), 'dan');
+
+    expect(titlesOf(view)).toEqual([['Dishes', 'DISHES', 'dishes']]);
+  });
+
+  const inGarden = done('dishes', at, { list_id: 'garden', assignee: 'teela' });
+  const inHouse = done('dishes', at, { list_id: 'house', assignee: 'dan' });
+
+  test.each([
+    ['in order', [inGarden, inHouse]],
+    ['backwards', [inHouse, inGarden]],
+  ])('goes by list last, between two tasks with the same uid, sent %s', (_, finished) => {
+    const view = dashboardOf(household([]), doneToday(...finished), 'dan');
+
+    expect(cardsOf(view).map((card) => card.assignee?.name)).toEqual(['Teela', 'Dan']);
+  });
+
+  test("does not put the signed-in member's own first", () => {
+    const finished = doneToday(
+      done('a', '2027-01-12T09:00:00-08:00', { assignee: 'teela' }),
+      done('b', '2027-01-12T10:00:00-08:00', { assignee: 'dan' }),
+    );
+
+    expect(titlesOf(dashboardOf(household([]), finished, 'dan'))).toEqual([['a', 'b']]);
+  });
+});
+
+describe('a done card', () => {
+  const cardFor = (fields: Partial<Task>, finished_at = '2027-01-12T09:40:00-08:00') =>
+    cardsOf(dashboardOf(household([]), doneToday(done('dishes', finished_at, fields)), 'dan'))[0]!;
+
+  test('says it is done, when, and who had it', () => {
+    expect(cardFor({ summary: 'Empty the dishwasher', assignee: 'dan' })).toEqual({
+      key: expect.any(String),
+      title: 'Empty the dishwasher',
+      mark: 'Done',
+      finishedAt: '9:40 AM',
+      assignee: { name: 'Dan', initial: 'D', own: true },
+    });
+  });
+
+  test('has no due label and needs nothing, whatever the task had while open', () => {
+    const card = cardFor({ due: '2027-01-10', state: 'blocked', blocked_reason: 'Filter is on order' });
+
+    expect(card.mark).toBe('Done');
+    expect(card).not.toHaveProperty('due');
+    expect(card).not.toHaveProperty('needs');
+  });
+
+  test.each([
+    ['America/Los_Angeles', '2027-01-12T16:05:00Z', '8:05 AM'],
+    ['America/New_York', '2027-01-12T16:05:00Z', '11:05 AM'],
+    ['America/Los_Angeles', '2027-01-12T08:05:00Z', '12:05 AM'],
+    ['America/Los_Angeles', '2027-01-12T20:00:00Z', '12:00 PM'],
+  ])("gives the time in the household's timezone, %s, for %s, not in the browser's", (timezone, moment, time) => {
+    vi.stubEnv('TZ', 'Asia/Tokyo');
+
+    const view = dashboardOf({ ...household([]), timezone }, doneToday(done('dishes', moment)), 'dan');
+
+    expect(cardsOf(view)[0]).toHaveProperty('finishedAt', time);
+  });
+});
+
 describe('a card', () => {
   const cardFor = (fields: Partial<Task>, members = MEMBERS, me = 'dan') =>
-    cardsOf(dashboardOf(household([task('dishes', fields)], members), today, me))[0]!;
+    openCardsOf(dashboardOf(household([task('dishes', fields)], members), today, me))[0]!;
 
   test("has the task's title", () => {
     expect(cardFor({ summary: 'Do the dishes' }).title).toBe('Do the dishes');

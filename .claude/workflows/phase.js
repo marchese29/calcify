@@ -38,6 +38,8 @@ const MAX_REFUTE_ROUNDS = 2;
 const PLAN_MODEL = "opus";
 // The third red CI result on one story escalates it (breakdown 6.1, stage 5).
 const MAX_RED_CI_ROUNDS = 3;
+// The base can move again while a conflict is being settled.
+const MAX_CONFLICT_ROUNDS = 2;
 // CI fixes run as the loop's implementer, on this model instead of the implementer's own.
 const CI_FIX_MODEL = "opus";
 
@@ -209,10 +211,28 @@ const CI = {
   type: "object",
   properties: {
     pr: { type: "number" },
-    state: { type: "string", enum: ["green", "red", "error"] },
-    failures: { type: "string", description: "for red: the failing checks and the key lines of their logs" },
+    state: { type: "string", enum: ["green", "red", "conflict", "error"] },
+    failures: {
+      type: "string",
+      description:
+        "for red: the failing checks and the key lines of their logs; for conflict: the files and the two sides",
+    },
   },
   required: ["pr", "state"],
+};
+const SETTLED = {
+  type: "object",
+  properties: {
+    resolved: { type: "boolean" },
+    files: { type: "array", items: { type: "string" } },
+    summary: { type: "string", description: "what each resolved file now holds, in a line each" },
+    sides: {
+      type: "string",
+      description:
+        "when not resolved: the files, and what each side wants, for someone who has not seen the code",
+    },
+  },
+  required: ["resolved", "summary"],
 };
 const MERGED = {
   type: "object",
@@ -279,7 +299,7 @@ phase("Preflight");
 const pre = await ops(
   `Preflight. Change nothing except what these steps name:
 - bd dolt pull; git fetch origin.
-- The main checkout is on ${defaultBranch}, clean, and equal to origin/${defaultBranch}.
+- The main checkout is on ${defaultBranch} and clean. If it is behind origin/${defaultBranch}, git pull --ff-only: another run may have merged since it was last pulled. After that it is equal to origin/${defaultBranch}; check this last of all the steps here, and pull once more if a merge landed meanwhile.
 - CI on origin/${defaultBranch} head is green (gh run list --branch ${defaultBranch} --limit 5).
 - ${N > 1 ? `The report of phase ${N - 1}, docs/reports/phase-${N - 1}.md, exists on ${defaultBranch}.` : "No earlier phase report is needed for this phase."}
 - gh auth status works and can push to origin.
@@ -541,18 +561,56 @@ Do not wait for checks. Return the PR number.`,
 const level = (worktree, branch, pr) =>
   `First make sure the checks can run: GitHub runs none on a PR that conflicts with its base.
 - gh pr view ${pr} --json baseRefName,mergeable (ask again after a few seconds while mergeable is UNKNOWN). If the base is not ${defaultBranch} and that branch's own PR has merged, gh pr edit ${pr} --base ${defaultBranch}, take ${defaultBranch} as the base and ask again.
-- If mergeable is CONFLICTING: in ${worktree}, git fetch origin and git merge --no-edit origin/<the base>. Resolve a conflict only where that changes no behavior: where both sides only added lines (a decisions file, imports, tests side by side), keep both sides' lines. Commit the merge in the repo config's commit format and git push origin ${branch}. Never rebase or amend: the branch is pushed. If a conflict needs a choice about behavior, git merge --abort and report error, with the files and the two sides in failures.
+- If mergeable is CONFLICTING: in ${worktree}, git fetch origin and git merge --no-edit origin/<the base>. Resolve a conflict only where that changes no behavior: where both sides only added lines (a decisions file, imports, tests side by side), keep both sides' lines. Commit the merge in the repo config's commit format and git push origin ${branch}. Never rebase or amend: the branch is pushed. If a conflict needs more than that, git merge --abort and report conflict, with the files and the two sides in failures.
 - Otherwise change nothing.
 Then: `;
+
+// A conflict the first pass would not settle goes to a stronger agent before anyone is
+// asked. It stops only when the two sides cannot both hold. Returns null when it settled
+// the conflict, or the words to escalate with.
+const settle = async (s, started, pr, failures, n, tag = "") => {
+  if (n > MAX_CONFLICT_ROUNDS) return `PR ${pr} still conflicts with its base after ${MAX_CONFLICT_ROUNDS} merges`;
+  const r = await agent(
+    `Repo: ${started.worktree} (branch ${started.branch}). Task id: ${s.id}. Repo config: ${at(started.worktree, rel.config)}.
+PR ${pr} conflicts with its base, and the first pass would not settle it:
+${failures || "(it gave no detail)"}
+- gh pr view ${pr} --json baseRefName names the base. git fetch origin, then git merge --no-edit origin/<the base>.
+- For each conflicted file, learn what each side was for before you touch it: git log --merge -p -- <file>, and the beads those commits name. Then write the version in which both sides' changes hold. Keep both where they are independent. Where they changed the same lines, write what does what both wanted.
+- Run the repo config's scoped checks on the files you resolved, and fix what they find in those files. Change nothing else.
+- Commit the merge in the repo config's commit format and git push origin ${started.branch}. Never rebase or amend: the branch is pushed.
+- Only when the two sides want opposite behavior, so that no version does both: git merge --abort, change nothing, and report resolved false, with the files and what each side wants in sides.`,
+    {
+      label: `conflict ${s.id} ${tag}${n}`,
+      phase: "Ship",
+      model: CI_FIX_MODEL,
+      agentType: "dans-loop-implementer",
+      schema: SETTLED,
+    },
+  );
+  if (!r) return `the conflict agent died on PR ${pr}`;
+  if (!r.resolved) return `PR ${pr} conflicts with its base and the two sides cannot both hold`;
+  return null;
+};
+const settleDetail = (failures) => failures || "No detail came back: read the PR's conflicts.";
 
 // Take a pushed PR to green. Returns { ok, pr }.
 const greenStory = async (s, built, pr) => {
   const { started } = built;
-  let ci = await ops(
-    `${level(started.worktree, started.branch, pr)}Wait for the checks on PR ${pr} (story ${s.id}): gh pr checks ${pr} --watch. Report green, or red with the failing checks and the key log lines (gh run view --log-failed).`,
-    `CI ${s.id}`,
-    CI,
-  );
+  const check = (label) =>
+    ops(
+      `${level(started.worktree, started.branch, pr)}Wait for the checks on PR ${pr} (story ${s.id}): gh pr checks ${pr} --watch. Report green, or red with the failing checks and the key log lines (gh run view --log-failed).`,
+      label,
+      CI,
+    );
+  let ci = await check(`CI ${s.id}`);
+  for (let n = 1; ci && ci.state === "conflict"; n++) {
+    const stuck = await settle(s, started, pr, ci.failures, n);
+    if (stuck) {
+      await escalate(s, stuck, settleDetail(ci.failures));
+      return { ok: false, reason: "merge conflict with the base", pr };
+    }
+    ci = await check(`CI ${s.id} after conflict ${n}`);
+  }
   for (let round = 1; ci && ci.state === "red"; round++) {
     if (round >= MAX_RED_CI_ROUNDS) {
       await escalate(s, `CI red after ${MAX_RED_CI_ROUNDS} rounds`, ci.failures || "");
@@ -576,7 +634,7 @@ ${ci.failures}`,
   }
   if (!ci || ci.state !== "green") {
     await escalate(s, `CI check ${ci ? ci.state : "agent died"} on PR ${pr}`, (ci && ci.failures) || "");
-    return { ok: false, reason: "CI check failed", pr };
+    return { ok: false, reason: ci ? `the CI check reported ${ci.state}` : "the CI check agent died", pr };
   }
   return { ok: true, pr };
 };
@@ -584,16 +642,26 @@ ${ci.failures}`,
 // Merge after the story below it merged. Returns { ok }.
 const mergeStory = async (s, built, shipped) => {
   const { started } = built;
-  let m = await ops(
-    `Merge story ${s.id}: PR ${shipped.pr}, branch ${started.branch}, worktree ${started.worktree}. Everything it stacks on has merged.
+  const merge = (label) =>
+    ops(
+      `Merge story ${s.id}: PR ${shipped.pr}, branch ${started.branch}, worktree ${started.worktree}. Everything it stacks on has merged.
 - If the PR's base is not ${defaultBranch}, gh pr edit ${shipped.pr} --base ${defaultBranch}.
-- If origin/${defaultBranch} has commits the branch lacks, git merge --no-edit origin/${defaultBranch} in the worktree. A conflict you can resolve without changing behavior, resolve and commit; otherwise git merge --abort and report conflict. Push, and wait for checks again (gh pr checks --watch); report red with failures if they fail.
+- If origin/${defaultBranch} has commits the branch lacks, git merge --no-edit origin/${defaultBranch} in the worktree. Resolve a conflict only where both sides only added lines (a decisions file, imports, tests side by side), keeping both sides' lines, and commit; otherwise git merge --abort and report conflict, with the files and the two sides in failures. Push, and wait for checks again (gh pr checks --watch); report red with failures if they fail.
 - gh pr merge ${shipped.pr} --merge (a merge commit; never squash or rebase).
 - bd close ${s.id} straight after the merge: a resumed run knows a merged story by its closed bead.
 Do not remove the worktree: a later step does.`,
-    `merge ${s.id}`,
-    MERGED,
-  );
+      label,
+      MERGED,
+    );
+  let m = await merge(`merge ${s.id}`);
+  for (let n = 1; m && m.state === "conflict"; n++) {
+    const stuck = await settle(s, started, shipped.pr, m.failures, n, "m");
+    if (stuck) {
+      await escalate(s, stuck, settleDetail(m.failures));
+      return { ok: false };
+    }
+    m = await merge(`merge ${s.id} after conflict ${n}`);
+  }
   for (let round = 1; m && m.state === "red" && round <= MAX_RED_CI_ROUNDS; round++) {
     const fixed = await agent(
       `Repo: ${started.worktree} (branch ${started.branch}). Task id: ${s.id}. Repo config: ${at(started.worktree, rel.config)}.

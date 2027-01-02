@@ -11,7 +11,12 @@
 ## Rework agreed
 
 - The `[testing]` line in `docs/decisions/frontend-foundation/calcify-c9e.md` names the current rule, "on this machine or a private network", and points to this file. A decisions file is binding on later agents, and the older wording read as a rule to tighten the guard back to. (decided by triage, 2027-01-01)
+- `web/STYLE.md`'s "Real devices" section is the record of what the folding iPhone does (the short window, unpainted pinned content, `100vh`, `100dvh`, the missing manifest). A comment in `Frame.module.css` gives the one reason its rule needs and points there, and does not retell the finding. (decided by triage, 2027-01-01)
+- In the top bar's padding beside the clock, the factor on `env(safe-area-inset-top)` is a switch and not a measurement: it gives no room with no top inset and all of `--room-clock` with one. Its comment says so, and that the product has to exceed `--room-clock`. (decided by triage, 2027-01-01)
+- The home-screen test in `web/src/main.test.tsx` sets only `standalone` on the real `navigator` and removes it afterwards. It does not replace `navigator`, because the test starts the whole app, and other code may read it. (decided by triage, 2027-01-01)
 
 ## Review-pass rules
 
 - `http://8.8.8.8\@192.168.1.1` as `public_url` passes the `[testing]` guard, because `urlsplit` reads the private address as the host. It is not raised as a finding: the value is hand-crafted, the operator writes it in their own config file, and the server is then reached at the private address it names. (decided by triage, 2027-01-01)
+- A test that needs one property of a browser global sets that property on the real object, and does not replace the global. (decided by triage, 2027-01-01)
+- Prose in `web/STYLE.md` wraps at 80 columns. Prettier does not check this. (decided by triage, 2027-01-01)

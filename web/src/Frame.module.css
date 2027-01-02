@@ -1,8 +1,10 @@
-/* The window's height, so that only the screen scrolls, under the top bar. */
+/* Pinned to the window's edges, so that only the screen scrolls, under the top bar. Not `100dvh`: see STYLE.md's Real
+   devices. */
 .frame {
+  position: fixed;
+  inset: 0;
   display: flex;
   flex-direction: column;
-  height: 100dvh;
   padding-right: env(safe-area-inset-right);
   padding-left: env(safe-area-inset-left);
 }
@@ -32,6 +34,7 @@
   flex: 1;
   min-height: 0;
   overflow-y: auto;
+  overscroll-behavior: contain;
   padding: var(--space-5) var(--space-8) var(--space-8);
 }
 
@@ -82,6 +85,36 @@
   stroke-width: var(--stroke-icon-current);
 }
 
+/* Opened from the home screen on the open Duo, upright: the window runs under the clock, which is at the far end of
+   a strip as tall as the top inset. The bar's one row sits in that strip, beside the clock, and not under it.
+   With no top inset, as in Safari, both lines come to what the bar has anyway. */
+@media (orientation: portrait) and (width >= 600px) {
+  .bar {
+    padding-top: max(var(--space-2), calc((env(safe-area-inset-top) - var(--tap-min)) / 2));
+    /* The factor is a switch, not a measurement: no top inset gives no room, and any real one gives all of
+       --room-clock. It only has to make the product exceed --room-clock. */
+    padding-right: calc(var(--space-8) + min(var(--room-clock), env(safe-area-inset-top) * 10));
+    /* The bar's bottom line clears the clock's strip. */
+    min-height: calc(env(safe-area-inset-top) + var(--space-4));
+  }
+}
+
+/* Sideways, folded or open, nothing of the device's is above the bar, so it keeps its own room from the window's
+   edge and its rounded corners. */
+@media (orientation: landscape) {
+  .bar {
+    padding-top: calc(var(--space-8) + env(safe-area-inset-top));
+  }
+}
+
+/* Opened from the home screen, the iPhone does not always draw what is pinned below the window's reported height, so
+   the frame is part of the page and `100vh` tall. main.tsx marks the page. STYLE.md's Real devices has the finding. */
+:global(html[data-home-screen]) .frame {
+  position: absolute;
+  bottom: auto;
+  height: 100vh;
+}
+
 /* The folded Duo, either way up: the nav is a rail down one side. STYLE.md's Layouts has the conditions. */
 @media (orientation: portrait) and (450px <= width < 600px), (orientation: landscape) and (height < 550px) {
   .frame {
@@ -89,8 +122,13 @@
     grid-template-rows: auto minmax(0, 1fr) auto;
   }
 
-  /* The rail runs to the window's bottom, so the content beside it keeps clear of the inset itself. */
-  .status {
+  /* The rail runs to the window's bottom, and so does the screen beside it: its last card scrolls clear of the
+     inset, and a notice keeps clear of it too. */
+  .screen {
+    padding-bottom: calc(var(--space-8) + env(safe-area-inset-bottom));
+  }
+
+  .status:not(:empty) {
     padding-bottom: env(safe-area-inset-bottom);
   }
 
@@ -102,6 +140,7 @@
     /* Scrolls by itself in a window too short for the items. */
     min-height: 0;
     overflow-y: auto;
+    overscroll-behavior: contain;
     border-top: 0;
     background: var(--rail);
   }
@@ -124,27 +163,27 @@
 /* Upright, down the right edge. */
 @media (orientation: portrait) and (450px <= width < 600px) {
   .frame {
-    grid-template-columns: minmax(0, 1fr) calc(var(--width-rail) + env(safe-area-inset-right));
+    /* The rail sits in the strip the device keeps for its clock, below it, and not beside that strip. */
+    grid-template-columns: minmax(0, 1fr) max(var(--width-rail), env(safe-area-inset-right));
     padding-right: 0;
   }
 
   .nav {
     grid-column: 2;
     padding-top: max(var(--room-rail-upright), calc(env(safe-area-inset-top) + var(--space-4)));
-    padding-right: env(safe-area-inset-right);
   }
 }
 
 /* Sideways, down the left edge. */
 @media (orientation: landscape) and (height < 550px) {
   .frame {
-    grid-template-columns: calc(var(--width-rail) + env(safe-area-inset-left)) minmax(0, 1fr);
+    /* As upright: the rail sits in the strip the device keeps at that edge, and not beside it. */
+    grid-template-columns: max(var(--width-rail), env(safe-area-inset-left)) minmax(0, 1fr);
     padding-left: 0;
   }
 
   .nav {
     grid-column: 1;
     padding-top: max(var(--room-rail-sideways), calc(env(safe-area-inset-top) + var(--space-4)));
-    padding-left: env(safe-area-inset-left);
   }
 }

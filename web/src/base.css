@@ -4,6 +4,18 @@
   box-sizing: border-box;
 }
 
+/* The app fills the window and only its screen scrolls, so a drag past the end must not pull the page. */
+html,
+body {
+  overscroll-behavior: none;
+}
+
+/* A phone held sideways must not make the text bigger by itself: the sizes are the tokens'. */
+html {
+  -webkit-text-size-adjust: 100%;
+  text-size-adjust: 100%;
+}
+
 body {
   margin: 0;
   font-family: var(--font);

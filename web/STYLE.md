@@ -3,7 +3,8 @@
 The rules every screen is compared with. The wireframe boards in
 `docs/wireframes/boards/` are the starting guidance, not a finished look. Where
 they do not settle a matter of taste, pick something sensible and record it as a
-token. Dan changes tokens at the phase 6 gate.
+token. At the phase 6 look check Dan approved the black and white look. Theming
+is left for later.
 
 ## Tokens
 
@@ -116,6 +117,79 @@ A media query's condition is the one place where a size is written out rather
 than named, because a media query cannot read a token. A stylesheet uses only
 the conditions in this section.
 
+Two conditions choose no layout and only set the top bar's room:
+
+| Condition                                      | What the bar does                                                       |
+| ---------------------------------------------- | ----------------------------------------------------------------------- |
+| `(orientation: portrait) and (width >= 600px)` | Its row sits beside the open phone's clock                              |
+| `(orientation: landscape)`                     | Keeps its own room from the top, as nothing of the device's is above it |
+
+## Real devices
+
+The checked sizes are test windows. A real folding iPhone (the Duo) also reserves
+strips of the screen, and Safari behaves differently on it.
+
+### Home screen
+
+Opened from the home screen, the app has the whole screen, under the clock too
+(the meta tags in `web/index.html`). The iPhone does not match
+`display-mode: standalone` for an app with no manifest, so `web/src/main.tsx`
+reads `navigator.standalone` and marks the page with `data-home-screen` on
+`<html>`.
+
+The frame is pinned to the window, except on a marked page, where it is part of
+the page and `100vh` tall. The iPhone at times reports a window shorter than the
+screen and does not paint pinned content below that height. `100vh` is the true
+screen height in every state. Do not use `100dvh` for the frame: Safari on the
+open phone held sideways gives more than the part of the window it shows.
+
+### Reserved strips
+
+The frame keeps clear of the strips with `env(safe-area-inset-*)`. The nav rail
+is as wide as the wider of `--width-rail` and the strip at its edge.
+
+| Token                  | Value | Use                                                                     |
+| ---------------------- | ----- | ----------------------------------------------------------------------- |
+| `--room-rail-sideways` | 136px | Left empty above the rail's items, folded and sideways                  |
+| `--room-clock`         | 216px | Kept clear at the end of the top bar beside the clock, open and upright |
+
+The clock's pill grows without notice (a timer, music) and pushes the clock
+inward. With a timer running, open and upright, the clock reached 198px from the
+right edge and covered the filter button. The other three positions were fine
+with the grown pill.
+
+### Measured on the Duo
+
+From the home screen, at a device pixel ratio of 3. Strips are in px.
+
+| Position         | Window  | Top | Right | Bottom | Left |
+| ---------------- | ------- | --- | ----- | ------ | ---- |
+| Folded, upright  | 461x678 | 0   | 84    | 34     | 0    |
+| Folded, sideways | 678x461 | 0   | 0     | 34     | 84   |
+| Open, sideways   | 951x669 | 0   | 84    | 34     | 0    |
+| Open, upright    | 669x869 | 82  | 0     | 34     | 0    |
+
+Open and upright, 869 is the height reported: `100vh` is 951, the true height.
+
+After a fold or turn the phone can report a stale, shorter window: 951x587 open
+and sideways, and 461x596 folded and upright, with a top strip of 82 and the
+clock drawn across the top.
+
+### Safari and grids
+
+Safari gave a grid of cards wrong row heights after a fold or turn, which left
+gaps under the rows. The Dashboard's two columns are therefore a wrapping flex
+row. Do not lay cards out with a grid.
+
+### Check on the device
+
+With the app open, fold and turn the phone into each of the four positions, once
+in Safari and once from the home screen. In each, look at:
+
+- the nav: all of it is on the screen;
+- the top bar: nothing of it is under the clock;
+- the bottom strip: the nav and the last card keep clear of it.
+
 Before you change a layout, read
 [Laying out for the iPhone Duo](../docs/reference/iphone-duo-layout.md).
 
@@ -138,6 +212,6 @@ Before you change a layout, read
 
 The phone outline, the 54px gap at the top, the 24px under the nav and the
 dashed line across the Duo are the drawing, not the app. Use the device's safe
-areas instead. The camera shapes and the note on the folded boards are the
-phone, not the app; the nav down the edge leaves room for them. Names and chores
-are sample data.
+areas instead (see [Real devices](#real-devices)). The camera shapes and the
+note on the folded boards are the phone, not the app; the nav down the edge
+leaves room for them. Names and chores are sample data.

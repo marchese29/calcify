@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest';
 
-import { dayIn, nextDay, startOfDay } from './day';
+import { dayIn, daysBetween, nextDay, startOfDay } from './day';
 
 afterEach(() => void vi.unstubAllEnvs());
 
@@ -21,6 +21,17 @@ test.each([
   ['2028-02-28', '2028-02-29'],
 ])('follows %s with %s', (day, next) => {
   expect(nextDay(day)).toBe(next);
+});
+
+test.each([
+  ['2027-01-12', '2027-01-12', 0],
+  ['2027-01-12', '2027-01-14', 2],
+  ['2027-01-12', '2027-01-10', -2],
+  ['2027-12-31', '2028-01-01', 1],
+  // The clocks go forward in between.
+  ['2027-03-13', '2027-03-15', 2],
+])('counts the days from %s to %s', (from, to, days) => {
+  expect(daysBetween(from, to)).toBe(days);
 });
 
 test.each([

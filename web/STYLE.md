@@ -11,7 +11,8 @@ token. Dan changes tokens at the phase 6 gate.
   defined in one place: CSS custom properties in `web/src/tokens.css`.
 - A hard-coded colour or size in a screen or component is a review finding. That
   includes borders, icon sizes and fixed widths. `0`, percentages, `fr`, `auto`
-  and flex factors are not sizes.
+  and flex factors are not sizes. A media query's condition is the one
+  exception: see [Layouts](#layouts).
 - The values below are where the tokens start, and shades and sizes that the
   boards draw nearly alike are merged. Once `tokens.css` exists it holds the
   current values, and new tokens go there.
@@ -98,6 +99,22 @@ shadows, except a `--border` ring in `--ink` around a selected choice.
 Anything tappable is at least `--tap-min` each way, even when it is drawn
 smaller. The one exception is the day-of-month grid.
 
+## Layouts
+
+The window's size decides the layout, not the kind of phone. CSS chooses it,
+never a script.
+
+| Layout                             | When                                    | Of the checked sizes      |
+| ---------------------------------- | --------------------------------------- | ------------------------- |
+| Nav down the right edge            | Upright, 450px to under 600px wide      | 466x678                   |
+| Nav down the left edge             | Sideways, under 550px high              | 678x466                   |
+| Nav along the bottom               | Everything else                         | 393x852, 626x890, 890x626 |
+| Two columns, tabs beside the title | 600px wide or more, wherever the nav is | 678x466, 626x890, 890x626 |
+
+A media query's condition is the one place where a size is written out rather
+than named, because a media query cannot read a token. A stylesheet uses only
+the conditions in this section.
+
 ## Wording
 
 - Plain, short, and about the household: "What does it need?", "Nobody picked:
@@ -117,4 +134,6 @@ smaller. The one exception is the day-of-month grid.
 
 The phone outline, the 54px gap at the top, the 24px under the nav and the
 dashed line across the Duo are the drawing, not the app. Use the device's safe
-areas instead. Names and chores are sample data.
+areas instead. The camera shapes and the note on the folded boards are the
+phone, not the app; the nav down the edge leaves room for them. Names and chores
+are sample data.
